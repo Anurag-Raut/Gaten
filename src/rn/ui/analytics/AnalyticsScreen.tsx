@@ -50,6 +50,7 @@ import {
   Metric,
   MetricPair,
   Ring,
+  SourceTabs,
   SourceUnavailable,
   StackedBar,
   useAnalyticsEntrance,
@@ -57,6 +58,7 @@ import {
   type SourceTone,
 } from "./ink";
 import {ForecastChart, LeechList} from "./wanikani-charts";
+import {useWaniKaniLedger} from "./useWaniKaniLedger";
 import {
   AccuracyArt,
   AnkiConnectionArt,
@@ -76,6 +78,9 @@ import {
   forecastTotalLabel,
   formatCount,
   heatmap,
+  ledgerActivity,
+  ledgerSinceLabel,
+  type LeechTarget,
   leechList,
   levelDurations,
   overallAccuracy,
@@ -83,6 +88,7 @@ import {
   type HeatmapCell,
 } from "./model";
 import {
+  ANKI_ACTIVITY_DAYS,
   useAnkiStats,
   type AnkiStatsFailure,
   type AnkiStatsSnapshot,
@@ -439,8 +445,11 @@ function share(part: number | null, whole: number | null): number | null {
  */
 export function AnalyticsScreen({
   onOpenSettingsPage,
+  onOpenLeech,
 }: {
   onOpenSettingsPage?: (page: SettingsPageName) => void;
+  /** Opens the reference page behind a leech row: a kanji or a radical. */
+  onOpenLeech?: (target: LeechTarget) => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -456,6 +465,9 @@ export function AnalyticsScreen({
   // The heatmap's open day, by the day's own offset, so a refresh that redraws the same day keeps
   // the detail open on the fresh count and a day that disappears closes it on its own.
   const [selectedDayAgo, setSelectedDayAgo] = useState<number | null>(null);
+  // Which source the study-activity grid draws, once the reader has chosen; until then the grid
+  // follows whichever source has numbers (Anki first). The two are never summed.
+  const [activityChoice, setActivityChoice] = useState<"anki" | "wanikani" | null>(null);
 
   const openSettings = useCallback(
     (page: SettingsPageName) => {
@@ -520,7 +532,22 @@ export function AnalyticsScreen({
   }
 
   // --- Study activity -------------------------------------------------------
-  const grid = ankiData != null ? heatmap(ankiData.activity, now) : null;
+  // WaniKani's side is the ledger of reviews Gaten itself sent, so it is only read once the account
+  // has answered, and it names Gaten wherever it is shown.
+  const ledger = useWaniKaniLedger(wkData != null, focused);
+  const activitySource: "anki" | "wanikani" =
+    wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
+      ? "wanikani"
+      : "anki";
+  const ledgerWindow = ledgerActivity(ledger, now, ANKI_ACTIVITY_DAYS);
+  const grid =
+    activitySource === "wanikani"
+      ? ledger == null
+        ? null
+        : heatmap(ledgerWindow.activity, now, "reviews")
+      : ankiData != null
+        ? heatmap(ankiData.activity, now)
+        : null;
 
   // --- Anki -----------------------------------------------------------------
   const collection = ankiData?.collection ?? null;
@@ -791,7 +818,8 @@ export function AnalyticsScreen({
 
         {/* Leeches — the subjects the account keeps getting wrong, worst first: wrong answers over
             the current streak, scored per side, with burned and hidden subjects left out. Rows are
-            read-only: Analytics has no page to push a subject onto. */}
+            buttons only where the subject has a reference page: a kanji or a radical. Vocabulary
+            rows stay plain. */}
         <AnalyticsSection title="Leeches" meta="WaniKani">
           {wkData == null || leeches == null ? (
             <AnalyticsEmpty
@@ -804,7 +832,7 @@ export function AnalyticsScreen({
             <Note>No leeches yet. Subjects you keep missing will be listed here.</Note>
           ) : (
             <>
-              <LeechList rows={leeches.rows} />
+              <LeechList rows={leeches.rows} onOpen={onOpenLeech} />
               <Note>Ranked by wrong answers against the current streak. Burned subjects are left out.</Note>
             </>
           )}
@@ -816,11 +844,31 @@ export function AnalyticsScreen({
             summaries because it is the one section that reads a long history rather than today's
             state, and because the two summaries are what a reader opens the page for. While AnkiDroid
             has no numbers the section draws the design's motif and one line, and no second action. */}
-        <AnalyticsSection title="Study activity" meta="12 weeks · Anki">
+        <AnalyticsSection
+          title="Study activity"
+          meta={activitySource === "wanikani" ? "12 weeks · WaniKani in Gaten" : "12 weeks · Anki"}
+        >
+          {wkData != null && (
+            <SourceTabs
+              options={[
+                {key: "anki", label: "Anki"},
+                {key: "wanikani", label: "WaniKani"},
+              ]}
+              value={activitySource}
+              onChange={(key) => {
+                setActivityChoice(key);
+                setSelectedDayAgo(null);
+              }}
+            />
+          )}
           {grid == null ? (
             <AnalyticsEmpty
               art={StudyActivityArt}
-              message={downstreamMessage(ankiState, "Study history will appear here.")}
+              message={
+                activitySource === "wanikani"
+                  ? "Reading the reviews Gaten has sent."
+                  : downstreamMessage(ankiState, "Study history will appear here.")
+              }
             />
           ) : (
             <>
@@ -835,7 +883,7 @@ export function AnalyticsScreen({
                 right={{
                   value: formatCount(grid.cards),
                   count: {value: grid.cards, decimals: 0},
-                  caption: "cards",
+                  caption: grid.unit,
                   muted: grid.cards == null,
                   hero: false,
                 }}
@@ -846,7 +894,14 @@ export function AnalyticsScreen({
                 selectedDayAgo={selectedDayAgo}
                 onSelectDay={toggleDay}
               />
-              {grid.partial && <Note>Some days unknown.</Note>}
+              {activitySource === "wanikani" && <Note>{ledgerSinceLabel(ledgerWindow.since, now)} Reviews done on the WaniKani website are not counted.</Note>}
+              {grid.partial && (
+                <Note>
+                  {activitySource === "wanikani"
+                    ? "Days before the first review Gaten sent are unknown, not zero."
+                    : "Some days unknown."}
+                </Note>
+              )}
             </>
           )}
         </AnalyticsSection>

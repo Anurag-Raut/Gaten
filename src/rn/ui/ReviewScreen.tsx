@@ -421,6 +421,8 @@ export function ReviewScreen({
             onContinue={() => reviewActions.wkContinue()}
             onRetrySubmit={() => reviewActions.wkRetrySubmit()}
             onToggleWrapUp={() => reviewActions.wkToggleWrapUp()}
+            onAddSynonym={() => reviewActions.wkAddSynonym()}
+            onRemoveSynonym={(text) => reviewActions.wkRemoveSynonym(text)}
           />
         ) : step.kind === "wkLesson" ? (
           <WaniKaniLesson

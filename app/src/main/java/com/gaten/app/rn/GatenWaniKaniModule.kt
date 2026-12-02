@@ -32,6 +32,9 @@ import com.gaten.app.wanikani.WaniKaniReviewQueue
 import com.gaten.app.wanikani.WaniKaniReviewQueued
 import com.gaten.app.wanikani.WaniKaniReviewSubmission
 import com.gaten.app.wanikani.WaniKaniStatsResult
+import com.gaten.app.wanikani.WaniKaniStudyMaterial
+import com.gaten.app.wanikani.WaniKaniStudyMaterialsRead
+import com.gaten.app.wanikani.WaniKaniSynonymWrite
 import com.gaten.app.wanikani.WaniKaniSubject
 import com.gaten.app.wanikani.WaniKaniTarget
 import com.gaten.app.wanikani.readingAnswerHiragana
@@ -579,6 +582,92 @@ class GatenWaniKaniModule(
                 promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
             }
         }
+    }
+
+    /**
+     * The reader's meaning synonyms for the subjects in a queue: `{ status: "available", offline,
+     * materials: [{ subjectId, meaningSynonyms }] }`, or `needsToken`, `authRejected`, `failed`.
+     */
+    @ReactMethod
+    fun studyMaterials(subjectIds: ReadableArray, promise: Promise) {
+        scope.launch {
+            try {
+                val ids = (0 until subjectIds.size()).map { subjectIds.getDouble(it).toInt() }
+                when (val read = WaniKaniRepository.studyMaterials(reactApplicationContext, ids)) {
+                    is WaniKaniStudyMaterialsRead.Available -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("status", "available")
+                            putBoolean("offline", read.offline)
+                            putArray(
+                                "materials",
+                                Arguments.createArray().apply {
+                                    read.bySubject.values.forEach { pushMap(it.toJsMap()) }
+                                }
+                            )
+                        }
+                    )
+                    WaniKaniStudyMaterialsRead.NeedsToken -> promise.resolve(status("needsToken"))
+                    WaniKaniStudyMaterialsRead.AuthRejected -> promise.resolve(status("authRejected"))
+                    is WaniKaniStudyMaterialsRead.Unreachable ->
+                        promise.resolve(unreachable(read.failure, read.retryAfterSeconds))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * Adds a meaning synonym to a subject, keeping the synonyms WaniKani already holds. Resolves
+     * `saved` (with the subject's `material`), `unchanged`, `refused` (401/403: the token cannot write
+     * study materials), `needsToken` or `failed`.
+     */
+    @ReactMethod
+    fun addSynonym(subjectId: Double, synonym: String, promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(
+                    synonymAnswer(WaniKaniRepository.addSynonym(reactApplicationContext, subjectId.toInt(), synonym))
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /** Removes a meaning synonym from a subject; resolves like [addSynonym]. */
+    @ReactMethod
+    fun removeSynonym(subjectId: Double, synonym: String, promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(
+                    synonymAnswer(WaniKaniRepository.removeSynonym(reactApplicationContext, subjectId.toInt(), synonym))
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    private fun WaniKaniStudyMaterial.toJsMap(): WritableMap = Arguments.createMap().apply {
+        putInt("subjectId", subjectId)
+        putArray("meaningSynonyms", Arguments.createArray().apply { meaningSynonyms.forEach { pushString(it) } })
+    }
+
+    private fun synonymAnswer(write: WaniKaniSynonymWrite): WritableMap = when (write) {
+        is WaniKaniSynonymWrite.Saved -> status("saved").apply { putMap("material", write.studyMaterial.toJsMap()) }
+        is WaniKaniSynonymWrite.Unchanged -> status("unchanged").apply {
+            write.studyMaterial?.let { putMap("material", it.toJsMap()) }
+        }
+        WaniKaniSynonymWrite.NeedsToken -> status("needsToken")
+        WaniKaniSynonymWrite.Refused -> status("refused")
+        is WaniKaniSynonymWrite.Failed -> unreachable(write.failure, write.retryAfterSeconds)
     }
 
     /**

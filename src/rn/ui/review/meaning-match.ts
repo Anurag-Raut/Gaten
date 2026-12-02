@@ -21,6 +21,10 @@
  *      side is twelve characters or more;
  *   5. otherwise refuse.
  *
+ * The reader's own synonyms (WaniKani study materials) are accepted exactly like accepted meanings -
+ * same normalisation, same exact match, same near-miss rule - except in the joined answer of rule 3,
+ * which is WaniKani's own pair of meanings and nothing the reader added.
+ *
  * The length floor and the first-character guard are what keep `cat` from accepting `cats` and
  * `light` from accepting `night`. Wrongly accepting a wrong answer in an SRS app teaches the wrong
  * thing, so the near-miss rule errs strict.
@@ -61,13 +65,20 @@ function isCloseMiss(answer: string, meaning: string): boolean {
 
 /**
  * Whether a typed meaning answer should be accepted for a subject: any one of its accepted meanings
- * exactly, all of them read as one joined answer, or a near miss of one of them.
+ * or the reader's [synonyms] exactly, the accepted meanings read as one joined answer, or a near miss
+ * of any of them.
  */
-export function meaningMatches(typed: string, accepted: readonly string[]): boolean {
+export function meaningMatches(
+  typed: string,
+  accepted: readonly string[],
+  synonyms: readonly string[] = []
+): boolean {
   const answer = normalizeMeaning(typed);
   if (answer === "") return false;
   const meanings = accepted.map(normalizeMeaning);
-  if (meanings.some((meaning) => meaning === answer)) return true;
+  const own = synonyms.map(normalizeMeaning).filter((synonym) => synonym !== "");
+  const all = [...meanings, ...own];
+  if (all.some((meaning) => meaning === answer)) return true;
   if (meanings.join(" ") === answer) return true;
-  return meanings.some((meaning) => isCloseMiss(answer, meaning));
+  return all.some((meaning) => isCloseMiss(answer, meaning));
 }

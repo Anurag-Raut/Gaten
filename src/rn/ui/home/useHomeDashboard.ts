@@ -15,6 +15,10 @@ import type {WaniKaniFailure} from "../../native/GatenWaniKani";
 import {loadAnkiDecks, useAnkiDecks, type AnkiDecksState} from "../anki/useAnkiDecks";
 import {useWaniKaniStats} from "../analytics/useWaniKaniStats";
 import {primeRecentLookupHits} from "../search/searchStore";
+import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
+import {STUDY_DAYS, makeStreak, type HomeStreakState} from "./streak";
+
+export type {HomeStreakState, HomeWeekday} from "./streak";
 
 export type HomeAnkiStatus =
   | "loading"
@@ -58,31 +62,6 @@ export interface HomeWaniKaniState {
   refreshing: boolean;
 }
 
-export interface HomeWeekday {
-  key: string;
-  /** Local calendar weekday for this position in Anki's study-day sequence. */
-  label: string;
-  daysAgo: number;
-  active: boolean | null;
-  completed: number | null;
-  today: boolean;
-}
-
-export interface HomeStreakState {
-  status: "loading" | "ready" | "unavailable";
-  /** Current consecutive Anki study days, capped to the observed seven-day window. */
-  days: number | null;
-  /** True when all seven observed days are active, so the actual streak may be longer. */
-  atLeastSevenDays: boolean;
-  /** True when the streak reaches the oldest observed day, so older activity could extend it. */
-  capped: boolean;
-  /** Monday through Sunday for the local week; future days are null, past activity uses Anki study days. */
-  weekdays: HomeWeekday[];
-  /** Distinct cards reviewed today across the whole Anki collection. */
-  completedToday: number | null;
-  error: string | null;
-}
-
 export type RecentLookupsStatus = "loading" | "ready" | "error";
 
 export interface HomeDashboardData {
@@ -98,7 +77,6 @@ export interface HomeDashboardData {
 }
 
 /** How many study days Home's week and its streak are drawn from, today first. */
-const STUDY_DAYS = 7;
 
 const EMPTY_ANKI: HomeAnkiState = {
   status: "loading",
@@ -120,6 +98,7 @@ const EMPTY_STREAK: HomeStreakState = {
   weekdays: [],
   completedToday: null,
   error: null,
+  includesWaniKani: false,
 };
 
 const EMPTY_WANIKANI: HomeWaniKaniState = {
@@ -143,71 +122,6 @@ function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   const code = errorCode(error);
   return code === "PROVIDER" ? String(error) : code;
-}
-
-function weekday(date: Date): string {
-  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()];
-}
-
-function localDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/** Turns Anki's current-to-older study-day counts into the current calendar week and a bounded streak. */
-function makeStreak(daily: Array<number | null>): HomeStreakState {
-  const todayCount = daily[0] ?? null;
-  const today = new Date();
-  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const daysSinceMonday = (todayDate.getDay() + 6) % 7;
-  const monday = new Date(todayDate);
-  monday.setDate(monday.getDate() - daysSinceMonday);
-  const weekdays = Array.from({length: 7}, (_, index): HomeWeekday => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    const daysAgo = Math.round((todayDate.getTime() - date.getTime()) / 86_400_000);
-    const completed = daysAgo < 0 ? null : daily[daysAgo] ?? null;
-    return {
-      key: localDateKey(date),
-      label: weekday(date),
-      daysAgo,
-      active: completed == null ? null : completed > 0,
-      completed,
-      today: daysAgo === 0,
-    };
-  });
-  const completeWeek = daily.filter((count): count is number => count != null);
-  if (daily.length !== 7 || completeWeek.length !== 7) {
-    return {
-      status: "unavailable",
-      days: null,
-      atLeastSevenDays: false,
-      capped: false,
-      weekdays,
-      completedToday: todayCount,
-      error: "Anki could not answer all seven study-day counts",
-    };
-  }
-
-  // A streak remains active during today's study day until it ends, even before the first review.
-  let index = completeWeek[0] > 0 ? 0 : 1;
-  let days = 0;
-  while (index < completeWeek.length && completeWeek[index] > 0) {
-    days += 1;
-    index += 1;
-  }
-  const capped = days > 0 && index === completeWeek.length;
-  return {
-    status: "ready",
-    days,
-    atLeastSevenDays: days >= 7,
-    capped,
-    weekdays,
-    completedToday: todayCount,
-    error: null,
-  };
 }
 
 /** The seven study-day searches Home's week and its streak need, today first. */
@@ -359,6 +273,8 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     }
   }, [focused, loadRecentLookups]);
 
+  const waniKaniConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
+  const ledger = useWaniKaniLedger(waniKaniConnected, focused);
   const anki = ankiCard(decks, daily?.[0] ?? null);
   const accessLost =
     decks.status === "unavailable" &&
@@ -370,7 +286,9 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   } else if (daily == null) {
     streak = {...EMPTY_STREAK, status: dailyError == null ? "loading" : "unavailable", error: dailyError};
   } else {
-    const week = makeStreak(daily);
+    // A day counts as studied if Anki or the WaniKani ledger has activity. The ledger is only read
+    // while WaniKani is connected, so without it this is exactly the Anki-only streak.
+    const week = makeStreak(daily, waniKaniConnected ? ledger : null);
     streak = dailyError == null ? week : {...week, error: dailyError};
   }
 

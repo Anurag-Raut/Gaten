@@ -440,6 +440,53 @@ export function AnalyticsSection({
 }
 
 /**
+ * The switch between the sources one grid can show. Word tabs, as the design language has them: no
+ * fill, no pill, the selected word in the accent over a short underline. Never a "both" choice — the
+ * two sources count different things (Anki's distinct cards, Gaten's WaniKani reviews), and adding
+ * them would be a number nobody measured.
+ */
+export function SourceTabs<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: {key: T; label: string}[];
+  value: T;
+  onChange: (key: T) => void;
+}): React.JSX.Element {
+  const {colors} = useTheme();
+  return (
+    <View style={styles.sourceTabs} accessibilityRole="tablist">
+      {options.map((option) => {
+        const selected = option.key === value;
+        return (
+          <PressableScale
+            key={option.key}
+            accessibilityRole="tab"
+            accessibilityState={{selected}}
+            onPress={() => onChange(option.key)}
+            style={styles.sourceTab}
+          >
+            <Text
+              style={[
+                typeScale.labelMedium,
+                {
+                  color: selected ? colors.accent : colors.onSurfaceVariant,
+                  fontWeight: selected ? "700" : "500",
+                },
+              ]}
+            >
+              {option.label}
+            </Text>
+            {selected && <View style={[styles.sourceTabUnderline, {backgroundColor: colors.accent}]} />}
+          </PressableScale>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
  * A full-width 1 dp hairline with 17 dp of air on each side. It is the divider for everything that is
  * not a range of content — the seam between the freshness line and the figures, or between a chart
  * and the note that explains it — where a whole section would be too much structure.
@@ -914,9 +961,10 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
       cards += cell.cards;
     }
   }
+  const unit = columns.flat().find((cell) => cell != null)?.unit ?? "cards";
   const parts = [
     `${studiedDays} ${studiedDays === 1 ? "day" : "days"} studied`,
-    `${cards} ${cards === 1 ? "card" : "cards"}`,
+    `${cards} ${unit === "reviews" ? (cards === 1 ? "review" : "reviews") : cards === 1 ? "card" : "cards"}`,
   ];
   if (unknownDays > 0) parts.push(`${unknownDays} ${unknownDays === 1 ? "day" : "days"} not read`);
   return `Study activity, last twelve weeks: ${parts.join(", ")}`;
@@ -926,6 +974,11 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
 function dayDetailText(cell: HeatmapCell): string {
   if (cell.cards == null) {
     return "Activity unknown";
+  }
+  if (cell.unit === "reviews") {
+    return cell.cards === 0
+      ? "No reviews done in Gaten"
+      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"} done in Gaten`;
   }
   if (cell.cards === 0) {
     return "No cards studied";
@@ -1686,6 +1739,9 @@ const styles = StyleSheet.create({
   sectionTitle: {flexShrink: 1},
   sectionMeta: {maxWidth: "44%", textAlign: "right"},
   sectionBody: {gap: spacing.m},
+  sourceTabs: {flexDirection: "row", gap: spacing.l},
+  sourceTab: {minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center"},
+  sourceTabUnderline: {position: "absolute", bottom: 4, width: "100%", height: 2, borderRadius: 1},
   thinRule: {width: "100%", height: 1, marginVertical: 17},
   metric: {minWidth: 0},
   // `typeScale.eyebrow` (11 sp, tracked 1.2 px) plus the uppercase the role leaves to its caller: small
