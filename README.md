@@ -318,6 +318,18 @@ dictionary entry one Back away. Tapping a radical in that composition opens the 
 drawing included: the radicals no font has are rendered from the SVG WaniKani serves for them. A
 button on either page opens the real page on `wanikani.com` in the browser.
 
+**Where a kanji or word stands, in lookups.** With a token connected, the lookup sheet and the word
+page mark the headword and each kanji tile with where it stands on the account: five pips, one more
+filled for each group from Apprentice to Burned (a lesson that is waiting is five outlines; a locked
+subject, or one the account has nothing for, gets no mark), always with the group's name beside it or
+in the control's accessibility label. The marks are read from the on-device assignment copy plus a small
+index of the characters of the subjects those assignments point at (`GET /subjects?ids=`, at most 100
+ids a request, filled a few requests at a time when the app comes to the foreground and kept per
+account). A lookup itself never makes a request and never waits on one: with no copy yet, or while
+offline, it shows what the copy says or nothing. The kanji page adds "as of <time>" when the copy is
+more than a day old. **Settings → WaniKani → Show WaniKani progress in lookups** turns it off;
+**Disconnect** deletes the index with the rest of the account's copy.
+
 **What it reads, and what it writes.** Three things here are the account's own. `GET /user` is read
 for the subscription's entitlement, so content above the account's levels is marked as such rather
 than shown (a free account covers levels 1–3). And with a token connected, the **Analytics** tab reads

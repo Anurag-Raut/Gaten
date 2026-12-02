@@ -37,6 +37,9 @@ import * as GatenWaniKani from "../../native/GatenWaniKani";
 import {MEANING_COLLAPSE_ABOVE, MEANING_PREVIEW_SENSES, splitParentheticals, splitSense} from "./meaningList";
 import {hitFor, useSearchState} from "./searchStore";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
+import {ProgressLine, ProgressPips} from "../wanikani/LookupProgressMark";
+import {describeWithProgress, lookupRequests, requestKey, showsMark, type LookupProgress} from "../wanikani/lookupProgressModel";
+import {useLookupProgress} from "../wanikani/useLookupProgress";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
 
 export interface SearchWordScreenProps {
@@ -166,6 +169,11 @@ function WordAppBar({onBack}: {onBack: () => void}) {
 export function HeadwordSection({hit}: {hit: SearchResult}) {
   const {colors} = useTheme();
   const readings = hit.kana.filter((reading) => reading !== hit.primary);
+  // Where the headword stands on the connected WaniKani account, from the device's local copy: the
+  // first frame has no mark, and a kana-only or unmatched word never gets one.
+  const requests = useMemo(() => lookupRequests(hit.primary), [hit.primary]);
+  const progress = useLookupProgress(requests);
+  const headwordProgress = progress.items.get(requestKey({kind: "word", text: hit.primary}))?.progress;
   const posSummary = hit.pos[0]
     ? compactPartOfSpeech(hit.pos[0]).split(" / ")[0].replace(/s$/i, "")
     : null;
@@ -175,6 +183,7 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
       {/* The headword is the page's anchor: the same role the Anki answer and the lookup sheet's
           entry wear, so a word does not change size as the reader moves between them. */}
       <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{hit.primary}</Text>
+      {headwordProgress != null && <ProgressLine progress={headwordProgress} />}
       {readings.length > 0 && (
         <Text
           style={[typeScale.readingLine, {color: colors.onSurfaceVariant, marginTop: spacing.s}]}
@@ -407,6 +416,16 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
   );
 }
 
+/** The pips along a tile's foot; nothing for a subject that is locked, unknown, or not yet answered. */
+function TileMark({progress}: {progress: LookupProgress | undefined}) {
+  if (progress == null || !showsMark(progress)) return null;
+  return (
+    <View pointerEvents="none" style={{position: "absolute", bottom: 4, left: 0, right: 0, alignItems: "center"}}>
+      <ProgressPips progress={progress} size={4} gap={2} />
+    </View>
+  );
+}
+
 export function WordKanjiSection({
   characters,
   label = "WaniKani kanji",
@@ -421,6 +440,8 @@ export function WordKanjiSection({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
+  const requests = useMemo(() => lookupRequests(null, characters), [characters.join("")]);
+  const progress = useLookupProgress(requests);
   if (characters.length === 0) return null;
 
   return (
@@ -438,7 +459,10 @@ export function WordKanjiSection({
           <PressableScale
             key={character}
             accessibilityRole="button"
-            accessibilityLabel={`${label} details for ${character}`}
+            accessibilityLabel={describeWithProgress(
+              `${label} details for ${character}`,
+              progress.items.get(requestKey({kind: "kanji", text: character}))?.progress,
+            )}
             accessibilityHint="Opens the kanji details"
             onPress={() => onOpenKanji(character)}
             style={[
@@ -454,6 +478,7 @@ export function WordKanjiSection({
             <Text style={[typeScale.displaySmall, KANJI_LETTERING, {color: colors.onSurface}]}>
               {character}
             </Text>
+            <TileMark progress={progress.items.get(requestKey({kind: "kanji", text: character}))?.progress} />
           </PressableScale>
         ))}
       </View>

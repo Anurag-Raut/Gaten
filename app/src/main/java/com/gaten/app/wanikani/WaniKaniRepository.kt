@@ -145,6 +145,21 @@ object WaniKaniRepository {
     fun subjectStatuses(context: Context, subjectIds: List<Int>): WaniKaniSubjectStatuses =
         client(context).subjectStatuses(subjectIds)
 
+    /**
+     * How kanji and words of a lookup stand on the account, from the local copy only: no request is
+     * made, so it is safe on the lookup path. See [WaniKaniClient.lookupProgress].
+     */
+    fun lookupProgress(context: Context, requests: List<LookupProgressRequest>): LookupProgressResult =
+        client(context).lookupProgress(requests)
+
+    /**
+     * Brings the copy the lookups are coloured from up to date (a delta sync and the subject index),
+     * unless it was synced less than [maxAgeMillis] ago. Called when the app comes to the foreground,
+     * never from the lookup overlay itself.
+     */
+    suspend fun syncLookupProgress(context: Context, maxAgeMillis: Long): WaniKaniLookupSync =
+        client(context).syncLookupProgress(maxAgeMillis)
+
     /** The ledger of reviews WaniKani accepted, with reviews per local day. */
     fun reviewLedger(context: Context): WaniKaniLedgerSummary? = client(context).reviewLedger()
 

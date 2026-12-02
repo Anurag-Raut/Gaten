@@ -6,6 +6,7 @@
 
 package com.gaten.app.rn
 
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReadableArray
@@ -33,6 +34,9 @@ import com.gaten.app.wanikani.WaniKaniLessonQueue
 import com.gaten.app.wanikani.WaniKaniLessonStart
 import com.gaten.app.wanikani.WaniKaniLearningPreferences
 import com.gaten.app.wanikani.WaniKaniLookup
+import com.gaten.app.wanikani.WaniKaniLookupPreferences
+import com.gaten.app.wanikani.LookupProgressRequest
+import com.gaten.app.wanikani.LookupSubjectKind
 import com.gaten.app.wanikani.WaniKaniRecall
 import com.gaten.app.wanikani.WaniKaniRecallSide
 import com.gaten.app.wanikani.WaniKaniRepository
@@ -86,6 +90,7 @@ class GatenWaniKaniModule(
     private val learningPreferences = WaniKaniLearningPreferences(reactContext)
     private val reviewPreferences = WaniKaniReviewPreferences(reactContext)
     private val lessonPreferences = WaniKaniLessonPreferences(reactContext)
+    private val lookupPreferences = WaniKaniLookupPreferences(reactContext)
     private val audioPlayer by lazy { WaniKaniAudioPlayer(reactContext) }
     private val lessonStartMutex = Mutex()
 
@@ -747,6 +752,102 @@ class GatenWaniKaniModule(
         scope.launch {
             try {
                 promise.resolve(WaniKaniRepository.clearRejectedReviews(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /** Whether lookups are marked with WaniKani progress ("Show WaniKani progress in lookups"); on by default. */
+    @ReactMethod
+    fun getLookupProgressEnabled(promise: Promise) {
+        promise.resolve(lookupPreferences.showProgress())
+    }
+
+    /** Stores the setting and resolves what is on disk afterwards. */
+    @ReactMethod
+    fun setLookupProgressEnabled(enabled: Boolean, promise: Promise) {
+        promise.resolve(lookupPreferences.setShowProgress(enabled))
+    }
+
+    /**
+     * Where each `{ kind: "kanji" | "word", text }` stands on the account, from the on-device copy -
+     * no request is made, so a lookup never waits on the network. Resolves `{ enabled, syncedAt,
+     * items: [{ kind, text, subjectId, progress, label, srsStage }] }`; `progress` is one of `none`,
+     * `locked`, `lesson`, `apprentice`, `guru`, `master`, `enlightened`, `burned`. With the setting off
+     * or no token connected `enabled` is false and every item reads `none`.
+     */
+    @ReactMethod
+    fun lookupProgress(requests: ReadableArray, promise: Promise) {
+        scope.launch {
+            try {
+                val asked = (0 until requests.size()).mapNotNull { index ->
+                    val item = requests.getMap(index) ?: return@mapNotNull null
+                    val text = item.getString("text") ?: return@mapNotNull null
+                    val kind = if (item.getString("kind") == "kanji") LookupSubjectKind.KANJI else LookupSubjectKind.WORD
+                    LookupProgressRequest(kind, text)
+                }
+                val enabled = lookupPreferences.showProgress() && WaniKaniRepository.isConfigured(reactApplicationContext)
+                val result = if (enabled) {
+                    WaniKaniRepository.lookupProgress(reactApplicationContext, asked)
+                } else {
+                    null
+                }
+                if (result != null) {
+                    Log.d(TAG, "lookup progress: ${asked.size} items in ${result.resolveNanos / 1000} us")
+                }
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putBoolean("enabled", enabled)
+                        result?.syncedAt?.let { putDouble("syncedAt", it.toDouble()) } ?: putNull("syncedAt")
+                        putArray(
+                            "items",
+                            Arguments.createArray().apply {
+                                asked.forEachIndexed { index, request ->
+                                    val item = result?.items?.get(index)
+                                    pushMap(
+                                        Arguments.createMap().apply {
+                                            putString("kind", if (request.kind == LookupSubjectKind.KANJI) "kanji" else "word")
+                                            putString("text", request.text)
+                                            if (item?.subjectId != null) putInt("subjectId", item.subjectId) else putNull("subjectId")
+                                            putString("progress", item?.progress?.wire ?: "none")
+                                            putString("label", item?.progress?.label ?: "Not on WaniKani")
+                                            putInt("srsStage", item?.srsStage ?: 0)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * Brings the copy lookups are marked from up to date - a delta sync and the subject index - when
+     * it is older than [maxAgeMs]. Resolves `{ outcome, indexed, remaining, syncedAt }`. The app calls
+     * it when it comes to the foreground; the lookup overlay never does.
+     */
+    @ReactMethod
+    fun syncLookupProgress(maxAgeMs: Double, promise: Promise) {
+        scope.launch {
+            try {
+                val sync = WaniKaniRepository.syncLookupProgress(reactApplicationContext, maxAgeMs.toLong().coerceAtLeast(0L))
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putString("outcome", sync.outcome.name)
+                        putInt("indexed", sync.indexed)
+                        putInt("remaining", sync.remaining)
+                        sync.syncedAt?.let { putDouble("syncedAt", it.toDouble()) } ?: putNull("syncedAt")
+                    }
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1454,5 +1555,6 @@ class GatenWaniKaniModule(
         const val NAME = "GatenWaniKani"
 
         private const val CODE_REPOSITORY = "E_WANIKANI"
+        private const val TAG = "GatenWKLookup"
     }
 }
