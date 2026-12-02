@@ -63,7 +63,11 @@ data class WaniKaniReviewItem(
     /** The subject's reading mnemonic, or empty when WaniKani gives none. */
     val readingMnemonic: String,
     /** Example sentences for a vocabulary subject; empty for the kinds WaniKani gives none. */
-    val contextSentences: List<WaniKaniContextSentence>
+    val contextSentences: List<WaniKaniContextSentence>,
+    /** The assignment this review belongs to: what a finished review is queued and sent for. 0 until paired. */
+    val assignmentId: Int = 0,
+    /** When the assignment came up, epoch milliseconds; 0 when unknown. Decides whether `created_at` may be sent. */
+    val availableAt: Long = 0L
 )
 
 /**
@@ -73,8 +77,15 @@ data class WaniKaniReviewItem(
  */
 sealed interface WaniKaniReviewQueue {
 
-    /** The subjects due now, in the order they became available. */
-    data class Available(val items: List<WaniKaniReviewItem>) : WaniKaniReviewQueue
+    /**
+     * The subjects due now, in the order they became available. [offline] is true when the
+     * assignments came from the stored copy because the sync with WaniKani could not be made, so the
+     * queue is as of the last sync rather than as of now.
+     */
+    data class Available(
+        val items: List<WaniKaniReviewItem>,
+        val offline: Boolean = false
+    ) : WaniKaniReviewQueue
 
     /** Nothing is due: every assignment is a future one, or the account has not started anything. */
     data object Empty : WaniKaniReviewQueue

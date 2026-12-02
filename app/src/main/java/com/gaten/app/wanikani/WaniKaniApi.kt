@@ -83,6 +83,28 @@ internal sealed interface WaniKaniFetchWithMeta {
     ) : WaniKaniFetchWithMeta
 }
 
+/** What one `POST /reviews` answered, with the reason a refusal came with. */
+internal sealed interface WaniKaniReviewWrite {
+
+    /** A 2xx response body: the created review and the resources it updated. */
+    data class Created(val text: String) : WaniKaniReviewWrite
+
+    /** 401 or 403: the token is wrong, revoked, or not allowed to create reviews. */
+    data object Unauthorized : WaniKaniReviewWrite
+
+    /** 404: the assignment does not exist (any more). */
+    data object NotFound : WaniKaniReviewWrite
+
+    /** 409 or 422: WaniKani will never accept this review as sent; [text] is its explanation. */
+    data class Rejected(val code: Int, val text: String) : WaniKaniReviewWrite
+
+    /** Nothing was accepted, and trying again later may work. */
+    data class Failed(
+        val failure: WaniKaniFailure,
+        val retryAfterSeconds: Long? = null
+    ) : WaniKaniReviewWrite
+}
+
 /**
  * The only code in Gaten that talks to WaniKani: GETs over HTTPS, plus the two writes - the POST that
  * finishes a review and the PUT that starts a lesson.
@@ -143,6 +165,23 @@ internal open class WaniKaniApi {
     }
 
     /**
+     * `GET <url>` with the token, for the one place an absolute URL is legitimate: the `next_url` of a
+     * paged collection. WaniKani builds that URL, but it arrives as text in a body, so it is held to
+     * the strictest rule in [WaniKaniPolicy.isAllowedApiUrl] - the API host, over HTTPS, under `/v2/`,
+     * no credentials in it - before a socket is touched, and redirects are still never followed.
+     */
+    open suspend fun getUrl(url: String, token: String): WaniKaniFetch {
+        if (!looksLikeToken(token)) return WaniKaniFetch.Failed(WaniKaniFailure.MALFORMED)
+        val target = try {
+            URI(url)
+        } catch (e: URISyntaxException) {
+            return WaniKaniFetch.Failed(WaniKaniFailure.MALFORMED)
+        }
+        if (!WaniKaniPolicy.isAllowedApiUrl(target)) return WaniKaniFetch.Failed(WaniKaniFailure.MALFORMED)
+        return withContext(Dispatchers.IO) { fetch(target, token, MAX_JSON_BYTES) { WaniKaniFetch.Body(it) } }
+    }
+
+    /**
      * `GET <base>/<path>?<query>` with the token and the response headers kept, for the account reads
      * that cache: [ifNoneMatch] makes the request conditional, so a body that has not changed since
      * that `ETag` answers `304` instead of arriving again. The request itself is still made and still
@@ -198,6 +237,42 @@ internal open class WaniKaniApi {
         write("POST", path, body, token)
 
     /**
+     * `POST <base>/reviews` with the token, keeping what [post] throws away: a 409 or 422 comes back
+     * as [WaniKaniReviewWrite.Rejected] with WaniKani's own explanation, which is what lets the
+     * review outbox tell "the `created_at` was refused" from "this review can never be accepted".
+     * Same policy as [post]: allow-listed URL, no redirects, bounded answer.
+     */
+    open suspend fun postReview(body: String, token: String): WaniKaniReviewWrite {
+        if (!looksLikeToken(token)) return WaniKaniReviewWrite.Failed(WaniKaniFailure.MALFORMED)
+        val url = try {
+            resolve("reviews", emptyList())
+        } catch (e: URISyntaxException) {
+            return WaniKaniReviewWrite.Failed(WaniKaniFailure.MALFORMED)
+        }
+        if (!WaniKaniPolicy.isAllowed(url)) return WaniKaniReviewWrite.Failed(WaniKaniFailure.MALFORMED)
+        return withContext(Dispatchers.IO) {
+            when (val exchange = exchange(url, token, MAX_JSON_BYTES, null, body, "POST", readRejection = true)) {
+                is WaniKaniExchange.Failed -> WaniKaniReviewWrite.Failed(exchange.failure)
+                is WaniKaniExchange.Answered -> when (exchange.code) {
+                    in 200..299 -> exchange.text?.let { WaniKaniReviewWrite.Created(it) }
+                        ?: WaniKaniReviewWrite.Failed(WaniKaniFailure.TOO_LARGE)
+                    HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> WaniKaniReviewWrite.Unauthorized
+                    HttpURLConnection.HTTP_NOT_FOUND -> WaniKaniReviewWrite.NotFound
+                    HTTP_TOO_MANY_REQUESTS -> WaniKaniReviewWrite.Failed(
+                        WaniKaniFailure.RATE_LIMITED,
+                        exchange.retryAfterSeconds
+                    )
+                    HTTP_CONFLICT, HTTP_UNPROCESSABLE -> WaniKaniReviewWrite.Rejected(
+                        exchange.code,
+                        exchange.rejection.orEmpty()
+                    )
+                    else -> WaniKaniReviewWrite.Failed(WaniKaniFailure.SERVER, exchange.retryAfterSeconds)
+                }
+            }
+        }
+    }
+
+    /**
      * `PUT <base>/<path>` with the token and [body] as the request.
      *
      * The other write Gaten makes to WaniKani, used to start a lesson
@@ -247,7 +322,9 @@ internal open class WaniKaniApi {
             val etag: String?,
             val lastModified: String?,
             val retryAfterSeconds: Long?,
-            val text: String?
+            val text: String?,
+            /** The bounded body of a 409 or 422, when the caller asked for it; null otherwise. */
+            val rejection: String? = null
         ) : WaniKaniExchange {
             fun meta(): WaniKaniMeta = WaniKaniMeta(etag, lastModified, retryAfterSeconds)
         }
@@ -269,7 +346,8 @@ internal open class WaniKaniApi {
         maxBytes: Int,
         ifNoneMatch: String?,
         body: String? = null,
-        method: String? = null
+        method: String? = null,
+        readRejection: Boolean = false
     ): WaniKaniExchange {
         val connection = try {
             url.toURL().openConnection() as HttpURLConnection
@@ -299,7 +377,12 @@ internal open class WaniKaniApi {
                 etag = connection.getHeaderField(HEADER_ETAG),
                 lastModified = connection.getHeaderField(HEADER_LAST_MODIFIED),
                 retryAfterSeconds = waitFor(connection),
-                text = if (code in 200..299) readBody(connection, maxBytes) else null
+                text = if (code in 200..299) readBody(connection, maxBytes) else null,
+                rejection = if (readRejection && (code == HTTP_CONFLICT || code == HTTP_UNPROCESSABLE)) {
+                    readRejection(connection)
+                } else {
+                    null
+                }
             )
         } catch (e: CancellationException) {
             throw e
@@ -363,6 +446,25 @@ internal open class WaniKaniApi {
         return String(body.toByteArray(), StandardCharsets.UTF_8)
     }
 
+    /**
+     * The explanation WaniKani sent with a 409 or 422, cut at [MAX_REJECTION_BYTES]: it is only read
+     * to be matched against and shown, so a long or hostile body is truncated rather than refused.
+     */
+    private fun readRejection(connection: HttpURLConnection): String = try {
+        connection.errorStream?.use { input ->
+            val buffer = ByteArray(MAX_REJECTION_BYTES)
+            var filled = 0
+            while (filled < buffer.size) {
+                val read = input.read(buffer, filled, buffer.size - filled)
+                if (read < 0) break
+                filled += read
+            }
+            String(buffer, 0, filled, StandardCharsets.UTF_8)
+        }.orEmpty()
+    } catch (e: IOException) {
+        ""
+    }
+
     /** The full request url: the base path plus [path], with [query] percent-encoded. */
     private fun resolve(path: String, query: List<Pair<String, String>>): URI {
         val target = StringBuilder(WANIKANI_API_BASE.path.trimEnd('/')).append('/').append(path.trimStart('/'))
@@ -397,6 +499,7 @@ internal open class WaniKaniApi {
         const val CHUNK_BYTES = 16 * 1024
         const val MAX_JSON_BYTES = 1 shl 20
         const val MAX_IMAGE_BYTES = 512 shl 10
+        const val MAX_REJECTION_BYTES = 8 * 1024
     }
 }
 
@@ -408,7 +511,10 @@ internal open class WaniKaniApi {
  */
 internal object WaniKaniPolicy {
 
-    private val ALLOWED_HOSTS = setOf("api.wanikani.com", "cdn.wanikani.com")
+    private const val API_HOST = "api.wanikani.com"
+    private const val HTTPS_PORT = 443
+
+    private val ALLOWED_HOSTS = setOf(API_HOST, "cdn.wanikani.com")
 
     private val ALLOWED_DOCUMENT_HOSTS = setOf("wanikani.com", "www.wanikani.com")
 
@@ -418,6 +524,20 @@ internal object WaniKaniPolicy {
         if (url.userInfo != null) return false
         val host = url.host?.lowercase() ?: return false
         return host in ALLOWED_HOSTS
+    }
+
+    /**
+     * True when [url] is somewhere the API itself may send a token: the API host and nothing else,
+     * over HTTPS on the default port, under `/v2/`, with no credentials or fragment in it. Stricter
+     * than [isAllowed] on purpose - that one also admits the image host, which must never be asked
+     * with a token - and what a `next_url` has to pass, since it arrives as text in a response.
+     */
+    fun isAllowedApiUrl(url: URI): Boolean {
+        if (!isAllowed(url)) return false
+        if (url.host?.lowercase() != API_HOST) return false
+        if (url.port != -1 && url.port != HTTPS_PORT) return false
+        if (url.fragment != null) return false
+        return url.path?.startsWith("/v2/") == true
     }
 
     /**

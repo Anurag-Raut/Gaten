@@ -78,9 +78,9 @@ class WaniKaniLessonTest {
         runBlocking {
             val api = lessonApi(
                 assignments = WaniKaniJson.collection(
-                    WaniKaniJson.assignment(1, 2467, "vocabulary", AVAILABLE),
-                    WaniKaniJson.assignment(2, 440, "kanji", AVAILABLE),
-                    WaniKaniJson.assignment(3, 1, "radical", AVAILABLE)
+                    WaniKaniJson.assignment(1, 2467, "vocabulary", AVAILABLE, lesson = true),
+                    WaniKaniJson.assignment(2, 440, "kanji", AVAILABLE, lesson = true),
+                    WaniKaniJson.assignment(3, 1, "radical", AVAILABLE, lesson = true)
                 ),
                 subjects = WaniKaniJson.collection(
                     WaniKaniJson.vocabulary(id = 2467, character = "一", level = 2, lessonPosition = 1),
@@ -102,7 +102,7 @@ class WaniKaniLessonTest {
         runBlocking {
             val api = lessonApi(
                 assignments = WaniKaniJson.collection(
-                    WaniKaniJson.assignment(1, 500, "kanji", AVAILABLE)
+                    WaniKaniJson.assignment(1, 500, "kanji", AVAILABLE, lesson = true)
                 ),
                 subjects = WaniKaniJson.collection(
                     WaniKaniJson.kanji(id = 500, character = "語", level = 5, componentIds = emptyList())
@@ -119,8 +119,8 @@ class WaniKaniLessonTest {
     fun `a restricted subject is dropped while a granted one is still taught`() = runBlocking {
         val api = lessonApi(
             assignments = WaniKaniJson.collection(
-                WaniKaniJson.assignment(1, 1, "radical", AVAILABLE),
-                WaniKaniJson.assignment(2, 500, "kanji", AVAILABLE)
+                WaniKaniJson.assignment(1, 1, "radical", AVAILABLE, lesson = true),
+                WaniKaniJson.assignment(2, 500, "kanji", AVAILABLE, lesson = true)
             ),
             subjects = WaniKaniJson.collection(
                 WaniKaniJson.radical(id = 1, character = null, level = 1),
@@ -238,10 +238,10 @@ class WaniKaniLessonTest {
         )
         val api = lessonApi(
             assignments = WaniKaniJson.collection(
-                WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE),
-                WaniKaniJson.assignment(2, 1, "radical", AVAILABLE),
+                WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE, lesson = true),
+                WaniKaniJson.assignment(2, 1, "radical", AVAILABLE, lesson = true),
                 *words.mapIndexed { index, word ->
-                    WaniKaniJson.assignment(3 + index, word.first, "vocabulary", AVAILABLE)
+                    WaniKaniJson.assignment(3 + index, word.first, "vocabulary", AVAILABLE, lesson = true)
                 }.toTypedArray()
             ),
             subjects = WaniKaniJson.collection(
@@ -285,7 +285,7 @@ class WaniKaniLessonTest {
     @Test
     fun `a word the subscription does not reach is not shown as used in`() = runBlocking {
         val api = lessonApi(
-            assignments = WaniKaniJson.collection(WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE)),
+            assignments = WaniKaniJson.collection(WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE, lesson = true)),
             subjects = WaniKaniJson.collection(
                 WaniKaniJson.kanji(id = 440, componentIds = emptyList(), amalgamationIds = listOf(101, 102)),
                 WaniKaniJson.vocabulary(id = 101, character = "上", level = 3, meaning = "Above"),
@@ -304,7 +304,7 @@ class WaniKaniLessonTest {
     @Test
     fun `a failed detail request leaves the queue teachable with what it has`() = runBlocking {
         val api = lessonApi(
-            assignments = WaniKaniJson.collection(WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE)),
+            assignments = WaniKaniJson.collection(WaniKaniJson.assignment(1, 440, "kanji", AVAILABLE, lesson = true)),
             subjects = WaniKaniJson.collection(
                 WaniKaniJson.kanji(id = 440, componentIds = listOf(1), amalgamationIds = listOf(101))
             ),
@@ -325,7 +325,7 @@ class WaniKaniLessonTest {
         val api = lessonApi(
             assignments = WaniKaniJson.collection(
                 *ids.map { id ->
-                    WaniKaniJson.assignment(id, 500 + id, "vocabulary", AVAILABLE)
+                    WaniKaniJson.assignment(id, 500 + id, "vocabulary", AVAILABLE, lesson = true)
                 }.toTypedArray()
             ),
             subjects = WaniKaniJson.collection(

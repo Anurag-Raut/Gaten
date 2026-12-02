@@ -109,7 +109,11 @@ data class WaniKaniLessonItem(
 sealed interface WaniKaniLessonQueue {
 
     /** The subjects waiting to be learned, in WaniKani's own lesson order. */
-    data class Available(val items: List<WaniKaniLessonItem>) : WaniKaniLessonQueue
+    data class Available(
+        val items: List<WaniKaniLessonItem>,
+        /** True when the assignments came from the stored copy because the sync could not be made. */
+        val offline: Boolean = false
+    ) : WaniKaniLessonQueue
 
     /** Nothing new: every subject has been started, or the account has none. */
     data object Empty : WaniKaniLessonQueue

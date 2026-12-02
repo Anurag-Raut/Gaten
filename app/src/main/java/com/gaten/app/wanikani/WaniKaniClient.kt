@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -110,66 +111,147 @@ internal class WaniKaniClient(
     }
 
     /**
-     * Forgets the token and everything cached. True only when neither is left behind: the token goes
-     * first, and both steps are reported rather than assumed.
+     * Forgets the token and everything kept on the device: the cached subjects, and with them the
+     * account's assignment copy, its answers still waiting to be sent, and its review ledger. True
+     * only when neither the token nor the cache is left behind: the token goes first, and both steps
+     * are reported rather than assumed.
+     *
+     * It waits for a send that is already in flight ([drainLock]), so a review's result cannot be
+     * written back into files that have just been deleted.
      */
     suspend fun disconnect(): Boolean = serialized {
-        val tokenCleared = credentials.clear()
-        val cacheCleared = store.clear()
-        tokenCleared && cacheCleared
+        drainLock.withLock {
+            val tokenCleared = credentials.clear()
+            val cacheCleared = synchronized(WaniKaniFiles.lock) { store.clear() }
+            tokenCleared && cacheCleared
+        }
     }
 
     /**
-     * The subjects due for review right now, asked of WaniKani every time.
+     * The subjects due for review right now.
      *
-     * Two requests: the assignments immediately available, then the subjects behind their ids. Nothing
-     * is cached - a queue is a fact about this minute, and an item answered a minute ago is a stale
-     * question - and the items come back in the order they came up, the earliest first, with the
-     * assignment id breaking a tie so two subjects that became available at the same instant have a
-     * fixed order rather than whatever order WaniKani happened to send.
+     * The assignments are brought up to date first - a delta sync with `updated_after`, or a full read
+     * the first time (see [syncAssignments]) - and the queue is then cut from the local copy: started,
+     * not burned, not hidden, `available_at` in the past, and not an assignment whose finished review
+     * is still waiting in the outbox (WaniKani has not heard of it yet, so the server's copy would
+     * offer it again). Then the subjects behind those ids are read, at most [SUBJECT_CHUNK] to a
+     * request. Items come back earliest first, the assignment id breaking a tie.
      *
-     * A body that is not the collection expected is [WaniKaniFailure.MALFORMED], never an empty
-     * queue: an empty queue is an answer about the account, and a broken body is not one. An
-     * assignment whose subject is not in the answer is left out rather than guessed at.
+     * When the sync cannot be made - WaniKani is rate limiting, or the network dropped - the stored
+     * copy answers and the result says so ([WaniKaniReviewQueue.Available.offline]). With no stored
+     * copy the failure is the answer. A body that is not the collection expected is
+     * [WaniKaniFailure.MALFORMED], never an empty queue: an empty queue is an answer about the
+     * account, and a broken body is not one.
      */
     suspend fun reviewQueue(): WaniKaniReviewQueue = serialized {
         val token = credentials.read() ?: return@serialized WaniKaniReviewQueue.NeedsToken
-        val assignments = when (
-            val fetch = api.get(
-                "assignments",
-                listOf("immediately_available_for_review" to "true", "hidden" to "false"),
-                token
-            )
-        ) {
-            is WaniKaniFetch.Body -> decodeAssignmentCollection(fetch.text)
-                ?: return@serialized WaniKaniReviewQueue.Unreachable(WaniKaniFailure.MALFORMED)
-
-            WaniKaniFetch.Unauthorized -> return@serialized WaniKaniReviewQueue.AuthRejected
-            WaniKaniFetch.NotFound -> return@serialized WaniKaniReviewQueue.Unreachable(WaniKaniFailure.SERVER)
-            is WaniKaniFetch.Failed -> return@serialized WaniKaniReviewQueue.Unreachable(
-                fetch.failure,
-                fetch.retryAfterSeconds
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val sync = syncAssignments(token, account)
+        val snapshot = when (sync) {
+            is Sync.Synced -> sync.snapshot
+            Sync.AuthRejected -> return@serialized WaniKaniReviewQueue.AuthRejected
+            is Sync.Failed -> sync.stored ?: return@serialized WaniKaniReviewQueue.Unreachable(
+                sync.failure,
+                sync.retryAfterSeconds
             )
         }
-        if (assignments.isEmpty()) return@serialized WaniKaniReviewQueue.Empty
+        val waiting = WaniKaniOutbox(File(account, OUTBOX)).read().pending.map { it.assignmentId }.toSet()
+        val due = snapshot.assignments.values
+            .filter { it.dueForReview(now()) && it.id !in waiting }
+            .sortedWith(compareBy({ it.availableAt }, { it.id }))
+        if (due.isEmpty()) return@serialized emptyOrUnreachable(sync)
 
-        val ids = assignments.map { it.subjectId }.distinct()
-        val subjects = when (val fetch = api.get("subjects", listOf("ids" to ids.joinToString(",")), token)) {
-            is WaniKaniFetch.Body -> decodeReviewSubjectCollection(fetch.text)
-                ?: return@serialized WaniKaniReviewQueue.Unreachable(WaniKaniFailure.MALFORMED)
-
-            WaniKaniFetch.Unauthorized -> return@serialized WaniKaniReviewQueue.AuthRejected
-            WaniKaniFetch.NotFound -> return@serialized WaniKaniReviewQueue.Unreachable(WaniKaniFailure.SERVER)
-            is WaniKaniFetch.Failed -> return@serialized WaniKaniReviewQueue.Unreachable(
-                fetch.failure,
-                fetch.retryAfterSeconds
-            )
+        val ids = due.map { it.subjectId }.distinct()
+        val subjects = when (val read = api.getSubjectsInChunks(ids, token, ::decodeReviewSubjectCollection)) {
+            is ChunkedRead.Complete -> read.items
+            ChunkedRead.Unauthorized -> return@serialized WaniKaniReviewQueue.AuthRejected
+            is ChunkedRead.Failed -> return@serialized WaniKaniReviewQueue.Unreachable(read.failure, read.retryAfterSeconds)
         }
+        noteLevels(account, snapshot, subjects.associate { it.subjectId to it.level })
 
         val byId = subjects.associateBy { it.subjectId }
-        val items = assignments.sortedWith(compareBy({ it.availableAt }, { it.id }))
-            .mapNotNull { byId[it.subjectId] }
-        if (items.isEmpty()) WaniKaniReviewQueue.Empty else WaniKaniReviewQueue.Available(items)
+        val items = due.mapNotNull { assignment ->
+            byId[assignment.subjectId]?.copy(assignmentId = assignment.id, availableAt = assignment.availableAt)
+        }
+        if (items.isEmpty()) WaniKaniReviewQueue.Empty else WaniKaniReviewQueue.Available(items, offline = sync is Sync.Failed)
+    }
+
+    /**
+     * An empty queue is an answer about the account, so it is only given from a copy that was just
+     * brought up to date: when the sync failed, the stored copy having nothing due proves nothing
+     * about now, and the failure is reported instead.
+     */
+    private fun emptyOrUnreachable(sync: Sync): WaniKaniReviewQueue =
+        if (sync is Sync.Failed) WaniKaniReviewQueue.Unreachable(sync.failure, sync.retryAfterSeconds)
+        else WaniKaniReviewQueue.Empty
+
+    private fun lessonsEmptyOrUnreachable(sync: Sync): WaniKaniLessonQueue =
+        if (sync is Sync.Failed) WaniKaniLessonQueue.Unreachable(sync.failure, sync.retryAfterSeconds)
+        else WaniKaniLessonQueue.Empty
+
+    /** What bringing the assignment copy up to date answered. */
+    private sealed interface Sync {
+        data class Synced(val snapshot: AssignmentSnapshot) : Sync
+        data object AuthRejected : Sync
+        data class Failed(val failure: WaniKaniFailure, val retryAfterSeconds: Long?, val stored: AssignmentSnapshot?) : Sync
+    }
+
+    /**
+     * Brings the account's assignment copy up to date: every page of `GET /assignments` - all of them
+     * the first time, only what changed since the newest `data_updated_at` seen after that - merged
+     * into the stored records by assignment id.
+     *
+     * Fail-closed: a read that cannot reach its last page (a failing page, a cap hit, a body that is
+     * not a collection) writes nothing and moves the marker nowhere, so a truncated read is never
+     * mistaken for a complete one. The copy that was there stays, and comes back in [Sync.Failed].
+     */
+    private suspend fun syncAssignments(token: String, account: File): Sync {
+        val assignments = WaniKaniAssignmentStore(File(account, ASSIGNMENTS))
+        val stored = assignments.read()
+        val query = stored?.updatedAfter?.let { listOf("updated_after" to it) } ?: emptyList()
+        val pages = when (val read = api.getAllPages("assignments", query, token)) {
+            is PagedRead.Complete -> read.bodies
+            PagedRead.Unauthorized -> return Sync.AuthRejected
+            is PagedRead.Failed -> return Sync.Failed(read.failure, read.retryAfterSeconds, stored)
+        }
+        val changed = ArrayList<StoredAssignment>()
+        var newest: String? = null
+        for (body in pages) {
+            val page = decodeAssignmentPage(body) ?: return Sync.Failed(WaniKaniFailure.MALFORMED, null, stored)
+            changed.addAll(page.assignments)
+            newest = laterInstant(newest, page.newestUpdate)
+        }
+        val base = stored ?: AssignmentSnapshot(null, 0L, emptyMap())
+        val merged = base.merged(changed, newest, now())
+        // A copy that could not be saved still answers this queue; the marker is not advanced on disk,
+        // so the next sync asks again from the old one.
+        synchronized(WaniKaniFiles.lock) { assignments.write(merged) }
+        return Sync.Synced(merged)
+    }
+
+    private fun laterInstant(a: String?, b: String?): String? {
+        if (a == null) return b
+        if (b == null) return a
+        return if ((parseInstant(b) ?: 0L) > (parseInstant(a) ?: 0L)) b else a
+    }
+
+    /** Remembers the level of each subject a queue was built from, so a status can be gated by it later. */
+    private fun noteLevels(account: File, snapshot: AssignmentSnapshot, levels: Map<Int, Int>) {
+        val changed = snapshot.assignments.values.filter { a ->
+            val level = levels[a.subjectId] ?: return@filter false
+            level > 0 && a.level != level
+        }
+        if (changed.isEmpty()) return
+        val updated = LinkedHashMap(snapshot.assignments)
+        for (a in changed) updated[a.id] = a.copy(level = levels.getValue(a.subjectId))
+        synchronized(WaniKaniFiles.lock) {
+            val assignments = WaniKaniAssignmentStore(File(account, ASSIGNMENTS))
+            // Re-read under the lock: a sync that finished since may have newer records than [snapshot].
+            val current = assignments.read() ?: snapshot
+            val merged = LinkedHashMap(current.assignments)
+            for (a in changed) merged[a.id]?.let { merged[a.id] = it.copy(level = levels.getValue(a.subjectId)) }
+            assignments.write(current.copy(assignments = merged))
+        }
     }
 
     /**
@@ -221,46 +303,40 @@ internal class WaniKaniClient(
      */
     suspend fun lessonsQueue(): WaniKaniLessonQueue = serialized {
         val token = credentials.read() ?: return@serialized WaniKaniLessonQueue.NeedsToken
-        val assignments = when (
-            val fetch = api.get(
-                "assignments",
-                listOf("immediately_available_for_lessons" to "true", "hidden" to "false"),
-                token
-            )
-        ) {
-            is WaniKaniFetch.Body -> decodeAssignmentCollection(fetch.text)
-                ?: return@serialized WaniKaniLessonQueue.Unreachable(WaniKaniFailure.MALFORMED)
-
-            WaniKaniFetch.Unauthorized -> return@serialized WaniKaniLessonQueue.AuthRejected
-            WaniKaniFetch.NotFound -> return@serialized WaniKaniLessonQueue.Unreachable(WaniKaniFailure.SERVER)
-            is WaniKaniFetch.Failed -> return@serialized WaniKaniLessonQueue.Unreachable(
-                fetch.failure,
-                fetch.retryAfterSeconds
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val sync = syncAssignments(token, account)
+        val snapshot = when (sync) {
+            is Sync.Synced -> sync.snapshot
+            Sync.AuthRejected -> return@serialized WaniKaniLessonQueue.AuthRejected
+            is Sync.Failed -> sync.stored ?: return@serialized WaniKaniLessonQueue.Unreachable(
+                sync.failure,
+                sync.retryAfterSeconds
             )
         }
-        if (assignments.isEmpty()) return@serialized WaniKaniLessonQueue.Empty
+        val waiting = snapshot.assignments.values.filter { it.waitingForLesson() }
+        if (waiting.isEmpty()) return@serialized lessonsEmptyOrUnreachable(sync)
 
-        val assignmentIds = assignments.associate { it.subjectId to it.id }
+        val assignmentIds = waiting.associate { it.subjectId to it.id }
         val subjects = when (
-            val fetch = api.get("subjects", listOf("ids" to assignmentIds.keys.joinToString(",")), token)
+            val read = api.getSubjectsInChunks(assignmentIds.keys.toList(), token) {
+                decodeLessonSubjectCollection(it, assignmentIds)
+            }
         ) {
-            is WaniKaniFetch.Body -> decodeLessonSubjectCollection(fetch.text, assignmentIds)
-                ?: return@serialized WaniKaniLessonQueue.Unreachable(WaniKaniFailure.MALFORMED)
-
-            WaniKaniFetch.Unauthorized -> return@serialized WaniKaniLessonQueue.AuthRejected
-            WaniKaniFetch.NotFound -> return@serialized WaniKaniLessonQueue.Unreachable(WaniKaniFailure.SERVER)
-            is WaniKaniFetch.Failed -> return@serialized WaniKaniLessonQueue.Unreachable(
-                fetch.failure,
-                fetch.retryAfterSeconds
-            )
+            is ChunkedRead.Complete -> read.items
+            ChunkedRead.Unauthorized -> return@serialized WaniKaniLessonQueue.AuthRejected
+            is ChunkedRead.Failed -> return@serialized WaniKaniLessonQueue.Unreachable(read.failure, read.retryAfterSeconds)
         }
+        noteLevels(account, snapshot, subjects.associate { it.subjectId to it.level })
 
         val maxLevel = entitlementLevel()
         val granted = subjects.filter { it.level <= maxLevel }
         val items = granted
             .sortedWith(compareBy({ it.level }, { it.lessonPosition }, { it.assignmentId }))
         when {
-            items.isNotEmpty() -> WaniKaniLessonQueue.Available(enrichLessonItems(items, token, maxLevel))
+            items.isNotEmpty() -> WaniKaniLessonQueue.Available(
+                enrichLessonItems(items, token, maxLevel),
+                offline = sync is Sync.Failed
+            )
             subjects.isNotEmpty() -> WaniKaniLessonQueue.Locked
             else -> WaniKaniLessonQueue.Empty
         }
@@ -288,9 +364,9 @@ internal class WaniKaniClient(
         val batch = items.take(LESSON_DETAIL_LIMIT)
         val ids = batch.flatMap { item -> item.components.map { it.id } + item.amalgamationIds }.distinct()
         if (ids.isEmpty()) return items
-        val fetch = api.get("subjects", listOf("ids" to ids.joinToString(",")), token)
-        if (fetch !is WaniKaniFetch.Body) return items
-        val briefs = decodeSubjectBriefs(fetch.text)?.associateBy { it.id } ?: return items
+        val read = api.getSubjectsInChunks(ids, token, ::decodeSubjectBriefs)
+        if (read !is ChunkedRead.Complete) return items
+        val briefs = read.items.associateBy { it.id }
         val detailed = batch.map { item ->
             item.copy(
                 components = item.components.map { component ->
@@ -351,6 +427,122 @@ internal class WaniKaniClient(
             )
         }
     }
+
+    /**
+     * Writes a finished review to the account's outbox *before* anything is sent, so an answer
+     * survives the process being killed with the request in flight. Does not touch the network and
+     * does not wait for one: it takes only the short file lock, never the lock a request holds.
+     *
+     * One row per assignment - finishing the same assignment again replaces its row.
+     * [availableAtMillis] is the assignment's `available_at` as the queue reported it (0 if unknown),
+     * which decides later whether `created_at` may be sent.
+     */
+    fun queueReview(
+        assignmentId: Int,
+        subjectId: Int,
+        incorrectMeaningAnswers: Int,
+        incorrectReadingAnswers: Int,
+        completedAtMillis: Long,
+        availableAtMillis: Long
+    ): WaniKaniReviewQueued {
+        if (assignmentId <= 0 || subjectId <= 0 || incorrectMeaningAnswers < 0 || incorrectReadingAnswers < 0 ||
+            completedAtMillis <= 0
+        ) {
+            return WaniKaniReviewQueued.Failed(WaniKaniFailure.MALFORMED)
+        }
+        val token = credentials.read() ?: return WaniKaniReviewQueued.NeedsToken
+        val outbox = outbox(token)
+        val queued = outbox.enqueue(
+            PendingReview(
+                assignmentId, subjectId, incorrectMeaningAnswers, incorrectReadingAnswers,
+                completedAtMillis, availableAtMillis.coerceAtLeast(0L)
+            )
+        )
+        return if (queued) WaniKaniReviewQueued.Queued(outbox.read().pending.size)
+        else WaniKaniReviewQueued.Failed(WaniKaniFailure.STORAGE)
+    }
+
+    /**
+     * Sends the outbox's rows. One pass at a time ([drainLock]), and not under the lock a lookup holds,
+     * so queueing the next answer never waits behind a slow request. Rows still inside their backoff
+     * are left alone unless [force] - the reader pressing "Send again" - is set.
+     */
+    suspend fun drainReviewOutbox(force: Boolean): WaniKaniDrainResult = withContext(Dispatchers.IO) {
+        drainLock.withLock {
+            val token = credentials.read() ?: return@withLock WaniKaniDrainResult(
+                WaniKaniDrainResult.Outcome.NEEDS_TOKEN, 0, 0, 0
+            )
+            val account = WaniKaniFiles.accountDir(store.root, token)
+            val result = WaniKaniReviewSender(api, WaniKaniOutbox(File(account, OUTBOX)), WaniKaniLedger(File(account, LEDGER)), now)
+                .drain(token, force)
+            WaniKaniDrainResult(
+                WaniKaniDrainResult.Outcome.valueOf(result.outcome.name),
+                result.sent, result.pending, result.rejected, result.failure, result.retryAfterSeconds
+            )
+        }
+    }
+
+    /** What the outbox holds; null when no token is configured. */
+    fun reviewOutbox(): WaniKaniOutboxStatus? {
+        val token = credentials.read() ?: return null
+        val state = outbox(token).read()
+        return WaniKaniOutboxStatus(
+            pending = state.pending.size,
+            rejected = state.rejected.map { WaniKaniRejectedReview(it.assignmentId, it.subjectId, it.completedAt, it.message) },
+            authRejected = state.authRejected,
+            lastError = state.pending.mapNotNull { it.lastError }.lastOrNull()
+        )
+    }
+
+    /** Clears the rejected list the reader has seen. False when there is no token or the file could not be written. */
+    fun clearRejectedReviews(): Boolean {
+        val token = credentials.read() ?: return false
+        return outbox(token).clearRejected()
+    }
+
+    /**
+     * How each of [subjectIds] stands on the account, from the local copy alone - no request is made.
+     * A subject with no assignment in the copy answers untracked. While the entitlement is restricted
+     * (a free account, or a lapsed subscription) only a subject whose level is known and granted is
+     * answered; the rest are returned untracked rather than from a copy that may predate the lapse.
+     */
+    fun subjectStatuses(subjectIds: List<Int>): WaniKaniSubjectStatuses {
+        val token = credentials.read() ?: return WaniKaniSubjectStatuses(subjectIds.map(::untracked), null)
+        val snapshot = WaniKaniAssignmentStore(File(WaniKaniFiles.accountDir(store.root, token), ASSIGNMENTS)).read()
+            ?: return WaniKaniSubjectStatuses(subjectIds.map(::untracked), null)
+        val maxLevel = entitlementLevel()
+        val bySubject = HashMap<Int, StoredAssignment>(snapshot.assignments.size * 2)
+        for (a in snapshot.assignments.values) if (!a.hidden) bySubject[a.subjectId] = a
+        val statuses = subjectIds.map { id ->
+            val a = bySubject[id]
+            when {
+                a == null -> untracked(id)
+                maxLevel < WaniKaniEntitlement.MAX_LEVEL && (a.level <= 0 || a.level > maxLevel) -> untracked(id)
+                else -> WaniKaniSubjectStatus(
+                    subjectId = id, tracked = true, srsStage = a.srsStage, unlocked = a.unlockedAt > 0,
+                    started = a.startedAt > 0, passed = a.passedAt > 0, burned = a.burnedAt > 0
+                )
+            }
+        }
+        return WaniKaniSubjectStatuses(statuses, snapshot.syncedAt.takeIf { it > 0 })
+    }
+
+    private fun untracked(id: Int) = WaniKaniSubjectStatus(id, false, 0, false, false, false, false)
+
+    /** The ledger of accepted reviews, with reviews per local day; null when no token is configured. */
+    fun reviewLedger(zone: ZoneId = ZoneId.systemDefault()): WaniKaniLedgerSummary? {
+        val token = credentials.read() ?: return null
+        val ledger = WaniKaniLedger(File(WaniKaniFiles.accountDir(store.root, token), LEDGER))
+        val snapshot = ledger.read()
+        return WaniKaniLedgerSummary(
+            total = snapshot.entries.size,
+            perDay = ledger.perDay(zone),
+            truncatedThrough = snapshot.truncatedThrough,
+            dropped = snapshot.dropped
+        )
+    }
+
+    private fun outbox(token: String) = WaniKaniOutbox(File(WaniKaniFiles.accountDir(store.root, token), OUTBOX))
 
     /** The content behind one tap, from the cache when it is there and from WaniKani when it is not. */
     suspend fun lookup(target: WaniKaniTarget, refresh: Boolean): WaniKaniLookup = serialized {
@@ -663,6 +855,17 @@ internal class WaniKaniClient(
          * the credential they all share are what has to be protected.
          */
         val lock = Mutex()
+
+        /**
+         * Held by a pass over the outbox, and by a disconnect: one pass at a time, and no result is
+         * written into files a disconnect has just deleted. Deliberately not [lock], so an answer can
+         * be queued - and a lookup made - while a send is waiting on the network.
+         */
+        val drainLock = Mutex()
+
+        const val ASSIGNMENTS = "assignments.json"
+        const val OUTBOX = "outbox.json"
+        const val LEDGER = "ledger.jsonl"
 
         /**
          * How long a "WaniKani has no subject for this" answer is trusted. WaniKani keeps adding

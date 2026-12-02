@@ -46,7 +46,8 @@ object WaniKaniRepository {
     suspend fun reconnect(context: Context): WaniKaniConnection = client(context).reconnect()
 
     /**
-     * Forgets the token and every cached subject, image and entitlement. False when either the token
+     * Forgets the token and everything on the device: cached subjects, images and entitlement, and the
+     * account's assignment copy, waiting answers and review ledger. False when either the token
      * or something in the cache could not be cleared, so the caller can say so instead of promising a
      * clean device.
      */
@@ -94,6 +95,40 @@ object WaniKaniRepository {
      */
     suspend fun startLesson(context: Context, assignmentId: Int): WaniKaniLessonStart =
         client(context).startLesson(assignmentId)
+
+    /**
+     * Writes a finished review to the account's on-device outbox before anything is sent; the caller
+     * may move on as soon as this returns. Send it with [drainReviewOutbox].
+     */
+    fun queueReview(
+        context: Context,
+        assignmentId: Int,
+        subjectId: Int,
+        incorrectMeaningAnswers: Int,
+        incorrectReadingAnswers: Int,
+        completedAtMillis: Long,
+        availableAtMillis: Long
+    ): WaniKaniReviewQueued = client(context).queueReview(
+        assignmentId, subjectId, incorrectMeaningAnswers, incorrectReadingAnswers,
+        completedAtMillis, availableAtMillis
+    )
+
+    /** Sends the answers waiting in the outbox - on foreground, on hub open, before a session. */
+    suspend fun drainReviewOutbox(context: Context, force: Boolean): WaniKaniDrainResult =
+        client(context).drainReviewOutbox(force)
+
+    /** What the outbox holds: answers waiting, answers WaniKani refused, and whether to reconnect. */
+    fun reviewOutbox(context: Context): WaniKaniOutboxStatus? = client(context).reviewOutbox()
+
+    /** Clears the list of refused reviews once the reader has seen it. */
+    fun clearRejectedReviews(context: Context): Boolean = client(context).clearRejectedReviews()
+
+    /** How each subject stands on the account, from the local assignment copy: no request is made. */
+    fun subjectStatuses(context: Context, subjectIds: List<Int>): WaniKaniSubjectStatuses =
+        client(context).subjectStatuses(subjectIds)
+
+    /** The ledger of reviews WaniKani accepted, with reviews per local day. */
+    fun reviewLedger(context: Context): WaniKaniLedgerSummary? = client(context).reviewLedger()
 
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {

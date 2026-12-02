@@ -8,12 +8,14 @@ package com.gaten.app.rn
 
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
 import com.gaten.app.wanikani.MAX_DAILY_LESSONS
 import com.gaten.app.wanikani.MIN_DAILY_LESSONS
 import com.gaten.app.wanikani.WaniKaniConnection
+import com.gaten.app.wanikani.WaniKaniDrainResult
 import com.gaten.app.wanikani.WaniKaniFailure
 import com.gaten.app.wanikani.WaniKaniLessonItem
 import com.gaten.app.wanikani.WaniKaniLessonQueue
@@ -25,6 +27,7 @@ import com.gaten.app.wanikani.WaniKaniRecallSide
 import com.gaten.app.wanikani.WaniKaniRepository
 import com.gaten.app.wanikani.WaniKaniReviewItem
 import com.gaten.app.wanikani.WaniKaniReviewQueue
+import com.gaten.app.wanikani.WaniKaniReviewQueued
 import com.gaten.app.wanikani.WaniKaniReviewSubmission
 import com.gaten.app.wanikani.WaniKaniStatsResult
 import com.gaten.app.wanikani.WaniKaniSubject
@@ -251,6 +254,8 @@ class GatenWaniKaniModule(
                                     queue.items.forEach { pushMap(it.toJsMap()) }
                                 }
                             )
+                            // True when the sync could not be made and the stored copy answered.
+                            putBoolean("offline", queue.offline)
                         }
                     )
 
@@ -343,6 +348,243 @@ class GatenWaniKaniModule(
     }
 
     /**
+     * Writes one finished review to the on-device outbox and resolves as soon as it is on the disk -
+     * the screen may move on without waiting for the network. `completedAt` is when the subject was
+     * really finished and `availableAt` the assignment's own time from the queue (0 when unknown).
+     *
+     * Resolves `{ status: "queued", pending }`, `{ status: "needsToken" }` or
+     * `{ status: "failed", failure }` (MALFORMED for a bad id or count, STORAGE for a disk that
+     * refused it). The review is counted for today's review total here, once per subject, because it
+     * is done the moment it is kept; the stats are marked outdated when it is later accepted.
+     */
+    @ReactMethod
+    fun queueReview(
+        assignmentId: Double,
+        subjectId: Double,
+        incorrectMeaningAnswers: Double,
+        incorrectReadingAnswers: Double,
+        completedAt: Double,
+        availableAt: Double,
+        promise: Promise
+    ) {
+        scope.launch {
+            try {
+                val account = learningPreferences.currentAccount()
+                when (
+                    val queued = WaniKaniRepository.queueReview(
+                        reactApplicationContext,
+                        assignmentId.toInt(),
+                        subjectId.toInt(),
+                        incorrectMeaningAnswers.toInt(),
+                        incorrectReadingAnswers.toInt(),
+                        completedAt.toLong(),
+                        availableAt.toLong()
+                    )
+                ) {
+                    is WaniKaniReviewQueued.Queued -> {
+                        try {
+                            learningPreferences.recordReviewedSubject(subjectId.toInt(), account)
+                        } catch (e: Exception) {
+                            // Best-effort, as in submitReview: a counter must not fail a kept answer.
+                        }
+                        promise.resolve(
+                            Arguments.createMap().apply {
+                                putString("status", "queued")
+                                putInt("pending", queued.pending)
+                            }
+                        )
+                    }
+                    WaniKaniReviewQueued.NeedsToken -> promise.resolve(status("needsToken"))
+                    is WaniKaniReviewQueued.Failed -> promise.resolve(unreachable(queued.failure, null))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * Sends the answers waiting in the outbox: on app foreground, when the hub opens, before a new
+     * review session starts, and from "Send again" (`force`, which ignores the backoff). Resolves
+     * `{ status, sent, pending, rejected, failure?, retryAfterSeconds? }` where `status` is `idle`,
+     * `drained`, `waiting`, `authRejected`, `failed` or `needsToken`. When anything was accepted the
+     * cached stats are marked outdated, so the next dashboard read is a fresh one.
+     */
+    @ReactMethod
+    fun drainReviewOutbox(force: Boolean, promise: Promise) {
+        scope.launch {
+            try {
+                val account = learningPreferences.currentAccount()
+                val result = WaniKaniRepository.drainReviewOutbox(reactApplicationContext, force)
+                if (result.sent > 0) waniKaniStats(reactApplicationContext).markDirty(account)
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putString(
+                            "status",
+                            when (result.outcome) {
+                                WaniKaniDrainResult.Outcome.IDLE -> "idle"
+                                WaniKaniDrainResult.Outcome.DRAINED -> "drained"
+                                WaniKaniDrainResult.Outcome.WAITING -> "waiting"
+                                WaniKaniDrainResult.Outcome.AUTH_REJECTED -> "authRejected"
+                                WaniKaniDrainResult.Outcome.FAILED -> "failed"
+                                WaniKaniDrainResult.Outcome.NEEDS_TOKEN -> "needsToken"
+                            }
+                        )
+                        putInt("sent", result.sent)
+                        putInt("pending", result.pending)
+                        putInt("rejected", result.rejected)
+                        result.failure?.let { putString("failure", it.name) }
+                        result.retryAfterSeconds?.let { putDouble("retryAfterSeconds", it.toDouble()) }
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * What the outbox holds: `pending` answers waiting, `authRejected` when the token was refused and
+     * the reader has to reconnect, `lastError` (a failure name) and the `rejected` list - reviews
+     * WaniKani refused for good, each with its `assignmentId`, `subjectId`, `completedAt` and
+     * `message` - until [clearRejectedReviews]. A device with no token resolves all-empty.
+     */
+    @ReactMethod
+    fun reviewOutbox(promise: Promise) {
+        scope.launch {
+            try {
+                val outbox = WaniKaniRepository.reviewOutbox(reactApplicationContext)
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putInt("pending", outbox?.pending ?: 0)
+                        putBoolean("authRejected", outbox?.authRejected ?: false)
+                        outbox?.lastError?.let { putString("lastError", it) } ?: putNull("lastError")
+                        putArray(
+                            "rejected",
+                            Arguments.createArray().apply {
+                                outbox?.rejected?.forEach {
+                                    pushMap(
+                                        Arguments.createMap().apply {
+                                            putInt("assignmentId", it.assignmentId)
+                                            putInt("subjectId", it.subjectId)
+                                            putDouble("completedAt", it.completedAt.toDouble())
+                                            putString("message", it.message)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /** Clears the refused-reviews list once the reader has seen it. Resolves true when it is empty. */
+    @ReactMethod
+    fun clearRejectedReviews(promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(WaniKaniRepository.clearRejectedReviews(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * How each of [subjectIds] stands on the account, from the on-device assignment copy - no request
+     * is made. Resolves `{ syncedAt, statuses: [{ subjectId, tracked, srsStage, unlocked, started,
+     * passed, burned }] }`; `syncedAt` is epoch milliseconds or null when the copy was never synced
+     * (open the review or lesson page once to fill it). A subject the account has no assignment for
+     * is `tracked: false`.
+     */
+    @ReactMethod
+    fun subjectStatuses(subjectIds: ReadableArray, promise: Promise) {
+        scope.launch {
+            try {
+                val ids = (0 until subjectIds.size()).map { subjectIds.getDouble(it).toInt() }
+                val result = WaniKaniRepository.subjectStatuses(reactApplicationContext, ids)
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        result.syncedAt?.let { putDouble("syncedAt", it.toDouble()) } ?: putNull("syncedAt")
+                        putArray(
+                            "statuses",
+                            Arguments.createArray().apply {
+                                result.statuses.forEach {
+                                    pushMap(
+                                        Arguments.createMap().apply {
+                                            putInt("subjectId", it.subjectId)
+                                            putBoolean("tracked", it.tracked)
+                                            putInt("srsStage", it.srsStage)
+                                            putBoolean("unlocked", it.unlocked)
+                                            putBoolean("started", it.started)
+                                            putBoolean("passed", it.passed)
+                                            putBoolean("burned", it.burned)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * The on-device ledger of reviews WaniKani accepted: `total`, `perDay` (`[{ date: "YYYY-MM-DD",
+     * count }]` in the device's local time zone, oldest first), and where the cap cut it -
+     * `truncatedThrough` (epoch milliseconds, or null) and `dropped`. All-empty with no token.
+     */
+    @ReactMethod
+    fun reviewLedger(promise: Promise) {
+        scope.launch {
+            try {
+                val ledger = WaniKaniRepository.reviewLedger(reactApplicationContext)
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putInt("total", ledger?.total ?: 0)
+                        putArray(
+                            "perDay",
+                            Arguments.createArray().apply {
+                                ledger?.perDay?.forEach { (date, count) ->
+                                    pushMap(
+                                        Arguments.createMap().apply {
+                                            putString("date", date)
+                                            putInt("count", count)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                        ledger?.truncatedThrough?.let { putDouble("truncatedThrough", it.toDouble()) } ?: putNull("truncatedThrough")
+                        putDouble("dropped", (ledger?.dropped ?: 0L).toDouble())
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
      * The lesson queue: the subjects waiting to be learned, for the lesson screen to teach and quiz
      * one after another. Same shape and same states as [reviewQueue], against the lessons filter.
      */
@@ -360,6 +602,7 @@ class GatenWaniKaniModule(
                                     queue.items.forEach { pushMap(it.toJsMap()) }
                                 }
                             )
+                            putBoolean("offline", queue.offline)
                         }
                     )
 
@@ -685,6 +928,9 @@ class GatenWaniKaniModule(
         putInt("level", level)
         putString("meaningMnemonic", meaningMnemonic)
         putString("readingMnemonic", readingMnemonic)
+        putInt("assignmentId", assignmentId)
+        // Epoch milliseconds as a double (an Int would overflow); 0 when the assignment had no time.
+        putDouble("availableAt", availableAt.toDouble())
         putArray(
             "contextSentences",
             Arguments.createArray().apply {
