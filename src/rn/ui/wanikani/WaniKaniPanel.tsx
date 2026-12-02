@@ -35,6 +35,9 @@ import {Button, Icon, IconButton} from "../components";
 import {ReferenceBody, ReferenceSection, ReferenceTile, ReferenceValue} from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {useTheme} from "../theme";
+import {ProgressPips} from "./LookupProgressMark";
+import {filledPips, lookupRequests, requestKey, statusLine} from "./lookupProgressModel";
+import {useLookupProgress} from "./useLookupProgress";
 import {
   CONTENT_COLUMN,
   contentInsetFor,
@@ -335,6 +338,32 @@ export function WaniKaniPanel({
   );
 }
 
+/**
+ * One line under a kanji page's heading saying where the kanji stands on the connected account, from
+ * the device's local copy: the pips, the group in words, and - only when that copy is more than a day
+ * old - when it is from. Nothing for a kanji the account does not track, or with the setting off.
+ */
+function KanjiStatusLine({character}: {character: string}) {
+  const {colors} = useTheme();
+  const requests = useMemo(() => lookupRequests(null, [character]), [character]);
+  const progress = useLookupProgress(requests);
+  const item = progress.items.get(requestKey({kind: "kanji", text: character}));
+  const line = item ? statusLine(item.progress, progress.syncedAt, Date.now()) : null;
+  if (item == null || line == null) {
+    return null;
+  }
+  return (
+    <View
+      accessible
+      accessibilityLabel={line}
+      style={{flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12}}
+    >
+      <ProgressPips progress={item.progress} size={7} gap={4} />
+      <Text style={[typeScale.labelSmall, {color: colors.onSurfaceVariant, flexShrink: 1}]}>{line}</Text>
+    </View>
+  );
+}
+
 function AvailableContent({
   kanji,
   radical,
@@ -363,6 +392,7 @@ function AvailableContent({
 
   return (
     <View style={CONTENT_COLUMN}>
+      {kanji != null && <KanjiStatusLine character={kanji.character} />}
       {/* A radical's drawing is the page's anchor, so it leads the page on its own — no panel behind
           it and no rule under it; the meaning is the first section, the way every other page states
           one. */}

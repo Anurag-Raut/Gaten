@@ -20,7 +20,7 @@
  * Nothing here reports a success in prose: a save that worked shows through the button's own
  * Saving… → Save round-trip, and only failures take ink under the field they belong to.
  */
-import React, {useEffect, useState} from "react";
+import React, {useCallback, useEffect, useState} from "react";
 import {KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions} from "react-native";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
@@ -107,6 +107,7 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
   // The review session's own settings, drafted here and written by the same Save. `null` until the
   // stored values are read, so an unknown value is never written over with an assumption.
   const [sessionSize, setSessionSize] = useState<number | null>(null);
+  const [lookupProgress, setLookupProgress] = useState(true);
   const [varyFont, setVaryFont] = useState(false);
   const [reviewPrefsError, setReviewPrefsError] = useState<string | null>(null);
 
@@ -144,6 +145,27 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
       cancelled = true;
     };
   }, [preferenceRefresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void GatenWaniKani.getLookupProgressEnabled()
+      .then((stored) => {
+        if (!cancelled) setLookupProgress(stored);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Applied the moment it is flipped, like the other switches on the settings pages; a write that did
+  // not take reads back as what the device now has.
+  const changeLookupProgress = useCallback((enabled: boolean) => {
+    setLookupProgress(enabled);
+    void GatenWaniKani.setLookupProgressEnabled(enabled)
+      .then(setLookupProgress)
+      .catch(() => setLookupProgress(!enabled));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -491,6 +513,13 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
             value={varyFont}
             onValueChange={setVaryFont}
             disabled={saving || sessionSize == null}
+          />
+          <SwitchRow
+            icon="palette"
+            title="Show WaniKani progress in lookups"
+            summary="Mark kanji and words with where they stand on your account: Apprentice to Burned. Read from this phone; no request is made."
+            value={lookupProgress}
+            onValueChange={changeLookupProgress}
           />
         </SettingsGroup>
 

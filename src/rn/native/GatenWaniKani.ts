@@ -10,6 +10,7 @@
  * (`status: "failed"`), because the dashboard shows it beside the numbers it already has.
  */
 import { NativeModules } from "react-native";
+import type { LookupProgressAnswer, LookupProgressRequest } from "../ui/wanikani/lookupProgressModel";
 
 /** What checking a token answered. */
 export type WaniKaniConnectionResult =
@@ -417,8 +418,22 @@ export interface WaniKaniReviewPreferences {
   varyFont: boolean;
 }
 
+/** What bringing the copy lookups are marked from up to date answered. */
+export interface WaniKaniLookupSyncResult {
+  outcome: "UP_TO_DATE" | "SYNCED" | "PARTIAL" | "FAILED" | "AUTH_REJECTED" | "NEEDS_TOKEN";
+  /** Subjects the lookup index can resolve now. */
+  indexed: number;
+  /** Subjects still waiting to be read into it (the pass was capped or cut short). */
+  remaining: number;
+  syncedAt: number | null;
+}
+
 interface GatenWaniKaniNative {
   isConfigured(): Promise<boolean>;
+  getLookupProgressEnabled(): Promise<boolean>;
+  setLookupProgressEnabled(enabled: boolean): Promise<boolean>;
+  lookupProgress(requests: LookupProgressRequest[]): Promise<LookupProgressAnswer>;
+  syncLookupProgress(maxAgeMs: number): Promise<WaniKaniLookupSyncResult>;
   getReviewPreferences(): Promise<WaniKaniReviewPreferences>;
   setReviewPreferences(sessionSize: number, varyFont: boolean): Promise<WaniKaniReviewPreferences>;
   getLearningPreferences(): Promise<WaniKaniLearningPreferences>;
@@ -458,6 +473,32 @@ interface GatenWaniKaniNative {
 }
 
 const GatenWaniKani = NativeModules.GatenWaniKani as GatenWaniKaniNative;
+
+/** Whether lookups are marked with WaniKani progress ("Show WaniKani progress in lookups"); on by default. */
+export function getLookupProgressEnabled(): Promise<boolean> {
+  return GatenWaniKani.getLookupProgressEnabled();
+}
+
+/** Stores the setting and resolves what the device now has. */
+export function setLookupProgressEnabled(enabled: boolean): Promise<boolean> {
+  return GatenWaniKani.setLookupProgressEnabled(enabled);
+}
+
+/**
+ * Where kanji and words stand on the account, from the on-device copy alone - no request is made, so
+ * it is safe on the lookup path.
+ */
+export function lookupProgress(requests: LookupProgressRequest[]): Promise<LookupProgressAnswer> {
+  return GatenWaniKani.lookupProgress(requests);
+}
+
+/**
+ * Brings the copy lookups are marked from up to date when it is older than [maxAgeMs]. Called when the
+ * app is foregrounded, never from the lookup overlay.
+ */
+export function syncLookupProgress(maxAgeMs: number): Promise<WaniKaniLookupSyncResult> {
+  return GatenWaniKani.syncLookupProgress(maxAgeMs);
+}
 
 /** True when a token is stored; cheap enough to call while a screen renders. */
 export function isConfigured(): Promise<boolean> {

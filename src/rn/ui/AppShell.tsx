@@ -17,6 +17,7 @@
  * a step and push the flow onto Home's own stack.
  */
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import {useLookupProgressSync} from "./wanikani/useLookupProgressSync";
 import {
   Animated,
   BackHandler,
@@ -406,6 +407,7 @@ function SwipeGate({
 
 export function AppShell() {
   const {colors, dark} = useTheme();
+  useLookupProgressSync();
   const searchActive = searchStore.useSearchState().searchActive;
   const navigationRef = useNavigationContainerRef<RootTabParamList>();
   // The pager's own first guess at its size, so the bar's indicator is already at the right tab on

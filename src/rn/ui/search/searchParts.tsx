@@ -12,7 +12,10 @@
  * screen that shows them reads the store in scope: Home's default, or the lookup sheet's own
  * scoped instance while the overlay is up.
  */
-import React, {useRef} from "react";
+import {ProgressPips} from "../wanikani/LookupProgressMark";
+import {describeWithProgress, lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
+import {useLookupProgress} from "../wanikani/useLookupProgress";
+import React, {useMemo, useRef} from "react";
 import {
   StyleSheet,
   Text,
@@ -329,9 +332,13 @@ export const ResultCard = React.memo(function ResultCard({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
+  // Where the headword stands on the connected WaniKani account, from the device's local copy. The
+  // first frame has no mark; a kana-only or unmatched headword never gets one.
+  const requests = useMemo(() => lookupRequests(hit.primary), [hit.primary]);
+  const progress = useLookupProgress(requests).items.get(requestKey({kind: "word", text: hit.primary}))?.progress;
   return (
     <PressableCard
-      accessibilityLabel={`Open ${hit.primary}`}
+      accessibilityLabel={describeWithProgress(`Open ${hit.primary}`, progress)}
       onPress={() => onOpen(hit.id)}
       style={[styles.resultCard, flat ? styles.resultCardFlat : {backgroundColor: colors.surfaceVariant}]}
     >
@@ -342,6 +349,7 @@ export const ResultCard = React.memo(function ResultCard({
               {hit.primary}
             </Text>
             {hit.common && <CommonChip />}
+            {progress != null && <ProgressPips progress={progress} size={4} gap={2} />}
           </View>
           {hit.kana.length > 0 && (
             <Text
