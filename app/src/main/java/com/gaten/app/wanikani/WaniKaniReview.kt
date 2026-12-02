@@ -63,8 +63,24 @@ data class WaniKaniReviewItem(
     /** The subject's reading mnemonic, or empty when WaniKani gives none. */
     val readingMnemonic: String,
     /** Example sentences for a vocabulary subject; empty for the kinds WaniKani gives none. */
-    val contextSentences: List<WaniKaniContextSentence>
+    val contextSentences: List<WaniKaniContextSentence>,
+    /**
+     * The `type` WaniKani gives the primary accepted reading (`onyomi`, `kunyomi`, `nanori`), or
+     * null when there is no reading or the payload names none. What a "we're looking for the
+     * on'yomi" nudge says the reader should have typed.
+     */
+    val readingType: String? = null,
+    /**
+     * The readings WaniKani lists for the subject but does **not** accept (`accepted_answer` false),
+     * folded to hiragana like [readings], each with its type. A reading answer that lands on one of
+     * these is a near miss worth a nudge - the kun'yomi of a kanji whose on'yomi is asked for - rather
+     * than a plain wrong answer. Never contains an accepted reading.
+     */
+    val otherReadings: List<WaniKaniReadingHint> = emptyList()
 )
+
+/** A listed reading WaniKani does not accept for a review, in hiragana, and what kind it is. */
+data class WaniKaniReadingHint(val reading: String, val type: String)
 
 /**
  * What asking for the review queue answered. The states a read can be in are the ones the reference

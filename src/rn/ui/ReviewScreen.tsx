@@ -418,6 +418,7 @@ export function ReviewScreen({
             onCheck={() => reviewActions.wkCheck()}
             onContinue={() => reviewActions.wkContinue()}
             onRetrySubmit={() => reviewActions.wkRetrySubmit()}
+            onToggleWrapUp={() => reviewActions.wkToggleWrapUp()}
           />
         ) : step.kind === "wkLesson" ? (
           <WaniKaniLesson

@@ -146,8 +146,47 @@ private fun decodeReviewSubject(resource: JSONObject): WaniKaniReviewItem? {
         level = data.optInt("level", 0),
         meaningMnemonic = markedWaniKaniText(data.optionalText("meaning_mnemonic") ?: ""),
         readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
-        contextSentences = decodeContextSentences(data.optJSONArray("context_sentences"))
+        contextSentences = decodeContextSentences(data.optJSONArray("context_sentences")),
+        readingType = decodePrimaryReadingType(data.optJSONArray("readings")),
+        otherReadings = decodeOtherReadings(data.optJSONArray("readings"))
     )
+}
+
+/**
+ * The `type` of the primary accepted reading, falling back to the first accepted one when none is
+ * marked primary; null when no accepted reading names a type.
+ */
+private fun decodePrimaryReadingType(array: JSONArray?): String? {
+    if (array == null) return null
+    var first: String? = null
+    for (index in 0 until array.length()) {
+        val entry = array.optJSONObject(index) ?: continue
+        if (!entry.optBoolean("accepted_answer", false)) continue
+        val type = entry.optionalText("type") ?: continue
+        if (entry.optBoolean("primary", false)) return type
+        if (first == null) first = type
+    }
+    return first
+}
+
+/**
+ * The readings WaniKani lists but does not accept, folded to hiragana and paired with their type, in
+ * the order listed and without repeats. A reading that is also accepted under another entry is left
+ * out: it would be right, so it can never be a near miss.
+ */
+private fun decodeOtherReadings(array: JSONArray?): List<WaniKaniReadingHint> {
+    if (array == null) return emptyList()
+    val accepted = decodeReviewReadings(array).toSet()
+    val others = LinkedHashSet<WaniKaniReadingHint>()
+    for (index in 0 until array.length()) {
+        val entry = array.optJSONObject(index) ?: continue
+        if (entry.optBoolean("accepted_answer", false)) continue
+        val type = entry.optionalText("type") ?: continue
+        val folded = readingAnswerHiragana(entry.optionalText("reading") ?: continue)
+        if (folded.isEmpty() || folded in accepted) continue
+        others.add(WaniKaniReadingHint(folded, type))
+    }
+    return others.toList()
 }
 
 /**

@@ -24,6 +24,8 @@ import com.gaten.app.wanikani.WaniKaniRecall
 import com.gaten.app.wanikani.WaniKaniRecallSide
 import com.gaten.app.wanikani.WaniKaniRepository
 import com.gaten.app.wanikani.WaniKaniReviewItem
+import com.gaten.app.wanikani.WaniKaniReviewPreferences
+import com.gaten.app.wanikani.isValidSessionSize
 import com.gaten.app.wanikani.WaniKaniReviewQueue
 import com.gaten.app.wanikani.WaniKaniReviewSubmission
 import com.gaten.app.wanikani.WaniKaniStatsResult
@@ -65,6 +67,7 @@ class GatenWaniKaniModule(
 ) : ReactContextBaseJavaModule(reactContext) {
     private val scope = bridgeScope()
     private val learningPreferences = WaniKaniLearningPreferences(reactContext)
+    private val reviewPreferences = WaniKaniReviewPreferences(reactContext)
     private val lessonStartMutex = Mutex()
 
     init {
@@ -120,6 +123,38 @@ class GatenWaniKaniModule(
             promise.reject(CODE_REPOSITORY, e.message ?: "Could not save WaniKani preferences", e)
         }
     }
+
+    /** The review session's settings: its size (0 is All) and whether the prompt's font varies. */
+    @ReactMethod
+    fun getReviewPreferences(promise: Promise) {
+        try {
+            promise.resolve(reviewPreferences.read().toJsMap())
+        } catch (e: Exception) {
+            promise.reject(CODE_REPOSITORY, e.message ?: "Could not read WaniKani review settings", e)
+        }
+    }
+
+    /** Saves both review settings; a size outside All / 10..100 in tens is refused, never stored. */
+    @ReactMethod
+    fun setReviewPreferences(sessionSize: Double, varyFont: Boolean, promise: Promise) {
+        try {
+            require(sessionSize.isFinite() && sessionSize % 1.0 == 0.0 && isValidSessionSize(sessionSize.toInt())) {
+                "Reviews per session must be All or 10 to 100 in tens."
+            }
+            reviewPreferences.setSessionSize(sessionSize.toInt())
+            promise.resolve(reviewPreferences.setVaryFont(varyFont).toJsMap())
+        } catch (e: IllegalArgumentException) {
+            promise.reject("WK_INVALID_SESSION_SIZE", e.message, e)
+        } catch (e: Exception) {
+            promise.reject(CODE_REPOSITORY, e.message ?: "Could not save WaniKani review settings", e)
+        }
+    }
+
+    private fun WaniKaniReviewPreferences.Snapshot.toJsMap(): WritableMap =
+        Arguments.createMap().apply {
+            putInt("sessionSize", sessionSize)
+            putBoolean("varyFont", varyFont)
+        }
 
     /**
      * Checks [token] with WaniKani and stores it when it works — the check also refreshes the
@@ -682,6 +717,20 @@ class GatenWaniKaniModule(
         putString("primaryMeaning", primaryMeaning)
         putArray("readings", readings.toJsArray())
         putString("primaryReading", primaryReading)
+        putString("readingType", readingType)
+        putArray(
+            "otherReadings",
+            Arguments.createArray().apply {
+                otherReadings.forEach { hint ->
+                    pushMap(
+                        Arguments.createMap().apply {
+                            putString("reading", hint.reading)
+                            putString("type", hint.type)
+                        }
+                    )
+                }
+            }
+        )
         putInt("level", level)
         putString("meaningMnemonic", meaningMnemonic)
         putString("readingMnemonic", readingMnemonic)

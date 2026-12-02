@@ -31,7 +31,9 @@ import {reloadKanjiReferenceSource} from "../kanjiReference";
 import {reviewStore} from "../review/review-store";
 import {ScreenHeader} from "../ScreenHeader";
 import {resetWaniKaniStats} from "../analytics/useWaniKaniStats";
-import {FieldLabel, SettingsGroup, TextField} from "./settings-components";
+import {FieldLabel, SettingsGroup, SwitchRow, TextField} from "./settings-components";
+import {PressableScale} from "../PressableScale";
+import {SESSION_SIZES, sessionSizeLabel} from "../review/review-session";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useTheme} from "../theme";
 import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
@@ -102,6 +104,11 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
   const [preferenceLoading, setPreferenceLoading] = useState(true);
   const [preferenceLoadFailed, setPreferenceLoadFailed] = useState(false);
   const [preferenceRefresh, setPreferenceRefresh] = useState(0);
+  // The review session's own settings, drafted here and written by the same Save. `null` until the
+  // stored values are read, so an unknown value is never written over with an assumption.
+  const [sessionSize, setSessionSize] = useState<number | null>(null);
+  const [varyFont, setVaryFont] = useState(false);
+  const [reviewPrefsError, setReviewPrefsError] = useState<string | null>(null);
 
   // The token's state is storage, not memory: read it on every arrival.
   useEffect(() => {
@@ -138,6 +145,22 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
     };
   }, [preferenceRefresh]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void GatenWaniKani.getReviewPreferences()
+      .then((stored) => {
+        if (cancelled) return;
+        setSessionSize(stored.sessionSize);
+        setVaryFont(stored.varyFont);
+      })
+      .catch(() => {
+        if (!cancelled) setReviewPrefsError("Could not load the review settings.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferenceRefresh]);
+
   /**
    * The page's one action. It commits both drafts in the order they can safely be committed: the
    * lesson limit is local and goes first, then a non-blank token is checked with WaniKani and
@@ -166,6 +189,17 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setDailyLimitInput(String(preferences.dailyLimit));
         })
         .catch(() => setPreferenceError("Could not save the daily lesson setting. Try again."))
+        .finally(() => setPreferenceBusy(false));
+    }
+    if (sessionSize != null) {
+      setPreferenceBusy(true);
+      setReviewPrefsError(null);
+      void GatenWaniKani.setReviewPreferences(sessionSize, varyFont)
+        .then((stored) => {
+          setSessionSize(stored.sessionSize);
+          setVaryFont(stored.varyFont);
+        })
+        .catch(() => setReviewPrefsError("Could not save the review settings. Try again."))
         .finally(() => setPreferenceBusy(false));
     }
     if (tokenDraft !== "") {
@@ -398,6 +432,66 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
               </Text>
             )}
           </View>
+        </SettingsGroup>
+
+        <SettingsGroup title="Reviews" style={{marginTop: spacing.l}}>
+          <View style={{paddingVertical: spacing.m}}>
+            <FieldLabel label="Reviews per session" />
+            {/* Eleven choices in one wrapped line of text: the chosen one takes the accent and its
+                underline, the rest stay quiet. Nothing is boxed — a choice is a word, not a card. */}
+            <View
+              accessibilityRole="radiogroup"
+              style={{flexDirection: "row", flexWrap: "wrap", columnGap: spacing.xs}}
+            >
+              {SESSION_SIZES.map((size) => {
+                const selected = size === sessionSize;
+                return (
+                  <PressableScale
+                    key={size}
+                    accessibilityRole="radio"
+                    accessibilityState={{selected, disabled: saving || sessionSize == null}}
+                    accessibilityLabel={size === 0 ? "All reviews per session" : `${size} reviews per session`}
+                    disabled={saving || sessionSize == null}
+                    onPress={() => {
+                      setSessionSize(size);
+                      setReviewPrefsError(null);
+                    }}
+                    style={{minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center"}}
+                  >
+                    <Text
+                      style={[
+                        typeScale.titleMedium,
+                        {color: selected ? colors.accent : colors.onSurfaceVariant},
+                      ]}
+                    >
+                      {sessionSizeLabel(size)}
+                    </Text>
+                    {selected && (
+                      <View
+                        style={{position: "absolute", bottom: 6, width: 20, height: 3, borderRadius: 2, backgroundColor: colors.accent}}
+                      />
+                    )}
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {reviewPrefsError != null && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[typeScale.bodySmall, {color: colors.error, marginTop: spacing.xs}]}
+              >
+                {reviewPrefsError}
+              </Text>
+            )}
+          </View>
+          <SwitchRow
+            icon="palette"
+            title="Vary review font"
+            summary="Draw the prompt in a different Japanese face each time. Tap it to change."
+            value={varyFont}
+            onValueChange={setVaryFont}
+            disabled={saving || sessionSize == null}
+          />
         </SettingsGroup>
 
         {isKnownConnected && !changingToken && (

@@ -430,6 +430,17 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   const meaningMatch = loadTypeScript('src/rn/ui/review/meaning-match.ts');
   const {reviewStore} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji') return romaji;
+    if (name === './wanikani-lesson-steps') {
+      return loadTypeScript('src/rn/ui/review/wanikani-lesson-steps.ts', () => {
+        throw new Error('Unexpected import: wanikani-lesson-steps');
+      });
+    }
+    if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+    if (name === './review-session') {
+      return loadTypeScript('src/rn/ui/review/review-session.ts', () => {
+        throw new Error('Unexpected import: review-session');
+      });
+    }
     if (name === './meaning-match') return meaningMatch;
     if (name === '../../native/GatenAnki') return anki;
     if (name === '../../native/GatenWaniKani') return wk;

@@ -56,6 +56,7 @@ import {SubjectBadge, TaskLabel} from "./wanikani-card-ui";
 import {RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
+import {reviewFontFor} from "./review-session";
 import {reviewCue} from "./wanikani-cue";
 import {MnemonicText} from "../reference/ReferenceText";
 import {useJudgedAnswer} from "./useJudgedAnswer";
@@ -136,6 +137,7 @@ export function WaniKaniReview({
   onCheck,
   onContinue,
   onRetrySubmit,
+  onToggleWrapUp,
 }: {
   session: WaniKaniSession;
   busy: boolean;
@@ -144,6 +146,7 @@ export function WaniKaniReview({
   onCheck: () => void;
   onContinue: () => void;
   onRetrySubmit: () => void;
+  onToggleWrapUp: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -157,6 +160,9 @@ export function WaniKaniReview({
   const correct = session.phase === "correct";
   const failed = session.phase === "submitFailed";
 
+  // Taps on the prompt's character, per subject, when the font varies: each tap moves that subject
+  // one face along, and the count is kept so the subject's reading prompt wears the same face.
+  const [fontTaps, setFontTaps] = useState<Record<number, number>>({});
   const [revealed, setRevealed] = useState(false);
   const [activeTab, setActiveTab] = useState<DetailTab>("meaning");
   const inputRef = useRef<TextInput>(null);
@@ -210,6 +216,25 @@ export function WaniKaniReview({
         <View style={{paddingHorizontal: contentInset}}>
           <ProgressLine value={progress} height={3} />
         </View>
+        {/* Wrap up sits under the progress line, quiet: text, not a button. On, it says how many
+            prompts are left and offers the whole queue back. */}
+        <View style={[styles.wrapUpRow, {paddingHorizontal: contentInset}]}>
+          <Text style={[styles.wrapUpStatus, {color: colors.onSurfaceVariant}]}>
+            {session.wrapUp ? `Wrapping up · ${session.totalParts - session.cursor} left` : ""}
+          </Text>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={session.wrapUp ? "Resume the full session" : "Wrap up this session"}
+            accessibilityState={{disabled: submitting || failed}}
+            disabled={submitting || failed}
+            onPress={onToggleWrapUp}
+            style={styles.wrapUpAction}
+          >
+            <Text style={[styles.wrapUpLabel, {color: colors.accent, opacity: submitting || failed ? 0.4 : 1}]}>
+              {session.wrapUp ? "Resume all" : "Wrap up"}
+            </Text>
+          </PressableScale>
+        </View>
         {/* The footer sits under the keyboard while the reader types, so a save in flight is stated
             above the scrolling card instead: it stays on screen at any scroll position and the
             keyboard cannot cover it. The next prompt replaces it. */}
@@ -231,17 +256,31 @@ export function WaniKaniReview({
               {characters == null ? (
                 <RadicalDrawing subjectId={item.subjectId} />
               ) : (
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.prompt,
-                    single ? styles.promptSingle : styles.promptWord,
-                    {color: colors.onSurface},
-                  ]}
+                <PressableScale
+                  accessibilityRole={session.varyFont ? "button" : undefined}
+                  accessibilityLabel={session.varyFont ? `${characters}. Change font` : undefined}
+                  disabled={!session.varyFont}
+                  onPress={() =>
+                    setFontTaps((taps) => ({...taps, [session.index]: (taps[session.index] ?? 0) + 1}))
+                  }
+                  style={styles.promptPress}
                 >
-                  {characters}
-                </Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.prompt,
+                      single ? styles.promptSingle : styles.promptWord,
+                      session.varyFont && {
+                        fontFamily: reviewFontFor(session.index, fontTaps[session.index] ?? 0),
+                        fontWeight: "normal",
+                      },
+                      {color: colors.onSurface},
+                    ]}
+                  >
+                    {characters}
+                  </Text>
+                </PressableScale>
               )}
               <View style={styles.taskPillWrap}>
                 <TaskLabel task={reading ? "reading" : "meaning"} />
@@ -289,7 +328,7 @@ export function WaniKaniReview({
             </View>
             {session.entryRefused && (
               <Text accessibilityLiveRegion="polite" style={[styles.refused, {color: colors.onSurfaceVariant}]}>
-                Remove invalid characters
+                {session.refusalText ?? "Remove invalid characters"}
               </Text>
             )}
             {session.feedback != null && (
@@ -389,7 +428,12 @@ const styles = StyleSheet.create({
   },
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
+  promptPress: {width: "100%"},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
+  wrapUpRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44},
+  wrapUpStatus: {...typeScale.bodySmall, flexShrink: 1},
+  wrapUpAction: {minHeight: 44, justifyContent: "center", paddingStart: spacing.m},
+  wrapUpLabel: {...typeScale.labelMedium},
   promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
   promptWord: {...typeScale.displayMedium, ...HERO_LETTERING},
   taskPillWrap: {marginTop: spacing.m},
