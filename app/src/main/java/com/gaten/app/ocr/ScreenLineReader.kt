@@ -8,6 +8,7 @@ package com.gaten.app.ocr
 
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,10 @@ import java.util.concurrent.ConcurrentHashMap
  * line read as Latin can still be stylized Japanese. The line's final text is what decides whether
  * it stays in the index — the engine's reading, or ML Kit's own text when the engine is unavailable
  * — and a line with no Japanese in it is dropped ([withDroppedLine]) as soon as that is known.
+ *
+ * Lines whose text came from the accessibility tree ([ScreenLine.isExact]) are never read: [read]
+ * answers with the app's own string at once, [prefetch] skips them, and the index keeps them as they
+ * are, so a recogniser's reading can never replace the exact text.
  *
  * One line is read at a time ([mutex]): there is one model and one phone. A request for a line
  * already read, or being read, joins that read instead of starting a second one, and [close] — when
@@ -144,6 +149,8 @@ class ScreenLineReader(
         priority: OcrJobPriority
     ): Deferred<String>? {
         val line = _text.value.lines.getOrNull(lineIndex) ?: return null
+        // The app's own string: nothing to read, and nothing a recogniser could improve on.
+        if (line.isExact) return CompletableDeferred(line.text)
         return synchronized(results) {
             results[lineIndex]?.let { existing ->
                 if (priority == OcrJobPriority.FOREGROUND &&

@@ -6,6 +6,18 @@
 
 package com.gaten.app.ocr
 
+/** Where a [ScreenLine]'s text came from. */
+enum class LineSource {
+    /** Read off the screenshot by a recogniser: may be wrong, so it is re-read and repaired. */
+    OCR,
+
+    /**
+     * The exact string an app handed Android's accessibility tree for this text. Nothing read it
+     * off pixels, so nothing may re-read, repair or replace it.
+     */
+    ACCESSIBILITY
+}
+
 /**
  * One recognised line of on-screen text.
  *
@@ -16,6 +28,9 @@ package com.gaten.app.ocr
  * A line whose final text turned out to have no Japanese in it is dropped ([withDroppedLine]): it
  * keeps its place in the list, because every line index a gesture hands back addresses that list,
  * but it is left with no text and no boxes, so nothing can reach it.
+ *
+ * A line with [source] [LineSource.ACCESSIBILITY] is exact: [withText] and [withDroppedLine] leave
+ * it untouched, so no later stage can swap its text for a recogniser's guess.
  */
 data class ScreenLine(
     val text: String,
@@ -23,8 +38,13 @@ data class ScreenLine(
     val vertical: Boolean,
     val charBoxes: List<Box>,
     /** Original detector extent for tap crop margins; outlines and hit tests still use [bounds]. */
-    val detectorBounds: Box = bounds
-)
+    val detectorBounds: Box = bounds,
+    /** Whether the text was read off pixels or taken verbatim from the accessibility tree. */
+    val source: LineSource = LineSource.OCR
+) {
+    /** True for a line whose text is the app's own string and must never be re-read or repaired. */
+    val isExact: Boolean get() = source == LineSource.ACCESSIBILITY
+}
 
 /** Everything OCR found on one screen: the lines in reading order, plus the bitmap they came from. */
 data class ScreenText(val lines: List<ScreenLine>, val width: Int, val height: Int)
@@ -90,14 +110,16 @@ fun isFullWidthText(text: String): Boolean = text.isNotEmpty() && text.all { cha
  * both readings share keeps the box the detector drew for it, the characters only the reader saw are
  * cut out of the gap their neighbours left, and the `…` it spells as dots takes the ellipsis's own
  * box. A tap or a highlight then lands on the glyph that was pointed at. The invariant holds:
- * `charBoxes.size == text.length`.
+ * `charBoxes.size == text.length`. An exact (accessibility) line, or the same text again, comes back
+ * unchanged.
  */
 fun ScreenLine.withText(text: String): ScreenLine =
-    copy(text = text, charBoxes = CharBoxAlign.align(this.text, this.charBoxes, text, bounds, vertical))
+    if (isExact || text == this.text) this else copy(text = text, charBoxes = CharBoxAlign.align(this.text, this.charBoxes, text, bounds, vertical))
 
 /** [screen] with the text of line [index] replaced, or [screen] itself when there is no such line. */
 fun ScreenText.withLineText(index: Int, text: String): ScreenText {
     val line = lines.getOrNull(index) ?: return this
+    if (line.isExact) return this
     return copy(lines = lines.toMutableList().also { it[index] = line.withText(text) })
 }
 
@@ -110,6 +132,7 @@ fun ScreenText.withLineText(index: Int, text: String): ScreenText {
  */
 fun ScreenText.withDroppedLine(index: Int): ScreenText {
     val line = lines.getOrNull(index) ?: return this
+    if (line.isExact) return this
     return copy(
         lines = lines.toMutableList().also {
             it[index] = line.copy(text = "", charBoxes = emptyList())

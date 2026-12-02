@@ -58,6 +58,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+import com.gaten.app.ocr.A11yCollection
+import com.gaten.app.ocr.AccessibilityLines
 
 private const val TAG = "Gaten"
 
@@ -66,6 +69,9 @@ private const val PauseAfterFreezeMs = 100L
 
 /** Longest the overlay waits for its frozen first frame to reach the display. */
 private const val FreezeTimeoutMs = 250L
+
+/** Longest the index waits for the accessibility pass once OCR is done; it started with the capture. */
+private const val AccessibilityWaitMs = 300L
 
 /** How long a lost window focus has to stay away before the overlay treats it as the user leaving. */
 private const val FocusBounceMs = 200L
@@ -134,6 +140,12 @@ class OverlayWindowController(
         token: Long,
         /** Whether the overlay draws its own close chip: false when the floating button is the close. */
         showCloseButton: Boolean = true,
+        /**
+         * The accessibility pass started with the capture (see the service), or null when none ran.
+         * Its text replaces the OCR reading of the same screen areas; anything it does not deliver
+         * in time leaves the index exactly what OCR alone would have made.
+         */
+        accessibility: Deferred<A11yCollection?>? = null,
         admission: () -> Boolean
     ): Boolean {
         hide()
@@ -148,7 +160,8 @@ class OverlayWindowController(
             val startedAt = android.os.SystemClock.elapsedRealtime()
             Log.d(TAG, "Early screen scan submitted" +
                 " (+${GatenAccessibilityService.elapsedSinceTrigger()} ms since the trigger)")
-            val result = ScreenTextScanner.scan(context, bitmap)
+            val ocr = ScreenTextScanner.scan(context, bitmap)
+            val result = mergeAccessibilityText(ocr, bitmap, accessibility)
             Log.d(TAG, "Early screen scan ${if (result == null) "unavailable" else "ready"}" +
                 " in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
             result
@@ -285,6 +298,33 @@ class OverlayWindowController(
         }
         mainHandler.postDelayed(onFrozen, FreezeTimeoutMs)
         return true
+    }
+
+    /**
+     * [ocr] with the accessibility text in it: the app's own strings for every screen area that has
+     * them, OCR for the rest. [ocr] itself when the pass delivered nothing in time, nothing usable, or
+     * failed — the lookup then behaves exactly as it did before accessibility text existed.
+     */
+    private suspend fun mergeAccessibilityText(
+        ocr: ScreenText?,
+        bitmap: Bitmap,
+        accessibility: Deferred<A11yCollection?>?
+    ): ScreenText? {
+        if (accessibility == null) return ocr
+        return try {
+            val collection = withTimeoutOrNull(AccessibilityWaitMs) { accessibility.await() } ?: return ocr
+            val lines = AccessibilityLines.linesFor(collection.nodes) { ScreenTextScanner.tightenedLine(bitmap, it) }
+            val merged = AccessibilityLines.merge(ocr, lines, bitmap.width, bitmap.height)
+            val kept = merged?.lines?.count { it.isExact } ?: 0
+            Log.d(TAG, "Accessibility text: $kept exact lines," +
+                " ${(ocr?.lines?.size ?: 0) - ((merged?.lines?.size ?: 0) - kept)} OCR lines dropped as covered")
+            merged
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not merge the accessibility text; OCR only", e)
+            ocr
+        }
     }
 
     /** The lookup UI, transparent apart from what it draws over the capture beneath it. */

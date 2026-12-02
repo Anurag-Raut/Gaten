@@ -104,6 +104,41 @@ object ScreenHits {
         return spans
     }
 
+    /**
+     * The characters of the exact (accessibility) lines a lasso enclosed, one span per line.
+     *
+     * A character is selected when its centre lies inside [selection]; only when no character of any
+     * exact line qualifies — a lasso smaller than a glyph — does the any-pixel overlap of
+     * [spansInSelection] decide instead, so a loop that touches exact text never falls through to
+     * OCR of the same pixels. Spans that hold nothing but whitespace are dropped. Lines come back in
+     * index order and the spans index [ScreenLine.text].
+     */
+    fun exactSpansInSelection(screen: ScreenText, selection: Box): List<LineSpan> {
+        fun spans(selects: (Box) -> Boolean): List<LineSpan> {
+            val found = ArrayList<LineSpan>()
+            screen.lines.forEachIndexed { lineIndex, line ->
+                if (!line.isExact || line.charBoxes.size != line.text.length) return@forEachIndexed
+                var first = -1
+                var last = -1
+                line.charBoxes.forEachIndexed { charIndex, box ->
+                    if (selects(box)) {
+                        if (first < 0) first = charIndex
+                        last = charIndex
+                    }
+                }
+                if (first >= 0 && line.text.substring(first, last + 1).isNotBlank()) {
+                    found.add(LineSpan(lineIndex, first, last + 1))
+                }
+            }
+            return found
+        }
+
+        return spans { box ->
+            box.centreX >= selection.left && box.centreX < selection.right &&
+                box.centreY >= selection.top && box.centreY < selection.bottom
+        }.ifEmpty { spans { it.overlaps(selection) } }
+    }
+
     /** The lines whose characters a lasso covered, in index order and without duplicates. */
     fun linesInSelection(screen: ScreenText, selection: Box): List<Int> =
         spansInSelection(screen, selection).map { it.lineIndex }
