@@ -56,6 +56,8 @@ export const reviewActions = {
   wkCheck: () => reviewStore.wkCheck(),
   wkContinue: () => reviewStore.wkContinue(),
   wkRetrySubmit: () => reviewStore.wkRetrySubmit(),
+  wkSendWaiting: () => reviewStore.wkSendWaiting(),
+  wkClearRejected: () => reviewStore.wkClearRejected(),
   retryWaniKani: () => reviewStore.retryWaniKani(),
   onPaused: () => reviewStore.onPaused(),
   onResumed: (requeue = true) => reviewStore.onResumed(requeue),

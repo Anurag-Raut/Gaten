@@ -28,6 +28,7 @@ import {teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesso
 import * as Anki from "../../native/GatenAnki";
 import {noteSupportMoment} from "../support/support-moments";
 import * as WaniKani from "../../native/GatenWaniKani";
+import type {WaniKaniOutboxState} from "../../native/GatenWaniKani";
 import {getAnkiDecks, loadAnkiDecks} from "../anki/useAnkiDecks";
 import {
   getWaniKaniStats,
@@ -210,6 +211,8 @@ export interface WaniKaniHubState {
   learningPreferences?: WaniKaniLearningPreferences | null;
   learningPreferencesFailed?: boolean;
   sessionFinished?: boolean;
+  /** Finished answers kept on the device and not yet at WaniKani, and any WaniKani refused. */
+  outbox?: WaniKaniOutboxState | null;
   /**
    * The one row action the reader is waiting on — the queue or the sync they just tapped — or null
    * when nothing of theirs is in flight. A background refresh leaves it null, so a row the reader
@@ -368,7 +371,7 @@ function isTerminalWaniKaniStatus(status: string): boolean {
 }
 
 /** The parts one subject asks for: its meaning, and its reading when WaniKani quizzes one. */
-function partsOf(item: WaniKaniReviewItem): number {
+function partsOf(item: Pick<WaniKaniReviewItem, "readings">): number {
   return item.readings.length > 0 ? 2 : 1;
 }
 
@@ -667,6 +670,8 @@ class ReviewStore {
    */
   private pausedLesson: WaniKaniLessonSession | null = null;
   private pausedReview: WaniKaniSession | null = null;
+  /** The last read of the on-device outbox; null until one has been made. */
+  private outbox: WaniKaniOutboxState | null = null;
   private hubRequest = 0;
   private lastHub: WaniKaniHubState | null = null;
   /**
@@ -928,6 +933,7 @@ class ReviewStore {
       learningPreferences: step?.learningPreferences ?? null,
       learningPreferencesFailed: step?.learningPreferencesFailed ?? false,
       sessionFinished: step?.sessionFinished ?? false,
+      outbox: this.outbox,
       pendingAction: this.pendingAction,
       ...patch,
     };
@@ -952,6 +958,7 @@ class ReviewStore {
       noteSupportMoment();
     }
     const request = ++this.hubRequest;
+    void this.syncOutbox(false);
     this.set({step: this.hubStep({refreshing: true, failed: false, failure: null,
       ...(options.sessionFinished ? {sessionFinished: true} : {})})});
     const learning = WaniKani.getLearningPreferences().then(
@@ -983,6 +990,7 @@ class ReviewStore {
    */
   private async refreshWaniKaniHub(): Promise<void> {
     const request = this.hubRequest;
+    void this.syncOutbox(false);
     this.set({step: this.hubStep({refreshing: true})});
     const learning = WaniKani.getLearningPreferences().then(
       (preferences) => ({preferences, failed: false}),
@@ -1137,6 +1145,9 @@ class ReviewStore {
   /** Reads WaniKani's review queue and enters it. */
   private async enterWaniKaniReview(): Promise<void> {
     const request = this.hubRequest;
+    // Answers finished earlier are sent first, so the queue is cut from a server that has heard them.
+    await this.syncOutbox(false);
+    if (request !== this.hubRequest) return;
     const queue = await WaniKani.reviewQueue();
     if (request !== this.hubRequest) return;
     if (queue.status === "available" || queue.status === "empty") {
@@ -1495,18 +1506,23 @@ class ReviewStore {
     this.set({step: {kind: "wkReview", session: pending}});
     void (async () => {
       try {
-        const result = await WaniKani.submitReview(
+        // The answer is written to the device before anything is sent, and the reader moves on as
+        // soon as it is there: the network is the outbox's business, not the prompt's.
+        const result = await WaniKani.queueReview(
+          item.assignmentId,
           item.subjectId,
           session.incorrectMeaning,
-          session.incorrectReading
+          session.incorrectReading,
+          Date.now(),
+          item.availableAt
         );
         if (this.pausedReview !== pending) return;
-        if (result.status === "accepted") {
-          invalidateWaniKaniStats();
+        if (result.status === "queued") {
           this.advanceWaniKani(pending, pending.doneParts + 1);
+          void this.syncOutbox(false);
           return;
         }
-        const rejected = result.status === "authRejected" || result.status === "needsToken";
+        const rejected = result.status === "needsToken";
         this.replacePausedReview(pending, {
           ...pending,
           phase: "submitFailed",
@@ -1523,6 +1539,35 @@ class ReviewStore {
         });
       }
     })();
+  }
+
+  /**
+   * Sends the answers waiting on the device and republishes what is left. Never throws: a failed send
+   * leaves the rows, and the hub says how many are waiting. `force` is "Send again".
+   */
+  private async syncOutbox(force: boolean): Promise<void> {
+    try {
+      const drained = await WaniKani.drainReviewOutbox(force);
+      if (drained.sent > 0) invalidateWaniKaniStats();
+      this.outbox = await WaniKani.reviewOutbox();
+    } catch {
+      try {
+        this.outbox = await WaniKani.reviewOutbox();
+      } catch {
+        return;
+      }
+    }
+    if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
+  }
+
+  /** The hub's "Send now": tries the waiting answers again, backoff ignored. */
+  wkSendWaiting() {
+    void this.syncOutbox(true);
+  }
+
+  /** The hub's "Dismiss": forgets the list of answers WaniKani refused. */
+  wkClearRejected() {
+    void WaniKani.clearRejectedReviews().then(() => this.syncOutbox(false), () => undefined);
   }
 
   /** Sends the failed submission again, from the state the reader left it in. */
