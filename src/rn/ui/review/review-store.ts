@@ -23,6 +23,14 @@
  * full-screen with no bottom bar by the shell's own rule, so the flow does not have to ask for it.
  */
 import {isKanaOnly, romajiToHiragana} from "./wanikani-romaji";
+import {
+  meaningNudge,
+  readingEntryNudge,
+  readingTypeNudge,
+  restoreOrder,
+  takeSessionItems,
+  wrapUpOrder,
+} from "./review-session";
 import {meaningMatches} from "./meaning-match";
 import {teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesson-steps";
 import * as Anki from "../../native/GatenAnki";
@@ -46,6 +54,7 @@ import type {
   WaniKaniLessonItem,
   WaniKaniLearningPreferences,
   WaniKaniReviewItem,
+  WaniKaniReviewPreferences,
 } from "../../native/GatenWaniKani";
 
 /** Why an Anki review cannot go on — the Kotlin AnkiReviewFailure's own names. */
@@ -101,6 +110,21 @@ export interface WaniKaniSession {
    * the next keystroke, so the note goes the moment the reader fixes the answer.
    */
   entryRefused: boolean;
+  /**
+   * Why the last check refused the entry, when it was a nudge rather than invalid characters: the
+   * answer was right in the wrong place ("That's the reading. Type the meaning."). Null means the
+   * plain invalid-characters refusal. Cleared with `entryRefused`, by the next keystroke.
+   */
+  refusalText: string | null;
+  /**
+   * True once the reader has asked to wrap up: no new subject starts, the subjects already begun and
+   * a handful already queued are finished, and the session ends with its normal summary.
+   */
+  wrapUp: boolean;
+  /** The queue as it stood before a wrap-up trimmed it, so tapping Wrap up again can restore it. */
+  fullOrder: WaniKaniPrompt[] | null;
+  /** Whether the prompt's character varies its font, as the setting stood when the session began. */
+  varyFont: boolean;
   /**
    * The wrong answer the reader was stopped on, kept so an edited retry can be told from the
    * unchanged one: the field stays editable at that stop, and Enter judges an entry the reader has
@@ -557,7 +581,7 @@ export function buildWaniKaniPromptOrder(
 export const LESSON_BATCH_SIZE = 5;
 
 /** A fresh session over [items], at the first prompt of the spaced queue. */
-function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
+function startWaniKaniSession(items: WaniKaniReviewItem[], varyFont = false): WaniKaniSession {
   const order = buildWaniKaniPromptOrder(items.map(partsOf));
   const first = order[0] ?? {index: 0, part: "meaning" as const};
   return {
@@ -570,6 +594,10 @@ function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
     part: first.part,
     entry: "",
     entryRefused: false,
+    refusalText: null,
+    wrapUp: false,
+    fullOrder: null,
+    varyFont,
     reviewedEntry: "",
     incorrectMeaning: 0,
     incorrectReading: 0,
@@ -615,6 +643,7 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
     doneParts,
     entry: "",
     entryRefused: false,
+    refusalText: null,
     reviewedEntry: "",
     incorrectMeaning: wrong.meaning,
     incorrectReading: wrong.reading,
@@ -1160,7 +1189,20 @@ class ReviewStore {
           await this.finishWaniKani();
           return;
         }
-        this.pausedReview = startWaniKaniSession(queue.items);
+        // The reader's own settings: how many of the due subjects this session takes, and whether the
+        // prompt varies its font. A bridge that cannot answer leaves both at their defaults — all of
+        // the queue, the app's own face — rather than keeping the reader out of their reviews.
+        let preferences: WaniKaniReviewPreferences | null = null;
+        try {
+          preferences = await WaniKani.getReviewPreferences();
+        } catch {
+          // Defaults stand.
+        }
+        if (request !== this.hubRequest) return;
+        this.pausedReview = startWaniKaniSession(
+          takeSessionItems(queue.items, preferences?.sessionSize ?? 0),
+          preferences?.varyFont === true
+        );
         this.set({ step: { kind: "wkReview", session: this.pausedReview } });
         return;
       case "empty":
@@ -1316,7 +1358,7 @@ class ReviewStore {
     this.set({
       step: {
         kind: "wkReview",
-        session: { ...step.session, entry: text, entryRefused: false },
+        session: { ...step.session, entry: text, entryRefused: false, refusalText: null },
       },
     });
   }
@@ -1351,20 +1393,45 @@ class ReviewStore {
     // `n` unresolved — `hon` reads `ほn` on screen — and refusing that would refuse the reading it
     // spells. The finished kana is what the guard checks and what the judgement compares.
     const kana = session.part === "reading" ? romajiToHiragana(typed, true) : null;
-    if (kana != null && !isKanaOnly(kana)) {
+    // A refusal that counts nothing and judges nothing: the shake and the buzz come from the refusal
+    // arriving, and [text] says why when it is more than "not kana" — a nudge, not a wrong answer.
+    const refuse = (text: string | null) =>
       this.set({
-        step: { kind: "wkReview", session: { ...session, entryRefused: true } },
+        step: { kind: "wkReview", session: { ...session, entryRefused: true, refusalText: text } },
       });
+    if (session.part === "reading") {
+      // The subject itself typed back at it — the kanji, not its kana.
+      const nudge = readingEntryNudge(typed, item);
+      if (nudge != null) {
+        refuse(nudge);
+        return;
+      }
+    }
+    if (kana != null && !isKanaOnly(kana)) {
+      refuse(null);
       return;
+    }
+    if (kana == null && !meaningMatches(typed, item.meanings)) {
+      // A reading given where the meaning was asked for: right thing, wrong prompt.
+      const converted = romajiToHiragana(typed, true);
+      const nudge = meaningNudge(converted, isKanaOnly(converted), item);
+      if (nudge != null) {
+        refuse(nudge);
+        return;
+      }
     }
 
     this.setBusy(true);
     void (async () => {
       try {
         let correct: boolean;
+        let nudge: string | null = null;
         if (kana != null) {
           const judged = await WaniKani.readingAnswer(kana);
           correct = item.readings.includes(judged);
+          // The kun'yomi where the on'yomi is wanted (or the reverse) is another reading of the
+          // same kanji: said again, not counted against the reader.
+          if (!correct) nudge = readingTypeNudge(judged, item);
         } else {
           correct = meaningMatches(typed, item.meanings);
         }
@@ -1372,6 +1439,12 @@ class ReviewStore {
         const current = this.state.step;
         if (current.kind !== "wkReview") return;
         const live = current.session;
+        if (nudge != null) {
+          this.set({
+            step: {kind: "wkReview", session: {...live, entryRefused: true, refusalText: nudge}},
+          });
+          return;
+        }
         if (!correct) {
           this.set({
             step: {
@@ -1451,6 +1524,7 @@ class ReviewStore {
             phase: "answering",
             entry: "",
             entryRefused: false,
+            refusalText: null,
             reviewedEntry: "",
           },
         },
@@ -1579,6 +1653,28 @@ class ReviewStore {
       step: { kind: "wkReview", session: { ...step.session, phase: "answering" } },
     });
     this.submitWaniKani();
+  }
+
+  /**
+   * Wrap up, or take it back. On, no new subject starts: the subjects with a part already answered
+   * are finished, together with the next few already queued (`WRAP_UP_EXTRA_SUBJECTS`), and the
+   * session ends with its normal summary. Off, the queue is whole again, in its own order, from the
+   * prompt on screen. Not offered while an answer is being sent, so it never reshapes a write.
+   */
+  wkToggleWrapUp() {
+    const step = this.state.step;
+    if (step.kind !== "wkReview") return;
+    const session = step.session;
+    if (session.phase === "submitting" || session.phase === "submitFailed") return;
+    let next: WaniKaniSession;
+    if (!session.wrapUp) {
+      const order = wrapUpOrder(session.order, session.cursor);
+      next = {...session, wrapUp: true, fullOrder: session.order, order, totalParts: order.length};
+    } else {
+      const order = restoreOrder(session.fullOrder ?? session.order, session.order, session.cursor);
+      next = {...session, wrapUp: false, fullOrder: null, order, totalParts: order.length};
+    }
+    this.replacePausedReview(session, next);
   }
 
   /**

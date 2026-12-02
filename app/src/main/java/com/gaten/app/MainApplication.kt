@@ -65,6 +65,12 @@ class MainApplication : Application(), ReactApplication {
         // string stays in one face. A glyph the face does not carry still falls back to the
         // platform's own, as any font does.
         ReactFontManager.getInstance().addCustomFont(this, "IBM Plex Sans JP", R.font.ibm_plex_sans_jp)
+        // The three optional faces the WaniKani review prompt can vary between ("Vary review font").
+        // Single regular-weight files, subset to kana and the kanji reference; the prompt asks for
+        // them by name and no other text does, so the app's own face and headings are untouched.
+        ReactFontManager.getInstance().addCustomFont(this, "Klee One", R.font.review_klee_one)
+        ReactFontManager.getInstance().addCustomFont(this, "Zen Maru Gothic", R.font.review_zen_maru_gothic)
+        ReactFontManager.getInstance().addCustomFont(this, "Noto Serif JP", R.font.review_noto_serif_jp)
         // The launcher tile is the stored theme choice as the home screen sees it: the manifest's
         // alias entries, and LauncherIcon puts the app on the right one.
         LauncherIcon.install(this)

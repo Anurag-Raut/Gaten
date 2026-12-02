@@ -221,6 +221,16 @@ export interface WaniKaniReviewItem {
   assignmentId: number;
   /** When the assignment came up, epoch milliseconds; 0 when unknown. */
   availableAt: number;
+  /** The `type` of the primary accepted reading (`onyomi`, `kunyomi`, `nanori`), or null. */
+  readingType?: string | null;
+  /** Listed readings WaniKani does not accept, in hiragana: the near misses a nudge can name. */
+  otherReadings?: WaniKaniReadingHint[];
+}
+
+/** A listed reading a review does not accept, and what kind it is. */
+export interface WaniKaniReadingHint {
+  reading: string;
+  type: string;
 }
 
 /** What the queue answered: the subjects due now, or the one thing that is missing. */
@@ -385,8 +395,20 @@ export interface WaniKaniLearningPreferences {
   activityFailure?: "STORAGE" | null;
 }
 
+/**
+ * The review session's own settings. `sessionSize` is 0 for every due subject, or 10–100 in tens; it
+ * is kept per connected account on this device. `varyFont` is the device's: the prompt's character
+ * is drawn in one of the bundled Japanese faces.
+ */
+export interface WaniKaniReviewPreferences {
+  sessionSize: number;
+  varyFont: boolean;
+}
+
 interface GatenWaniKaniNative {
   isConfigured(): Promise<boolean>;
+  getReviewPreferences(): Promise<WaniKaniReviewPreferences>;
+  setReviewPreferences(sessionSize: number, varyFont: boolean): Promise<WaniKaniReviewPreferences>;
   getLearningPreferences(): Promise<WaniKaniLearningPreferences>;
   setDailyLessonLimit(limit: number): Promise<WaniKaniLearningPreferences>;
   connect(token: string): Promise<WaniKaniConnectionResult>;
@@ -438,6 +460,19 @@ export function getLearningPreferences(): Promise<WaniKaniLearningPreferences> {
 /** Saves a daily goal from 1 through 20; the native side refuses anything outside that range. */
 export function setDailyLessonLimit(limit: number): Promise<WaniKaniLearningPreferences> {
   return GatenWaniKani.setDailyLessonLimit(limit);
+}
+
+/** Reads the session size and font settings of the connected account and device. */
+export function getReviewPreferences(): Promise<WaniKaniReviewPreferences> {
+  return GatenWaniKani.getReviewPreferences();
+}
+
+/** Saves the session size (0 = All, else 10–100 in tens) and the font setting; invalid sizes reject. */
+export function setReviewPreferences(
+  sessionSize: number,
+  varyFont: boolean
+): Promise<WaniKaniReviewPreferences> {
+  return GatenWaniKani.setReviewPreferences(sessionSize, varyFont);
 }
 
 /** Checks the token with WaniKani and stores it when it works; a rejected or unreachable token is not stored. */

@@ -65,6 +65,17 @@ function loadReviewStore(wk = {}) {
         throw new Error('Unexpected import: wanikani-romaji');
       });
     }
+    if (name === './wanikani-lesson-steps') {
+      return loadTypeScript('src/rn/ui/review/wanikani-lesson-steps.ts', () => {
+        throw new Error('Unexpected import: wanikani-lesson-steps');
+      });
+    }
+    if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+    if (name === './review-session') {
+      return loadTypeScript('src/rn/ui/review/review-session.ts', () => {
+        throw new Error('Unexpected import: review-session');
+      });
+    }
     if (name === './meaning-match') {
       return loadTypeScript('src/rn/ui/review/meaning-match.ts', () => {
         throw new Error('Unexpected import: meaning-match');

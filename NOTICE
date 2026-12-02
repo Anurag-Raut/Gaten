@@ -78,6 +78,18 @@ Licence: SIL Open Font License 1.1 (bundled in assets/licenses/IBMPlexSansJP-OFL
 https://github.com/IBM/plex
 Four weights (400/500/600/700) from google/fonts, drawing every Latin and Japanese string in the app.
 
+Klee One, Zen Maru Gothic, Noto Serif JP (optional review prompt fonts)
+------------------------------------------------------------------------
+Used only when Settings > WaniKani > "Vary review font" is on, to draw the WaniKani review prompt's
+character. Each is subset (kana, Latin and the roughly three thousand kanji of the bundled kanji
+reference) and bundled as res/font/review_*.ttf; none is used for the app's own text or headings.
+Klee One: Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+Zen Maru Gothic: Copyright 2021 The Zen Maru Gothic Project Authors (https://github.com/googlefonts/zen-marugothic)
+Noto Serif JP: Copyright 2012 Google Inc. All Rights Reserved. (https://github.com/notofonts/noto-cjk)
+Licence: SIL Open Font License 1.1 (bundled in assets/licenses/KleeOne-OFL.txt,
+ZenMaruGothic-OFL.txt and NotoSerifJP-OFL.txt)
+Taken from google/fonts (Noto Serif JP instanced at weight 400 before subsetting).
+
 Poppins SemiBold (tab-heading outlines)
 ---------------------------------------
 The Analytics and Settings headings draw the letters the approved Gaten wordmark does not carry
