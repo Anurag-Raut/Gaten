@@ -1,7 +1,7 @@
 /**
  * WaniKani's side of study activity: the ledger of reviews Gaten sent, drawn as a twelve-week series
- * where days before its first entry are unknown (never zero), the Home streak that counts a day when
- * Anki or the ledger has activity, and the leech rows that open a reference page.
+ * where days before its first entry are unknown (never zero), and the Home streak that counts a day
+ * when Anki or the ledger has activity.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -91,12 +91,6 @@ test('the grid labels itself in reviews and keeps unknown cells apart from zeros
   assert.match(unknown.spoken, /Activity unknown$/);
   // Anki's grid is unchanged: it still counts cards.
   assert.equal(model.heatmap([{daysAgo: 0, cards: 4}], now).columns.flat().find(Boolean).unit, 'cards');
-});
-
-test('the caption says Gaten and the date, and says so when there is nothing yet', () => {
-  assert.equal(model.ledgerSinceLabel(key(10), now), 'Reviews done in Gaten since 22 Nov.');
-  assert.equal(model.ledgerSinceLabel('2025-03-01', now), 'Reviews done in Gaten since 1 Mar 2025.');
-  assert.equal(model.ledgerSinceLabel(null, now), 'Gaten has not sent any WaniKani reviews yet.');
 });
 
 // ----------------------------------------------------------------------------------------- streak
@@ -247,36 +241,4 @@ test('Anki-only present ignores disconnected ledger and names only Anki', () => 
   assert.equal(week.includesWaniKani, false);
   assert.match(streak.streakBannerLabel(week), /Anki study days/);
   assert.equal(streak.streakWeekdaySourcePrefix(week), 'Anki ');
-});
-
-// --------------------------------------------------------------------------------------- leeches
-
-test('kanji and radical leech rows open a reference page; vocabulary rows stay plain', () => {
-  const list = model.leechList({
-    leeches: [
-      {subjectId: 11, type: 'kanji', characters: '山', meaning: 'Mountain', score: 5, weakest: 'meaning', accuracy: 50, attempts: 8},
-      {subjectId: 12, type: 'radical', characters: null, meaning: 'Ground', score: 4, weakest: 'meaning', accuracy: 40, attempts: 5},
-      {subjectId: 13, type: 'vocabulary', characters: '山田', meaning: 'Yamada', score: 3, weakest: 'reading', accuracy: 60, attempts: 5},
-      {subjectId: 14, type: 'kana_vocabulary', characters: 'やま', meaning: 'Hill', score: 2, weakest: 'meaning', accuracy: 70, attempts: 5},
-      {subjectId: 15, type: 'kanji', characters: null, meaning: 'Odd', score: 1, weakest: 'meaning', accuracy: 70, attempts: 5},
-    ],
-  });
-  const targets = list.rows.map((row) => row.target);
-  assert.deepEqual(targets[0], {route: 'Kanji', character: '山'});
-  assert.deepEqual(targets[1], {route: 'Radical', id: 12});
-  assert.equal(targets[2], null);
-  assert.equal(targets[3], null);
-  assert.equal(targets[4], null, 'a kanji with no characters has nothing to look up');
-  assert.match(list.rows[0].spoken, /Opens its reference page\.$/);
-  assert.doesNotMatch(list.rows[2].spoken, /reference page/);
-});
-
-test('the Analytics stack carries the two reference routes the leech rows open', () => {
-  const source = fs.readFileSync(path.join(root, 'src/rn/ui/AppShell.tsx'), 'utf8');
-  assert.match(source, /<AnalyticsStack\.Screen name="Kanji"/);
-  assert.match(source, /<AnalyticsStack\.Screen name="Radical"/);
-  const nav = fs.readFileSync(path.join(root, 'src/rn/ui/navigation.ts'), 'utf8');
-  const analytics = nav.slice(nav.indexOf('export type AnalyticsStackParamList'), nav.indexOf('export type SettingsStackParamList'));
-  assert.match(analytics, /Kanji: \{character: string\}/);
-  assert.match(analytics, /Radical: \{id: number\}/);
 });

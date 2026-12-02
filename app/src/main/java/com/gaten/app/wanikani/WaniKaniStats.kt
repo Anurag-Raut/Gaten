@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong
  *    `total_count` is used and the returned page is thrown away. No assignment is ever stored: there
  *    is no assignment table, no database and no history. Beside those, the recall section reads
  *    `GET /review_statistics` (a full paged read the first time, then only what changed since: see
- *    [readRecall]), the assignments and subjects behind the ten leeches it ranks, and the level
+ *    [readRecall]) and one `GET /subjects` for the characters of the worst three subjects, and the level
  *    history reads the paged `GET /level_progressions` (see [readLevelHistory]). Both of those are
  *    optional, in that a failure in either leaves its own section null and takes nothing else with it.
  *    The one thing kept besides the snapshot is the review statistics' running counters, per account,
@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicLong
  *    estimate. The recall section's accuracies come from `GET /review_statistics`, which keeps a
  *    running total per subject rather than a log of answers: they are cumulative over every answer the
  *    account has ever given and are never date-scoped, the per-type rows are sums of those same
- *    running totals, and the leeches are ranked over them. The one dated record the
+ *    running totals, and the three difficult subjects are ranked over them. The one dated record the
  *    account does have is its level history — `GET /level_progressions` is a row per attempt at a
  *    level, so a reset leaves the abandoned attempt behind and its target level gets a second row —
  *    which is what the level history section carries.
@@ -381,8 +381,9 @@ internal class WaniKaniStats(
 
     /**
      * The account's cumulative review accuracy — its readings and meanings, and its radicals, kanji
-     * and vocabulary separately — and its leeches, from `GET /review_statistics`: one record per
-     * reviewed subject, held as running totals rather than a log of answers.
+     * and vocabulary separately — and the subjects it gets wrong most often, from
+     * `GET /review_statistics`: one record per reviewed subject, held as running totals rather than a
+     * log of answers.
      *
      * **A local copy and a delta.** The records are kept per account in a file under the cache root
      * (see [ReviewStatisticsCopy]). The first read — and any read after the copy is older than
@@ -405,9 +406,9 @@ internal class WaniKaniStats(
      * Null when the read could not be made at all: a failed request, a body that is not the
      * collection, a record this client cannot read — one missing a counter or a subject kind, or
      * carrying a counter that is not a count — a page that failed part-way through, a body that does
-     * not say how it is paged, or the page cap reached with another page still offered. The leech list
-     * inside it is null on its own when its assignments or subjects could not be read: the accuracy is
-     * still true, and an unknown list is never drawn as an empty one.
+     * not say how it is paged, or the page cap reached with another page still offered. A total over
+     * the records that did arrive would understate the account's accuracy, and this section is the one
+     * the dashboard can draw without: the level, the due counts and the SRS spread are true either way.
      */
     private suspend fun readRecall(token: String): WaniKaniRecall? {
         val key = accountKey(token)
@@ -437,7 +438,7 @@ internal class WaniKaniStats(
             records = all
             saveCopy(key, tokenDigest, ReviewStatisticsCopy(full.latest, now(), all))
         }
-        return recallOf(records.values, leechesOf(token, records.values))
+        return recallOf(records.values, difficultOf(token, records.values))
     }
 
     /** The copy for [key], or null when there is none worth a delta: missing, foreign, old, or cursorless. */
@@ -512,114 +513,61 @@ internal class WaniKaniStats(
     }
 
     /**
-     * The account's top [LEECH_COUNT] leeches, or null when they cannot be told.
-     *
-     * Burned and hidden subjects are not leeches, and a statistic carries neither fact, so the
-     * candidates (worst first) are checked against `GET /assignments?subject_ids=…` in chunks of
-     * [ID_CHUNK]: a subject whose assignment is burned, or that has none (hidden), is passed over, and
-     * the walk stops once ten are kept. Each chunk and the final `GET /subjects?ids=…` for the kept
-     * ones' characters and meanings must succeed, or the list is null — a list that skipped the
-     * burned check, or lost its names, would be shown as the account's leeches.
+     * The worst three out of the subjects with a sample worth ranking: one bad day is not a weak
+     * subject, so fewer than [RECALL_DIFFICULT_ATTEMPTS] answers is left out. Ties go to the subject
+     * with more answers behind the same percentage — the more confidently bad one — and then to the
+     * lower id, so the same numbers always name the same three.
      */
-    private suspend fun leechesOf(token: String, records: Collection<ReviewStatistic>): List<WaniKaniLeech>? {
-        val candidates = leechCandidates(records)
-        if (candidates.isEmpty()) return emptyList()
-        val kept = ArrayList<LeechCandidate>(LEECH_COUNT)
-        for (chunk in candidates.chunked(ID_CHUNK).take(LEECH_MAX_CHUNKS)) {
-            val stages = assignmentStages(token, chunk.map { it.statistic.subjectId }) ?: return null
-            for (candidate in chunk) {
-                val stage = stages[candidate.statistic.subjectId] ?: continue
-                if (stage == BURNED_STAGE) continue
-                kept.add(candidate)
-                if (kept.size == LEECH_COUNT) break
-            }
-            if (kept.size == LEECH_COUNT) break
-        }
-        if (kept.isEmpty()) return emptyList()
-        val subjects = subjectNames(token, kept.map { it.statistic.subjectId }) ?: return null
-        return kept.map { candidate ->
-            val statistic = candidate.statistic
-            val total = candidate.sideCorrect + candidate.sideIncorrect
-            WaniKaniLeech(
+    private suspend fun difficultOf(token: String, records: Collection<ReviewStatistic>): List<WaniKaniDifficultSubject> {
+        val worst = records
+            .filter { it.subjectId > 0 && it.percentage >= 0 && it.attempts >= RECALL_DIFFICULT_ATTEMPTS }
+            .sortedWith(compareBy({ it.percentage }, { -it.attempts }, { it.subjectId }))
+            .take(RECALL_DIFFICULT_COUNT)
+
+        // One request for the three characters, not one each. A failed fetch leaves all three null on
+        // purpose: the accuracy is what this section is for, and the id beside it still names the row.
+        val characters = subjectCharacters(token, worst.map { it.subjectId })
+        return worst.map { statistic ->
+            WaniKaniDifficultSubject(
                 subjectId = statistic.subjectId,
-                type = recallTypeOf(statistic.subjectType) ?: statistic.subjectType,
-                characters = subjects[statistic.subjectId]?.first,
-                meaning = subjects[statistic.subjectId]?.second,
-                score = candidate.score,
-                weakest = candidate.weakest,
-                accuracy = if (total <= 0) 0 else Math.round(100.0 * candidate.sideCorrect / total).toInt(),
-                attempts = total
+                characters = characters[statistic.subjectId],
+                percentage = statistic.percentage,
+                attempts = statistic.attempts
             )
         }
     }
 
     /**
-     * The SRS stage of each of [ids]' assignments, from `GET /assignments?subject_ids=…&hidden=false`:
-     * a subject with no assignment in the answer is hidden, and is left out of the map. Null when the
-     * request fails or the answer does not fit one page, which no chunk of [ID_CHUNK] ids should.
-     */
-    private suspend fun assignmentStages(token: String, ids: List<Int>): Map<Int, Int>? {
-        val query = listOf("subject_ids" to ids.joinToString(","), "hidden" to "false")
-        val json = when (val section = section(token, ASSIGNMENTS, query, null)) {
-            is Section.Body -> section.json
-            else -> return null
-        }
-        val items = json.optJSONArray("data") ?: return null
-        if (!paged(json) || nextPage(json) != null) return null
-        val stages = HashMap<Int, Int>(items.length() * 2)
-        for (index in 0 until items.length()) {
-            val data = items.optJSONObject(index)?.optJSONObject("data") ?: return null
-            val subjectId = data.optInt("subject_id", 0)
-            val stage = data.optInt("srs_stage", -1)
-            if (subjectId <= 0 || stage < 0) return null
-            stages[subjectId] = stage
-        }
-        return stages
-    }
-
-    /**
-     * The characters and primary meaning of each of [ids], by subject id, from `GET /subjects?ids=…`
-     * in chunks of [ID_CHUNK] — the endpoint's own `ids` filter, so ten subjects cost one answer.
+     * The characters of the subjects behind [ids], by subject id, from one `GET /subjects?ids=…`
+     * request — the endpoint's own `ids` filter, so three subjects cost one answer rather than three.
      *
-     * Null when a request fails or a body is not a collection. A subject WaniKani did not return is
-     * simply absent from the map, and one without characters — a radical that is only an image, which
-     * the API reports as `null` — has a null first half, so a row reads as unknown rather than blank.
+     * Empty when there are no ids, when the request fails, or when the body is not a collection: a row
+     * without a character still carries its id, its percentage and its sample size, so a missing
+     * character costs this section nothing it needs. A subject that has no characters — a radical that
+     * is only an image, which the API reports as `null` — is left out of the map for the same reason,
+     * so a row without one reads as unknown rather than as an empty character.
      */
-    private suspend fun subjectNames(token: String, ids: List<Int>): Map<Int, Pair<String?, String?>>? {
-        val names = HashMap<Int, Pair<String?, String?>>(ids.size * 2)
-        for (chunk in ids.chunked(ID_CHUNK)) {
-            val query = listOf("ids" to chunk.joinToString(","))
-            val json = when (val section = section(token, SUBJECTS, query, null)) {
-                is Section.Body -> section.json
-                else -> return null
-            }
-            val items = json.optJSONArray("data") ?: return null
-            for (index in 0 until items.length()) {
-                val resource = items.optJSONObject(index) ?: continue
-                val id = resource.optInt("id", 0)
-                if (id <= 0) continue
-                val data = resource.optJSONObject("data") ?: continue
-                // `isNull` first: AOSP's org.json answers a JSON null with the literal string "null", so
-                // a radical's absent `characters` would otherwise read as text that is not there.
-                val characters = if (data.isNull("characters")) null
-                else data.optString("characters").takeIf { it.isNotEmpty() }
-                names[id] = characters to primaryMeaning(data)
-            }
+    private suspend fun subjectCharacters(token: String, ids: List<Int>): Map<Int, String> {
+        if (ids.isEmpty()) return emptyMap()
+        val query = listOf("ids" to ids.joinToString(","))
+        val json = when (val section = section(token, SUBJECTS, query, null)) {
+            is Section.Body -> section.json
+            else -> return emptyMap()
         }
-        return names
-    }
-
-    /** The subject's primary meaning, or its first, or null. */
-    private fun primaryMeaning(data: JSONObject): String? {
-        val meanings = data.optJSONArray("meanings") ?: return null
-        var first: String? = null
-        for (index in 0 until meanings.length()) {
-            val meaning = meanings.optJSONObject(index) ?: continue
-            val text = meaning.optString("meaning").takeIf { it.isNotEmpty() } ?: continue
-            if (meaning.optBoolean("primary", false)) return text
-            if (first == null) first = text
+        val items = json.optJSONArray("data") ?: return emptyMap()
+        val characters = HashMap<Int, String>(items.length())
+        for (index in 0 until items.length()) {
+            val resource = items.optJSONObject(index) ?: continue
+            val id = resource.optInt("id", 0)
+            if (id <= 0) continue
+            val data = resource.optJSONObject("data") ?: continue
+            // `isNull` first: AOSP's org.json answers a JSON null with the literal string "null", so
+            // a radical's absent `characters` would otherwise read as text that is not there.
+            if (data.isNull("characters")) continue
+            val text = data.optString("characters").takeIf { it.isNotEmpty() } ?: continue
+            characters[id] = text
         }
-        return first
+        return characters
     }
 
     /**
@@ -817,23 +765,16 @@ internal class WaniKaniStats(
         put("reading", recallSideJson(recall.reading))
         put("meaning", recallSideJson(recall.meaning))
         put("bySubject", recall.bySubject?.let { bySubjectJson(it) } ?: JSONObject.NULL)
-        put("leeches", recall.leeches?.let { leechesJson(it) } ?: JSONObject.NULL)
-    }
-
-    /** The leech list as JSON: the ranking's own order, each row with the name it was resolved to. */
-    private fun leechesJson(leeches: List<WaniKaniLeech>): JSONArray = JSONArray().apply {
-        leeches.forEach { leech ->
-            put(JSONObject().apply {
-                put("subjectId", leech.subjectId)
-                put("type", leech.type)
-                put("characters", leech.characters ?: JSONObject.NULL)
-                put("meaning", leech.meaning ?: JSONObject.NULL)
-                put("score", leech.score)
-                put("weakest", leech.weakest)
-                put("accuracy", leech.accuracy)
-                put("attempts", leech.attempts)
-            })
-        }
+        put("difficult", JSONArray().apply {
+            recall.difficult.forEach { subject ->
+                put(JSONObject().apply {
+                    put("subjectId", subject.subjectId)
+                    put("characters", subject.characters ?: JSONObject.NULL)
+                    put("percentage", subject.percentage)
+                    put("attempts", subject.attempts)
+                })
+            }
+        })
     }
 
     /** One row per kind of subject, in [RECALL_TYPES]'s order. */
@@ -945,43 +886,32 @@ internal class WaniKaniStats(
     private fun decodeRecall(json: JSONObject?): WaniKaniRecall? {
         if (json == null) return null
         if (!json.optBoolean(FIELD_COMPLETE, false)) return null
+        val difficultJson = json.optJSONArray("difficult") ?: JSONArray()
+        val difficult = ArrayList<WaniKaniDifficultSubject>(difficultJson.length())
+        for (index in 0 until difficultJson.length()) {
+            val subject = difficultJson.optJSONObject(index) ?: continue
+            val id = subject.optInt("subjectId", 0)
+            if (id <= 0) continue
+            val characters = if (subject.isNull("characters")) {
+                null
+            } else {
+                subject.optString("characters").takeIf { it.isNotEmpty() }
+            }
+            difficult.add(
+                WaniKaniDifficultSubject(
+                    subjectId = id,
+                    characters = characters,
+                    percentage = subject.optInt("percentage", 0),
+                    attempts = subject.optInt("attempts", 0)
+                )
+            )
+        }
         return WaniKaniRecall(
             reading = decodeRecallSide(json.optJSONObject("reading")),
             meaning = decodeRecallSide(json.optJSONObject("meaning")),
             bySubject = decodeBySubject(json),
-            leeches = decodeLeeches(json)
+            difficult = difficult
         )
-    }
-
-    /**
-     * The leeches of a cached recall section: null when it has none stored — a file from before the
-     * list existed, or a read that could not make it — which is "not known", and an empty list when the
-     * read found none. A row this client cannot read makes the list null rather than a shorter one.
-     */
-    private fun decodeLeeches(json: JSONObject): List<WaniKaniLeech>? {
-        if (json.isNull("leeches")) return null
-        val rows = json.optJSONArray("leeches") ?: return null
-        val leeches = ArrayList<WaniKaniLeech>(rows.length())
-        for (index in 0 until rows.length()) {
-            val row = rows.optJSONObject(index) ?: return null
-            val id = row.optInt("subjectId", 0)
-            val type = row.optString("type").takeIf { it.isNotEmpty() } ?: return null
-            val weakest = row.optString("weakest").takeIf { it == "meaning" || it == "reading" } ?: return null
-            if (id <= 0 || !row.has("score")) return null
-            leeches.add(
-                WaniKaniLeech(
-                    subjectId = id,
-                    type = type,
-                    characters = if (row.isNull("characters")) null else row.optString("characters").takeIf { it.isNotEmpty() },
-                    meaning = if (row.isNull("meaning")) null else row.optString("meaning").takeIf { it.isNotEmpty() },
-                    score = row.optDouble("score", 0.0),
-                    weakest = weakest,
-                    accuracy = row.optInt("accuracy", 0),
-                    attempts = row.optInt("attempts", 0)
-                )
-            )
-        }
-        return leeches
     }
 
     /** The per-type rows of a cached recall section, or null when it stored none. */
@@ -1151,6 +1081,12 @@ internal class WaniKaniStats(
             "meaning_incorrect"
         )
 
+        /** How many answers a subject needs before it can be named as one of the difficult ones. */
+        const val RECALL_DIFFICULT_ATTEMPTS = 5
+
+        /** How many subjects the recall section names as the account's worst. */
+        const val RECALL_DIFFICULT_COUNT = 3
+
         const val USER = "user"
         const val SUMMARY = "summary"
         const val ASSIGNMENTS = "assignments"
@@ -1222,6 +1158,20 @@ internal data class WaniKaniStageBucket(val key: String, val label: String, val 
 internal data class WaniKaniRecallSide(val correct: Int, val total: Int)
 
 /**
+ * One subject the account gets wrong most often, out of `GET /review_statistics` and named by the
+ * characters `GET /subjects` reports for it.
+ */
+internal data class WaniKaniDifficultSubject(
+    val subjectId: Int,
+    /** The character WaniKani shows for it, or null when it has none — a radical that is only an image. */
+    val characters: String?,
+    /** WaniKani's own cumulative accuracy for that subject, 0 through 100. */
+    val percentage: Int,
+    /** Every answer to that subject so far, reading and meaning together: the sample it was taken over. */
+    val attempts: Int
+)
+
+/**
  * One kind of subject's share of the account's answers: the radicals, the kanji or the vocabulary.
  *
  * [correct] and [total] are sums of the running counts `GET /review_statistics` keeps — every reading
@@ -1262,13 +1212,8 @@ internal data class WaniKaniRecall(
      * section at all — see [decodeRecall] — so a dashboard reads that as the section it cannot show.
      */
     val bySubject: List<WaniKaniRecallType>?,
-    /**
-     * The account's leeches, worst first (see [leechScore]): up to [LEECH_COUNT] subjects that are
-     * neither burned nor hidden. Null when the list could not be made — its assignments or subjects
-     * could not be read, or the cache predates it — which is not the same as an empty list, the
-     * account having none.
-     */
-    val leeches: List<WaniKaniLeech>?
+    /** The worst three of the subjects with a sample worth ranking, weakest first. */
+    val difficult: List<WaniKaniDifficultSubject>
 )
 
 /**

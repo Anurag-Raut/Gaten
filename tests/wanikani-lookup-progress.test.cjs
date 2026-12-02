@@ -155,7 +155,7 @@ test('lookup progress sync is triggered on connect, review/lesson finish, and to
       snapshot: {
         dueNow: 0, availableLessons: 0, nextReviewAt: null, forecast: [],
         level: 1, maxLevelGranted: 60, stages: [], overallAccuracy: null,
-        meaningAccuracy: null, readingAccuracy: null, leeches: [], levelProgressions: [],
+        meaningAccuracy: null, readingAccuracy: null, levelProgressions: [],
       },
       stale: false,
     }),

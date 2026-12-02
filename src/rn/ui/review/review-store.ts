@@ -126,8 +126,6 @@ export interface WaniKaniSession {
   wrapUp: boolean;
   /** The queue as it stood before a wrap-up trimmed it, so tapping Wrap up again can restore it. */
   fullOrder: WaniKaniPrompt[] | null;
-  /** Whether the prompt's character varies its font, as the setting stood when the session began. */
-  varyFont: boolean;
   /**
    * The wrong answer the reader was stopped on, kept so an edited retry can be told from the
    * unchanged one: the field stays editable at that stop, and Enter judges an entry the reader has
@@ -160,15 +158,6 @@ export interface WaniKaniSession {
   failure: WaniKaniFailure | null;
   /** True when the submission was refused for the token rather than for the network. */
   authRejected: boolean;
-  /**
-   * The reader's own meaning synonyms by subject id (WaniKani study materials), judged exactly like
-   * an accepted meaning. Empty for a subject with none, and for a session whose read failed.
-   */
-  synonyms: Record<number, string[]>;
-  /** A synonym write is in flight; the add and remove actions wait for it. */
-  synonymBusy: boolean;
-  /** What the last synonym action did, in words; cleared when the prompt moves on. */
-  synonymNote: {tone: "info" | "error"; text: string} | null;
 }
 
 /**
@@ -392,13 +381,6 @@ function failureOf(error: unknown): { failure: ReviewFailure; detail?: string } 
   return { failure: "PROVIDER", detail };
 }
 
-/** What a synonym change says: one short line, and for an add, that the miss still counts. */
-export function synonymNoteFor(action: "add" | "remove", text: string, unchanged: boolean): string {
-  if (action === "remove") return unchanged ? `“${text}” was not on the list.` : `Removed “${text}”.`;
-  if (unchanged) return `“${text}” is already a synonym. This answer still counts as a miss.`;
-  return `Added “${text}”. This answer still counts as a miss, as on WaniKani; the retry will be accepted.`;
-}
-
 /** The WaniKani failure a bridge rejection carried; a bridge-level error is the network's own. */
 function waniKaniFailureOf(error: unknown): WaniKaniFailure {
   if (typeof error === "object" && error != null && "code" in error) {
@@ -604,11 +586,7 @@ export function buildWaniKaniPromptOrder(
 export const LESSON_BATCH_SIZE = 5;
 
 /** A fresh session over [items], at the first prompt of the spaced queue. */
-function startWaniKaniSession(
-  items: WaniKaniReviewItem[],
-  varyFont = false,
-  synonyms: Record<number, string[]> = {}
-): WaniKaniSession {
+function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
   const order = buildWaniKaniPromptOrder(items.map(partsOf));
   const first = order[0] ?? {index: 0, part: "meaning" as const};
   return {
@@ -624,7 +602,6 @@ function startWaniKaniSession(
     refusalText: null,
     wrapUp: false,
     fullOrder: null,
-    varyFont,
     reviewedEntry: "",
     incorrectMeaning: 0,
     incorrectReading: 0,
@@ -634,16 +611,7 @@ function startWaniKaniSession(
     phase: "answering",
     failure: null,
     authRejected: false,
-    synonyms,
-    synonymBusy: false,
-    synonymNote: null,
   };
-}
-
-/** What the answer on screen is judged against besides WaniKani's own meanings: the reader's synonyms. */
-export function synonymsFor(session: Pick<WaniKaniSession, "items" | "synonyms">, index: number): string[] {
-  const item = session.items[index];
-  return item == null ? [] : session.synonyms[item.subjectId] ?? [];
 }
 
 /**
@@ -688,7 +656,6 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
     phase: "answering",
     failure: null,
     authRejected: false,
-    synonymNote: null,
   };
 }
 
@@ -1347,9 +1314,9 @@ class ReviewStore {
           await this.finishWaniKani();
           return;
         }
-        // The reader's own settings: how many of the due subjects this session takes, and whether the
-        // prompt varies its font. A bridge that cannot answer leaves both at their defaults — all of
-        // the queue, the app's own face — rather than keeping the reader out of their reviews.
+        // The reader's own setting: how many of the due subjects this session takes. A bridge that
+        // cannot answer leaves the default, all of the queue, rather than keeping the reader out of
+        // their reviews.
         let preferences: WaniKaniReviewPreferences | null = null;
         try {
           preferences = await WaniKani.getReviewPreferences();
@@ -1358,18 +1325,13 @@ class ReviewStore {
         }
         if (request !== this.hubRequest) return;
         const taken = takeSessionItems(queue.items, preferences?.sessionSize ?? 0);
-        const [synonyms] = await Promise.all([
-          this.readSynonyms(taken.map((item) => item.subjectId)),
-          (async () => {
-            try {
-              this.autoplayAudio = (await WaniKani.getLessonPreferences()).autoplay === true;
-            } catch {
-              this.autoplayAudio = false;
-            }
-          })(),
-        ]);
+        try {
+          this.autoplayAudio = (await WaniKani.getLessonPreferences()).autoplay === true;
+        } catch {
+          this.autoplayAudio = false;
+        }
         if (request !== this.hubRequest) return;
-        this.pausedReview = startWaniKaniSession(taken, preferences?.varyFont === true, synonyms);
+        this.pausedReview = startWaniKaniSession(taken);
         this.set({ step: { kind: "wkReview", session: this.pausedReview } });
         return;
       case "empty":
@@ -1576,96 +1538,6 @@ class ReviewStore {
     }
   }
 
-  /**
-   * The reader's synonyms for the subjects of a session. A read that fails leaves the session
-   * without them rather than keeping the reader out of their reviews; WaniKani's own meanings
-   * still judge, and a synonym typed then is simply a miss as it would be on the website.
-   */
-  private async readSynonyms(subjectIds: number[]): Promise<Record<number, string[]>> {
-    try {
-      const read = await WaniKani.studyMaterials(subjectIds);
-      if (read.status !== "available") return {};
-      const bySubject: Record<number, string[]> = {};
-      for (const material of read.materials) bySubject[material.subjectId] = material.meaningSynonyms;
-      return bySubject;
-    } catch {
-      return {};
-    }
-  }
-
-  /** Applies [patch] to the review on screen, if one still is. */
-  private patchWkSession(patch: (live: WaniKaniSession) => Partial<WaniKaniSession>) {
-    const current = this.state.step;
-    if (current.kind !== "wkReview") return;
-    this.set({step: {kind: "wkReview", session: {...current.session, ...patch(current.session)}}});
-  }
-
-  /**
-   * Adds the meaning the reader just typed wrongly to the subject's synonyms. WaniKani sends back the
-   * merged list, so synonyms added on the website stay. The miss is NOT undone: on WaniKani, adding a
-   * synonym after a wrong answer does not change that answer, so the count stays and the note says so.
-   * The retry the reader types next is judged with the synonym, and is right.
-   */
-  wkAddSynonym() {
-    const step = this.state.step;
-    if (step.kind !== "wkReview") return;
-    const session = step.session;
-    const item = session.items[session.index];
-    const text = session.reviewedEntry.trim();
-    if (item == null || session.synonymBusy) return;
-    if (session.phase !== "reviewed" || session.part !== "meaning" || text === "") return;
-    this.patchWkSession(() => ({synonymBusy: true, synonymNote: null}));
-    void this.writeSynonym(item.subjectId, text, "add");
-  }
-
-  /** Removes one of the reader's synonyms from the subject on screen. */
-  wkRemoveSynonym(text: string) {
-    const step = this.state.step;
-    if (step.kind !== "wkReview") return;
-    const item = step.session.items[step.session.index];
-    if (item == null || step.session.synonymBusy) return;
-    this.patchWkSession(() => ({synonymBusy: true, synonymNote: null}));
-    void this.writeSynonym(item.subjectId, text, "remove");
-  }
-
-  private async writeSynonym(subjectId: number, text: string, action: "add" | "remove") {
-    let note: {tone: "info" | "error"; text: string};
-    let list: string[] | null = null;
-    try {
-      const answer =
-        action === "add"
-          ? await WaniKani.addSynonym(subjectId, text)
-          : await WaniKani.removeSynonym(subjectId, text);
-      switch (answer.status) {
-        case "saved":
-        case "unchanged":
-          list = answer.material?.meaningSynonyms ?? null;
-          note = {tone: "info", text: synonymNoteFor(action, text, answer.status === "unchanged")};
-          break;
-        case "refused":
-          note = {
-            tone: "error",
-            text:
-              "WaniKani refused the change. Your token may lack the study_materials create and update permissions, or has expired. Nothing was changed.",
-          };
-          break;
-        case "needsToken":
-          note = {tone: "error", text: "Connect WaniKani again to change synonyms. Nothing was changed."};
-          break;
-        default:
-          note = {tone: "error", text: "WaniKani could not be reached. Nothing was changed."};
-      }
-    } catch {
-      note = {tone: "error", text: "WaniKani could not be reached. Nothing was changed."};
-    }
-    this.patchWkSession((live) => {
-      const item = live.items.find((candidate) => candidate.subjectId === subjectId);
-      const synonyms =
-        list != null && item != null ? {...live.synonyms, [subjectId]: list} : live.synonyms;
-      return {synonyms, synonymBusy: false, synonymNote: note};
-    });
-  }
-
   /** One keystroke in the review's answer field; it clears a refusal the last check left. */
   wkEntry(text: string) {
     const step = this.state.step;
@@ -1726,8 +1598,7 @@ class ReviewStore {
       refuse(null);
       return;
     }
-    const synonyms = synonymsFor(session, session.index);
-    if (kana == null && !meaningMatches(typed, item.meanings, synonyms)) {
+    if (kana == null && !meaningMatches(typed, item.meanings)) {
       // A reading given where the meaning was asked for: right thing, wrong prompt.
       const converted = romajiToHiragana(typed, true);
       const nudge = meaningNudge(converted, isKanaOnly(converted), item);
@@ -1751,7 +1622,7 @@ class ReviewStore {
           // same kanji: said again, not counted against the reader.
           if (!correct) nudge = readingTypeNudge(judged, item);
         } else {
-          correct = meaningMatches(typed, item.meanings, synonyms);
+          correct = meaningMatches(typed, item.meanings);
         }
         // The step may have been left while the answer was being read.
         const current = this.state.step;

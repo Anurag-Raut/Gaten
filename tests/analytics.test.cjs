@@ -438,7 +438,7 @@ test('useAnkiStats loads without the bridge and exposes only the refresh action'
   assert.equal(anki.ANKI_QUERIES_PER_CALL, 12);
 });
 
-// --- Next 24 hours and leeches ---------------------------------------------------------------------
+// --- Next 24 hours ---------------------------------------------------------------------------------
 
 const HOUR = 3_600_000;
 
@@ -530,70 +530,6 @@ test('forecastHours with nothing due is a known zero, not an empty chart', () =>
   assert.equal(model.forecastTotalLabel(one), '1 review');
 });
 
-const leech = (patch) => ({
-  subjectId: 1,
-  type: 'kanji',
-  characters: '一',
-  meaning: 'One',
-  score: 2,
-  weakest: 'reading',
-  accuracy: 61.6,
-  attempts: 14,
-  ...patch,
-});
-
-test('leechList says unknown for any list the read did not make, and empty only for a real none', () => {
-  assert.deepEqual(model.leechList(null), {state: 'unknown'});
-  assert.deepEqual(model.leechList(undefined), {state: 'unknown'});
-  assert.deepEqual(model.leechList({}), {state: 'unknown'});
-  assert.deepEqual(model.leechList({leeches: null}), {state: 'unknown'});
-  assert.deepEqual(model.leechList({leeches: []}), {state: 'empty'});
-});
-
-test('leechList rows carry the glyph, the meaning, the weakest side and its accuracy', () => {
-  const list = model.leechList({
-    leeches: [
-      leech({}),
-      leech({subjectId: 2, type: 'radical', characters: null, meaning: 'Ground', weakest: 'meaning', accuracy: 40}),
-      leech({subjectId: 3, type: 'kana_vocabulary', characters: 'ねこ', meaning: null, weakest: 'meaning', accuracy: 100.4}),
-      leech({subjectId: 4, type: 'vocabulary', characters: '猫', meaning: 'Cat'}),
-      leech({subjectId: 5, type: 'mystery', characters: null, meaning: 'Odd'}),
-    ],
-  });
-
-  assert.equal(list.state, 'rows');
-  const [kanji, radical, kana, vocab, odd] = list.rows;
-  assert.deepEqual(
-    [kanji.kind, kanji.kindLabel, kanji.characters, kanji.meaning, kanji.side, kanji.sideLabel, kanji.accuracy],
-    ['kanji', 'Kanji', '一', 'One', 'reading', 'Reading', '62%']
-  );
-  // A radical with no characters is drawn, and names itself by its meaning.
-  assert.equal(radical.drawn, true);
-  assert.equal(radical.characters, null);
-  assert.equal(radical.sideLabel, 'Meaning');
-  assert.equal(radical.accuracy, '40%');
-  assert.match(radical.spoken, /Radical radical drawing, Ground\. Weakest side meaning, 40% correct over 14 answers\./);
-  // Kana vocabulary is vocabulary; an unnamed subject is a dash, not an empty string.
-  assert.equal(kana.kind, 'vocabulary');
-  assert.equal(kana.meaning, '—');
-  assert.equal(kana.accuracy, '100%');
-  assert.equal(vocab.drawn, false);
-  // A kind it does not know is still listed, and never drawn as a radical.
-  assert.equal(odd.kindLabel, 'Subject');
-  assert.equal(odd.drawn, false);
-  assert.deepEqual(list.rows.map((row) => row.key), ['1', '2', '3', '4', '5']);
-});
-
-test('the Analytics screen says "No leeches yet" only for a list the read made and found empty', () => {
-  const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
-  const occurrences = screen.split('No leeches yet').length - 1;
-  assert.equal(occurrences, 1);
-  const at = screen.indexOf('No leeches yet');
-  assert.match(screen.slice(Math.max(0, at - 160), at), /leeches\.state === "empty"/);
-  // The unknown list has its own sentence, and neither state is drawn as the other.
-  assert.match(screen, /Leeches unavailable\./);
-});
-
 test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural captions honestly', () => {
   assert.equal(model.activeDaysCaption(0), 'active days');
   assert.equal(model.activeDaysCaption(1), 'active day');
@@ -623,3 +559,11 @@ test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural
   assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1)') < effectSlice.indexOf('if (!focused)'));
 });
 
+test('the forecast and study-activity captions stay short', () => {
+  const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
+  assert.match(screen, /"Outlined hours not read yet\."/);
+  assert.match(screen, /"From an earlier read\."/);
+  assert.match(screen, /<Note>Only reviews done in Gaten\.<\/Note>/);
+  assert.match(screen, /"12 weeks · WaniKani"/);
+  assert.doesNotMatch(screen, /Busiest|Nothing is due in the next/);
+});

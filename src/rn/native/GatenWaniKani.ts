@@ -89,7 +89,7 @@ export type WaniKaniFailure =
 
 /**
  * How the account's answers have gone: the cumulative accuracy of its readings and its meanings, and
- * its leeches.
+ * the subjects it gets wrong most often.
  *
  * Cumulative means exactly that. WaniKani keeps a running total per subject rather than a log of
  * answers, so neither accuracy is date-scoped — there is no week, no month and no trend to draw, and
@@ -109,28 +109,16 @@ export interface WaniKaniRecall {
    * zero row rather than a missing one. Null only when the stored section carries no such rows.
    */
   bySubject: {key: string; label: string; correct: number; total: number}[] | null;
-  /**
-   * The account's leeches, worst first, up to ten: subjects that are neither burned nor hidden, scored
-   * per side as `incorrect / max(1, current streak)^1.5` — the larger side is the subject's score and
-   * names its weakest side. Null when the list could not be made (its reads failed, or the cached
-   * snapshot predates it), which is not the same as `[]`: the account having none.
-   */
-  leeches:
-    | {
-        subjectId: number;
-        /** `radical`, `kanji` or `vocabulary` (kana vocabulary is vocabulary). */
-        type: string;
-        /** The character WaniKani shows for it; null when it has none — a radical that is only an image. */
-        characters: string | null;
-        /** Its primary meaning, or null when the subject could not be named. */
-        meaning: string | null;
-        score: number;
-        weakest: "meaning" | "reading";
-        /** The weakest side's cumulative accuracy, 0 through 100, over `attempts` answers. */
-        accuracy: number;
-        attempts: number;
-      }[]
-    | null;
+  /** The worst three subjects with a sample worth ranking, weakest first. */
+  difficult: {
+    subjectId: number;
+    /** The character WaniKani shows for it; null when it has none — a radical that is only an image. */
+    characters: string | null;
+    /** That subject's cumulative accuracy, 0 through 100. */
+    percentage: number;
+    /** Every answer to it so far, reading and meaning together: the sample behind `percentage`. */
+    attempts: number;
+  }[];
 }
 
 /** The account's own numbers, as the dashboard reads them: one snapshot, no history and no estimates. */
@@ -278,30 +266,6 @@ export type WaniKaniReviewSubmissionResult =
   | { status: "accepted" }
   | { status: "needsToken" }
   | { status: "authRejected" }
-  | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
-
-/** The reader's own meaning synonyms for one subject (WaniKani `study_materials`). */
-export interface WaniKaniStudyMaterial {
-  subjectId: number;
-  meaningSynonyms: string[];
-}
-
-/** What reading the synonyms for a queue answered. */
-export type WaniKaniStudyMaterialsResult =
-  | { status: "available"; offline: boolean; materials: WaniKaniStudyMaterial[] }
-  | { status: "needsToken" }
-  | { status: "authRejected" }
-  | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
-
-/**
- * What adding or removing a synonym answered. `refused` is HTTP 401/403: WaniKani would not take the
- * write, usually because the token lacks the study_materials create/update permission.
- */
-export type WaniKaniSynonymWriteResult =
-  | { status: "saved"; material: WaniKaniStudyMaterial }
-  | { status: "unchanged"; material?: WaniKaniStudyMaterial }
-  | { status: "refused" }
-  | { status: "needsToken" }
   | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
 
 /** What writing a finished review to the on-device outbox answered. */
@@ -459,12 +423,10 @@ export interface WaniKaniLearningPreferences {
 
 /**
  * The review session's own settings. `sessionSize` is 0 for every due subject, or 10–100 in tens; it
- * is kept per connected account on this device. `varyFont` is the device's: the prompt's character
- * is drawn in one of the bundled Japanese faces.
+ * is kept per connected account on this device.
  */
 export interface WaniKaniReviewPreferences {
   sessionSize: number;
-  varyFont: boolean;
 }
 
 /** The lesson and audio settings; device-local and never sent to WaniKani. */
@@ -566,7 +528,7 @@ interface GatenWaniKaniNative {
   lookupProgress(requests: LookupProgressRequest[]): Promise<LookupProgressAnswer>;
   syncLookupProgress(maxAgeMs: number): Promise<WaniKaniLookupSyncResult>;
   getReviewPreferences(): Promise<WaniKaniReviewPreferences>;
-  setReviewPreferences(sessionSize: number, varyFont: boolean): Promise<WaniKaniReviewPreferences>;
+  setReviewPreferences(sessionSize: number): Promise<WaniKaniReviewPreferences>;
   getLearningPreferences(): Promise<WaniKaniLearningPreferences>;
   setDailyLessonLimit(limit: number): Promise<WaniKaniLearningPreferences>;
   connect(token: string): Promise<WaniKaniConnectionResult>;
@@ -601,9 +563,6 @@ interface GatenWaniKaniNative {
     statuses: WaniKaniSubjectStatus[];
   }>;
   reviewLedger(): Promise<WaniKaniLedgerSummary>;
-  studyMaterials(subjectIds: number[]): Promise<WaniKaniStudyMaterialsResult>;
-  addSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult>;
-  removeSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult>;
 }
 
 const GatenWaniKani = NativeModules.GatenWaniKani as GatenWaniKaniNative;
@@ -649,17 +608,14 @@ export function setDailyLessonLimit(limit: number): Promise<WaniKaniLearningPref
   return GatenWaniKani.setDailyLessonLimit(limit);
 }
 
-/** Reads the session size and font settings of the connected account and device. */
+/** Reads the session size setting of the connected account. */
 export function getReviewPreferences(): Promise<WaniKaniReviewPreferences> {
   return GatenWaniKani.getReviewPreferences();
 }
 
-/** Saves the session size (0 = All, else 10–100 in tens) and the font setting; invalid sizes reject. */
-export function setReviewPreferences(
-  sessionSize: number,
-  varyFont: boolean
-): Promise<WaniKaniReviewPreferences> {
-  return GatenWaniKani.setReviewPreferences(sessionSize, varyFont);
+/** Saves the session size (0 = All, else 10–100 in tens); invalid sizes reject. */
+export function setReviewPreferences(sessionSize: number): Promise<WaniKaniReviewPreferences> {
+  return GatenWaniKani.setReviewPreferences(sessionSize);
 }
 
 /** Checks the token with WaniKani and stores it when it works; a rejected or unreachable token is not stored. */
@@ -856,19 +812,4 @@ export function subjectStatuses(
 /** The on-device ledger of accepted reviews, with reviews per local day. */
 export function reviewLedger(): Promise<WaniKaniLedgerSummary> {
   return GatenWaniKani.reviewLedger();
-}
-
-/** The reader's meaning synonyms for the subjects in a queue, kept per account on the device. */
-export function studyMaterials(subjectIds: number[]): Promise<WaniKaniStudyMaterialsResult> {
-  return GatenWaniKani.studyMaterials(subjectIds);
-}
-
-/** Adds a meaning synonym, sending WaniKani the merged list so website-added ones survive. */
-export function addSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult> {
-  return GatenWaniKani.addSynonym(subjectId, synonym);
-}
-
-/** Removes a meaning synonym, sending WaniKani the merged list. */
-export function removeSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult> {
-  return GatenWaniKani.removeSynonym(subjectId, synonym);
 }

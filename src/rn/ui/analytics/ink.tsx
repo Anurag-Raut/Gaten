@@ -992,8 +992,8 @@ function dayDetailText(cell: HeatmapCell): string {
   }
   if (cell.unit === "reviews") {
     return cell.cards === 0
-      ? "No reviews done in Gaten"
-      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"} done in Gaten`;
+      ? "No reviews"
+      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"}`;
   }
   if (cell.cards === 0) {
     return "No cards studied";

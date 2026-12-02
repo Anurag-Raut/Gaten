@@ -10,7 +10,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.security.MessageDigest
 
-/** Where the two review settings are kept; an interface so the rules run on a plain JVM. */
+/** Where the small review and lookup settings are kept; an interface so the rules run on a plain JVM. */
 internal interface WaniKaniReviewStorage {
     fun getInt(key: String, default: Int): Int
     fun getBoolean(key: String, default: Boolean): Boolean
@@ -21,16 +21,15 @@ internal interface WaniKaniReviewStorage {
 }
 
 /**
- * The review session's own settings, device-local:
+ * The review session's own setting, device-local:
  *
  * - **Reviews per session** - [ALL_SESSION_SIZE] (0, the default) or 10..100 in steps of ten. The
  *   session takes that many subjects from the front of the due queue. Account-scoped: the key
  *   carries a short digest of the stored token (the digest, never the token, and it never reaches
  *   JS), so another account on the same device starts from "All". With no token stored the value is
  *   kept under a scope of its own that no account reads.
- * - **Vary review font** - off by default; a presentation choice that belongs to the device.
  *
- * Neither value is ever sent to WaniKani.
+ * It is never sent to WaniKani.
  */
 internal class WaniKaniReviewPreferences(
     private val credentials: WaniKaniCredentials,
@@ -44,7 +43,7 @@ internal class WaniKaniReviewPreferences(
         ),
     )
 
-    data class Snapshot(val sessionSize: Int, val varyFont: Boolean)
+    data class Snapshot(val sessionSize: Int)
 
     @Synchronized
     fun read(): Snapshot {
@@ -53,7 +52,6 @@ internal class WaniKaniReviewPreferences(
             // A value outside the offered steps (an older or hand-edited file) reads as "All" rather
             // than as a session of an odd length.
             sessionSize = if (isValidSessionSize(stored)) stored else ALL_SESSION_SIZE,
-            varyFont = storage.getBoolean(KEY_VARY_FONT, false),
         )
     }
 
@@ -61,12 +59,6 @@ internal class WaniKaniReviewPreferences(
     fun setSessionSize(size: Int): Snapshot {
         require(isValidSessionSize(size)) { "Reviews per session must be All or 10 to 100 in tens." }
         check(storage.putInt(sizeKey(), size)) { "The session size could not be saved." }
-        return read()
-    }
-
-    @Synchronized
-    fun setVaryFont(on: Boolean): Snapshot {
-        check(storage.putBoolean(KEY_VARY_FONT, on)) { "The font setting could not be saved." }
         return read()
     }
 
@@ -82,7 +74,6 @@ internal class WaniKaniReviewPreferences(
     private companion object {
         const val PREFERENCES = "wanikani_review_preferences"
         const val KEY_SESSION_SIZE = "session_size"
-        const val KEY_VARY_FONT = "vary_font"
         const val NO_ACCOUNT = "none"
         const val DIGEST_CHARS = 16
     }

@@ -781,49 +781,6 @@ internal class WaniKaniClient(
         )
     }
 
-    /**
-     * The reader's meaning synonyms for [subjectIds], read from WaniKani (every page, at most
-     * [SUBJECT_CHUNK] subject ids a request) and kept on the device for the account. When WaniKani
-     * cannot be reached the stored copy answers and says so; with none stored the failure is the answer.
-     */
-    suspend fun studyMaterials(subjectIds: List<Int>): WaniKaniStudyMaterialsRead = serialized {
-        val token = credentials.read() ?: return@serialized WaniKaniStudyMaterialsRead.NeedsToken
-        val store = studyStore(token)
-        val ids = subjectIds.filter { it > 0 }.distinct()
-        if (ids.isEmpty()) return@serialized WaniKaniStudyMaterialsRead.Available(emptyMap(), false)
-        when (val read = api.readStudyMaterials(ids, token)) {
-            is ChunkedRead.Complete -> {
-                store.update(ids, read.items)
-                WaniKaniStudyMaterialsRead.Available(read.items.associateBy { it.subjectId }, false)
-            }
-            ChunkedRead.Unauthorized -> WaniKaniStudyMaterialsRead.AuthRejected
-            is ChunkedRead.Failed -> {
-                val stored = store.read().filterKeys { it in ids }
-                if (stored.isNotEmpty()) WaniKaniStudyMaterialsRead.Available(stored, true)
-                else WaniKaniStudyMaterialsRead.Unreachable(read.failure, read.retryAfterSeconds)
-            }
-        }
-    }
-
-    /** Adds [synonym] to the subject's list, keeping whatever WaniKani already holds. */
-    suspend fun addSynonym(subjectId: Int, synonym: String): WaniKaniSynonymWrite = serialized {
-        val token = credentials.read() ?: return@serialized WaniKaniSynonymWrite.NeedsToken
-        val clean = synonym.trim()
-        if (clean.isEmpty()) return@serialized WaniKaniSynonymWrite.Failed(WaniKaniFailure.MALFORMED)
-        api.writeSynonyms(subjectId, token, studyStore(token)) { list ->
-            if (list.any { sameSynonym(it, clean) }) list else list + clean
-        }
-    }
-
-    /** Removes [synonym] from the subject's list, keeping the rest of what WaniKani holds. */
-    suspend fun removeSynonym(subjectId: Int, synonym: String): WaniKaniSynonymWrite = serialized {
-        val token = credentials.read() ?: return@serialized WaniKaniSynonymWrite.NeedsToken
-        api.writeSynonyms(subjectId, token, studyStore(token)) { list -> list.filterNot { sameSynonym(it, synonym) } }
-    }
-
-    private fun studyStore(token: String) =
-        WaniKaniStudyMaterialStore(File(WaniKaniFiles.accountDir(store.root, token), STUDY_MATERIALS))
-
     private fun outbox(token: String) = WaniKaniOutbox(File(WaniKaniFiles.accountDir(store.root, token), OUTBOX))
 
     /** The content behind one tap, from the cache when it is there and from WaniKani when it is not. */
@@ -1149,7 +1106,6 @@ internal class WaniKaniClient(
         const val OUTBOX = "outbox.json"
         const val LESSON_RESUME = "lesson-resume.json"
         const val LEDGER = "ledger.jsonl"
-        const val STUDY_MATERIALS = "study_materials.json"
         const val SUBJECT_INDEX = "subject-index.tsv"
 
         /** Subject chunks read per hold of the client lock, so a kanji page opened meanwhile waits a moment, not a sync. */

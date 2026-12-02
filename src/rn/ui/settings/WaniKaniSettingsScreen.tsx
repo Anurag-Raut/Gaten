@@ -119,7 +119,6 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
   // stored values are read, so an unknown value is never written over with an assumption.
   const [sessionSize, setSessionSize] = useState<number | null>(null);
   const [lookupProgress, setLookupProgress] = useState(true);
-  const [varyFont, setVaryFont] = useState(false);
   const [reviewPrefsError, setReviewPrefsError] = useState<string | null>(null);
   // The lesson and audio settings, drafted the same way: null until the stored values are read.
   const [apprenticePause, setApprenticePause] = useState<number | null>(null);
@@ -195,7 +194,6 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
       .then((stored) => {
         if (cancelled) return;
         setSessionSize(stored.sessionSize);
-        setVaryFont(stored.varyFont);
       })
       .catch(() => {
         if (!cancelled) setReviewPrefsError("Could not load the review settings.");
@@ -255,10 +253,9 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
     if (sessionSize != null) {
       setPreferenceBusy(true);
       setReviewPrefsError(null);
-      void GatenWaniKani.setReviewPreferences(sessionSize, varyFont)
+      void GatenWaniKani.setReviewPreferences(sessionSize)
         .then((stored) => {
           setSessionSize(stored.sessionSize);
-          setVaryFont(stored.varyFont);
         })
         .catch(() => setReviewPrefsError("Could not save the review settings. Try again."))
         .finally(() => setPreferenceBusy(false));
@@ -659,14 +656,6 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
               </Text>
             )}
           </View>
-          <SwitchRow
-            icon="palette"
-            title="Vary review font"
-            summary="Draw the prompt in a different Japanese face each time. Tap it to change."
-            value={varyFont}
-            onValueChange={setVaryFont}
-            disabled={saving || sessionSize == null}
-          />
           <SwitchRow
             icon="palette"
             title="Show WaniKani progress in lookups"

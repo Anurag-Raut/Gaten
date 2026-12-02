@@ -47,9 +47,6 @@ import com.gaten.app.wanikani.WaniKaniReviewQueue
 import com.gaten.app.wanikani.WaniKaniReviewQueued
 import com.gaten.app.wanikani.WaniKaniReviewSubmission
 import com.gaten.app.wanikani.WaniKaniStatsResult
-import com.gaten.app.wanikani.WaniKaniStudyMaterial
-import com.gaten.app.wanikani.WaniKaniStudyMaterialsRead
-import com.gaten.app.wanikani.WaniKaniSynonymWrite
 import com.gaten.app.wanikani.WaniKaniSubject
 import com.gaten.app.wanikani.WaniKaniTarget
 import com.gaten.app.wanikani.readingAnswerHiragana
@@ -360,15 +357,14 @@ class GatenWaniKaniModule(
         }
     }
 
-    /** Saves both review settings; a size outside All / 10..100 in tens is refused, never stored. */
+    /** Saves the review session size; a size outside All / 10..100 in tens is refused, never stored. */
     @ReactMethod
-    fun setReviewPreferences(sessionSize: Double, varyFont: Boolean, promise: Promise) {
+    fun setReviewPreferences(sessionSize: Double, promise: Promise) {
         try {
             require(sessionSize.isFinite() && sessionSize % 1.0 == 0.0 && isValidSessionSize(sessionSize.toInt())) {
                 "Reviews per session must be All or 10 to 100 in tens."
             }
-            reviewPreferences.setSessionSize(sessionSize.toInt())
-            promise.resolve(reviewPreferences.setVaryFont(varyFont).toJsMap())
+            promise.resolve(reviewPreferences.setSessionSize(sessionSize.toInt()).toJsMap())
         } catch (e: IllegalArgumentException) {
             promise.reject("WK_INVALID_SESSION_SIZE", e.message, e)
         } catch (e: Exception) {
@@ -379,7 +375,6 @@ class GatenWaniKaniModule(
     private fun WaniKaniReviewPreferences.Snapshot.toJsMap(): WritableMap =
         Arguments.createMap().apply {
             putInt("sessionSize", sessionSize)
-            putBoolean("varyFont", varyFont)
         }
 
     /**
@@ -901,92 +896,6 @@ class GatenWaniKaniModule(
     }
 
     /**
-     * The reader's meaning synonyms for the subjects in a queue: `{ status: "available", offline,
-     * materials: [{ subjectId, meaningSynonyms }] }`, or `needsToken`, `authRejected`, `failed`.
-     */
-    @ReactMethod
-    fun studyMaterials(subjectIds: ReadableArray, promise: Promise) {
-        scope.launch {
-            try {
-                val ids = (0 until subjectIds.size()).map { subjectIds.getDouble(it).toInt() }
-                when (val read = WaniKaniRepository.studyMaterials(reactApplicationContext, ids)) {
-                    is WaniKaniStudyMaterialsRead.Available -> promise.resolve(
-                        Arguments.createMap().apply {
-                            putString("status", "available")
-                            putBoolean("offline", read.offline)
-                            putArray(
-                                "materials",
-                                Arguments.createArray().apply {
-                                    read.bySubject.values.forEach { pushMap(it.toJsMap()) }
-                                }
-                            )
-                        }
-                    )
-                    WaniKaniStudyMaterialsRead.NeedsToken -> promise.resolve(status("needsToken"))
-                    WaniKaniStudyMaterialsRead.AuthRejected -> promise.resolve(status("authRejected"))
-                    is WaniKaniStudyMaterialsRead.Unreachable ->
-                        promise.resolve(unreachable(read.failure, read.retryAfterSeconds))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
-            }
-        }
-    }
-
-    /**
-     * Adds a meaning synonym to a subject, keeping the synonyms WaniKani already holds. Resolves
-     * `saved` (with the subject's `material`), `unchanged`, `refused` (401/403: the token cannot write
-     * study materials), `needsToken` or `failed`.
-     */
-    @ReactMethod
-    fun addSynonym(subjectId: Double, synonym: String, promise: Promise) {
-        scope.launch {
-            try {
-                promise.resolve(
-                    synonymAnswer(WaniKaniRepository.addSynonym(reactApplicationContext, subjectId.toInt(), synonym))
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
-            }
-        }
-    }
-
-    /** Removes a meaning synonym from a subject; resolves like [addSynonym]. */
-    @ReactMethod
-    fun removeSynonym(subjectId: Double, synonym: String, promise: Promise) {
-        scope.launch {
-            try {
-                promise.resolve(
-                    synonymAnswer(WaniKaniRepository.removeSynonym(reactApplicationContext, subjectId.toInt(), synonym))
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
-            }
-        }
-    }
-
-    private fun WaniKaniStudyMaterial.toJsMap(): WritableMap = Arguments.createMap().apply {
-        putInt("subjectId", subjectId)
-        putArray("meaningSynonyms", Arguments.createArray().apply { meaningSynonyms.forEach { pushString(it) } })
-    }
-
-    private fun synonymAnswer(write: WaniKaniSynonymWrite): WritableMap = when (write) {
-        is WaniKaniSynonymWrite.Saved -> status("saved").apply { putMap("material", write.studyMaterial.toJsMap()) }
-        is WaniKaniSynonymWrite.Unchanged -> status("unchanged").apply {
-            write.studyMaterial?.let { putMap("material", it.toJsMap()) }
-        }
-        WaniKaniSynonymWrite.NeedsToken -> status("needsToken")
-        WaniKaniSynonymWrite.Refused -> status("refused")
-        is WaniKaniSynonymWrite.Failed -> unreachable(write.failure, write.retryAfterSeconds)
-    }
-
-    /**
      * The on-device ledger of reviews WaniKani accepted: `total`, `perDay` (`[{ date: "YYYY-MM-DD",
      * count }]` in the device's local time zone, oldest first), and where the cap cut it -
      * `truncatedThrough` (epoch milliseconds, or null) and `dropped`. All-empty with no token.
@@ -1261,7 +1170,7 @@ class GatenWaniKaniModule(
 
     /**
      * The recall section: the account's cumulative reading and meaning accuracy, the same accuracy
-     * per kind of subject, and its leeches, the subjects it keeps getting wrong. Every percentage here is over
+     * per kind of subject, and the subjects it gets wrong most often. Every percentage here is over
      * every answer the account has ever given — WaniKani keeps running totals rather than a log — and
      * each row's `attempts` is the sample its percentage came from, so a subject answered five times
      * is never read like one answered five hundred. `bySubject` is one row per kind of subject —
@@ -1292,30 +1201,21 @@ class GatenWaniKaniModule(
                 }
             )
         }
-        val leeches = leeches
-        if (leeches == null) {
-            putNull("leeches")
-        } else {
-            putArray(
-                "leeches",
-                Arguments.createArray().apply {
-                    leeches.forEach { leech ->
-                        pushMap(
-                            Arguments.createMap().apply {
-                                putInt("subjectId", leech.subjectId)
-                                putString("type", leech.type)
-                                leech.characters?.let { putString("characters", it) } ?: putNull("characters")
-                                leech.meaning?.let { putString("meaning", it) } ?: putNull("meaning")
-                                putDouble("score", leech.score)
-                                putString("weakest", leech.weakest)
-                                putInt("accuracy", leech.accuracy)
-                                putInt("attempts", leech.attempts)
-                            }
-                        )
-                    }
+        putArray(
+            "difficult",
+            Arguments.createArray().apply {
+                difficult.forEach { subject ->
+                    pushMap(
+                        Arguments.createMap().apply {
+                            putInt("subjectId", subject.subjectId)
+                            subject.characters?.let { putString("characters", it) } ?: putNull("characters")
+                            putInt("percentage", subject.percentage)
+                            putInt("attempts", subject.attempts)
+                        }
+                    )
                 }
-            )
-        }
+            }
+        )
     }
 
     /** One side of the recall section, or an explicit null when the account has never been asked it. */

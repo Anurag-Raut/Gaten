@@ -5,30 +5,17 @@
  */
 
 /**
- * The two WaniKani pieces of the Analytics page that read the account's own queue and its trouble
- * spots: the hourly forecast and the leech list. Both follow the page's rules — one accent hue at a
- * few strengths, no cards, 1 dp rules, an unknown figure drawn as unknown and never as zero — and both
- * are presentational: the numbers and the words come from `model.ts`.
- *
- * Meaning and Reading keep the two task colours the review screens use (teal and violet), because
- * they are the same two things here, and the page's accent never stands in for them.
+ * The piece of the Analytics page that reads the account's own queue: the hourly forecast. It follows
+ * the page's rules — one accent hue at a few strengths, no cards, 1 dp rules, an unknown figure drawn
+ * as unknown and never as zero — and is presentational: the numbers and the words come from
+ * `model.ts`.
  */
-import React, {useEffect, useMemo, useState} from "react";
-import {StyleSheet, Text, View, useWindowDimensions} from "react-native";
+import React from "react";
+import {StyleSheet, Text, View} from "react-native";
 import Animated, {useAnimatedStyle, type SharedValue} from "react-native-reanimated";
-import * as GatenWaniKani from "../../native/GatenWaniKani";
-import {GatenCardWebView} from "../../native/GatenCardWebView";
-import {svgDocument} from "../wanikani/WaniKaniPanel";
 import {useTheme} from "../theme";
-import {PressableScale} from "../PressableScale";
-import {spacing, typeScale} from "../tokens";
-import {
-  forecastShare,
-  type Forecast,
-  type ForecastHour,
-  type LeechRow,
-  type LeechTarget,
-} from "./model";
+import {typeScale} from "../tokens";
+import {forecastShare, type Forecast, type ForecastHour} from "./model";
 
 /** The accent strengths a column is drawn at, from the quietest hour to the busiest. */
 const FORECAST_INTENSITY = [0.2, 0.42, 0.67, 1] as const;
@@ -135,135 +122,6 @@ export function ForecastChart({
   );
 }
 
-/**
- * The glyph of one leech: its characters, or — for a radical that has none — the drawing WaniKani
- * keeps, loaded through the same reference lookup the review screens use. While it is on its way the
- * slot is simply empty; a drawing that never arrives leaves the meaning to name the row.
- */
-function LeechGlyph({row}: {row: LeechRow}) {
-  const {colors, dark} = useTheme();
-  const [svg, setSvg] = useState<string | null>(null);
-  useEffect(() => {
-    if (!row.drawn) {
-      return;
-    }
-    let cancelled = false;
-    void GatenWaniKani.lookupRadical(row.subjectId)
-      .then((result) => {
-        if (cancelled) return;
-        setSvg(
-          result.status === "available" && result.subject.kind === "radical"
-            ? result.subject.svg ?? null
-            : null
-        );
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [row.drawn, row.subjectId]);
-  const document = useMemo(() => (svg == null ? null : svgDocument(svg, dark)), [svg, dark]);
-  if (row.drawn) {
-    return (
-      <View style={styles.glyphBox} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {document == null ? null : (
-          <GatenCardWebView
-            document={document}
-            backgroundColor={colors.background}
-            mode="svg"
-            style={styles.glyphDrawing}
-          />
-        )}
-      </View>
-    );
-  }
-  return (
-    <View style={styles.glyphBox} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.5}
-        style={[typeScale.glyphMedium, {color: colors.onSurface, textAlign: "center"}]}
-      >
-        {row.characters ?? "—"}
-      </Text>
-    </View>
-  );
-}
-
-/**
- * The leech list: a flat run of rows divided by 1 dp rules, no card around any of it. Each row is the
- * subject's glyph, its meaning over its kind, the side it fails on in that side's task colour, and
- * the accuracy of that side as one small figure.
- */
-export function LeechList({
-  rows,
-  onOpen,
-}: {
-  rows: LeechRow[];
-  /** Opens a row's reference page. A row with no target is not a button, whatever this does. */
-  onOpen?: (target: LeechTarget) => void;
-}): React.JSX.Element {
-  const {colors} = useTheme();
-  const {fontScale} = useWindowDimensions();
-  return (
-    <View>
-      {rows.map((row, index) => {
-        const rowStyle = [
-          styles.leechRow,
-          index > 0 && {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
-          {minHeight: Math.ceil(56 * Math.min(fontScale, 1.6))},
-        ];
-        const content = (
-          <>
-            <LeechGlyph row={row} />
-            <View style={styles.leechBody}>
-              <Text numberOfLines={1} style={[typeScale.bodyMedium, {color: colors.onSurface}]}>
-                {row.meaning}
-              </Text>
-              <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
-                {row.kindLabel}
-              </Text>
-            </View>
-            <View style={styles.leechSide}>
-              <Text
-                numberOfLines={1}
-                style={[
-                  typeScale.labelMedium,
-                  {color: row.side === "reading" ? colors.reviewReading : colors.reviewMeaning},
-                ]}
-              >
-                {row.sideLabel}
-              </Text>
-              <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
-                {row.accuracy}
-              </Text>
-            </View>
-          </>
-        );
-        // Only a subject with a reference page is a button; vocabulary rows stay plain, so nothing
-        // on the page promises a page that is not there.
-        const target = row.target;
-        return target != null && onOpen != null ? (
-          <PressableScale
-            key={row.key}
-            accessibilityRole="button"
-            accessibilityLabel={row.spoken}
-            onPress={() => onOpen(target)}
-            style={rowStyle}
-          >
-            {content}
-          </PressableScale>
-        ) : (
-          <View key={row.key} accessible accessibilityLabel={row.spoken} style={rowStyle}>
-            {content}
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   plot: {
     height: PLOT_HEIGHT,
@@ -277,9 +135,4 @@ const styles = StyleSheet.create({
   stub: {width: "100%", height: ZERO_STUB},
   unknown: {width: "100%", height: UNKNOWN_HEIGHT, borderWidth: 1, borderRadius: 2},
   ticks: {flexDirection: "row", justifyContent: "space-between", marginTop: 6},
-  leechRow: {flexDirection: "row", alignItems: "center", gap: spacing.m, paddingVertical: 8},
-  glyphBox: {width: 44, height: 44, alignItems: "center", justifyContent: "center"},
-  glyphDrawing: {width: 32, height: 32},
-  leechBody: {flex: 1, minWidth: 0},
-  leechSide: {alignItems: "flex-end", minWidth: 64},
 });

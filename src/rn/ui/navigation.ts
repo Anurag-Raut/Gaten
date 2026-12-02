@@ -54,16 +54,11 @@ export type HomeStackParamList = {
 };
 
 /**
- * The Analytics tab: one dashboard over both services, the kanji and radical reference a leech row
- * opens, and the settings page a card opens when the service behind it has to be connected or
- * configured.
+ * The Analytics tab: one dashboard over both services, plus the settings page a card opens when the
+ * service behind it has to be connected or configured.
  */
 export type AnalyticsStackParamList = {
   AnalyticsTab: undefined;
-  /** A leech row's kanji reference page, by its character. */
-  Kanji: {character: string};
-  /** A leech row's radical reference page, by its WaniKani subject id. */
-  Radical: {id: number};
   SettingsPage: SettingsPageParams;
 };
 

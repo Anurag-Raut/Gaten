@@ -57,7 +57,7 @@ import {
   type DistributionPart,
   type SourceTone,
 } from "./ink";
-import {ForecastChart, LeechList} from "./wanikani-charts";
+import {ForecastChart} from "./wanikani-charts";
 import {useWaniKaniLedger} from "./useWaniKaniLedger";
 import {
   AccuracyArt,
@@ -81,9 +81,6 @@ import {
   formatCount,
   heatmap,
   ledgerActivity,
-  ledgerSinceLabel,
-  type LeechTarget,
-  leechList,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
@@ -447,11 +444,8 @@ function share(part: number | null, whole: number | null): number | null {
  */
 export function AnalyticsScreen({
   onOpenSettingsPage,
-  onOpenLeech,
 }: {
   onOpenSettingsPage?: (page: SettingsPageName) => void;
-  /** Opens the reference page behind a leech row: a kanji or a radical. */
-  onOpenLeech?: (target: LeechTarget) => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -631,12 +625,11 @@ export function AnalyticsScreen({
     subjectShares.set(subject.key, subject.total > 0 ? subject.correct / subject.total : null);
   }
 
-  // --- Next 24 hours and leeches ---------------------------------------------
-  // Both read the snapshot only. An hour the snapshot does not cover is unknown, never zero, and a
-  // leech list the read could not make is unavailable, never "none": see `model.ts`.
+  // --- Next 24 hours ----------------------------------------------------------
+  // Read from the snapshot only. An hour the snapshot does not cover is unknown, never zero: see
+  // `model.ts`.
   const forecast = wkData != null ? forecastHours(wkData.forecast, now) : null;
   const forecastTotal = forecastTotalLabel(forecast);
-  const leeches = wkData != null ? leechList(recall) : null;
 
   // --- Level progress -------------------------------------------------------
   const history = wkData?.levelHistory ?? null;
@@ -807,35 +800,16 @@ export function AnalyticsScreen({
           ) : (
             <>
               <ForecastChart forecast={forecast} entrance={wkEntrance} />
-              <Note>
-                {forecast.peak == null
-                  ? "Nothing is due in the next 24 hours."
-                  : `Busiest ${forecast.peak.clock === "now" ? "right now" : `at ${forecast.peak.clock}`} · ${formatCount(forecast.peak.count)}`}
-                {forecast.partial ? " Outlined hours are not in the last read." : ""}
-                {wanikani.stale ? " From an earlier read." : ""}
-              </Note>
-            </>
-          )}
-        </AnalyticsSection>
-
-        {/* Leeches — the subjects the account keeps getting wrong, worst first: wrong answers over
-            the current streak, scored per side, with burned and hidden subjects left out. Rows are
-            buttons only where the subject has a reference page: a kanji or a radical. Vocabulary
-            rows stay plain. */}
-        <AnalyticsSection title="Leeches" meta="WaniKani">
-          {wkData == null || leeches == null ? (
-            <AnalyticsEmpty
-              art={AccuracyArt}
-              message={downstreamMessage(wkState, "Your leeches will appear here.")}
-            />
-          ) : leeches.state === "unknown" ? (
-            <InlineUnavailable>Leeches unavailable.</InlineUnavailable>
-          ) : leeches.state === "empty" ? (
-            <Note>No leeches yet. Subjects you keep missing will be listed here.</Note>
-          ) : (
-            <>
-              <LeechList rows={leeches.rows} onOpen={onOpenLeech} />
-              <Note>Ranked by wrong answers against the current streak. Burned subjects are left out.</Note>
+              {(forecast.partial || wanikani.stale) && (
+                <Note>
+                  {[
+                    forecast.partial ? "Outlined hours not read yet." : null,
+                    wanikani.stale ? "From an earlier read." : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </Note>
+              )}
             </>
           )}
         </AnalyticsSection>
@@ -848,7 +822,7 @@ export function AnalyticsScreen({
             has no numbers the section draws the design's motif and one line, and no second action. */}
         <AnalyticsSection
           title="Study activity"
-          meta={activitySource === "wanikani" ? "12 weeks · WaniKani in Gaten" : "12 weeks · Anki"}
+          meta={activitySource === "wanikani" ? "12 weeks · WaniKani" : "12 weeks · Anki"}
         >
           {wkData != null && (
             <SourceTabs
@@ -868,7 +842,7 @@ export function AnalyticsScreen({
               art={StudyActivityArt}
               message={
                 activitySource === "wanikani"
-                  ? "Reading the reviews Gaten has sent."
+                  ? "Study history will appear here."
                   : downstreamMessage(ankiState, "Study history will appear here.")
               }
             />
@@ -896,14 +870,8 @@ export function AnalyticsScreen({
                 selectedDayAgo={selectedDayAgo}
                 onSelectDay={toggleDay}
               />
-              {activitySource === "wanikani" && <Note>{ledgerSinceLabel(ledgerWindow.since, now)} Reviews done on the WaniKani website are not counted.</Note>}
-              {grid.partial && (
-                <Note>
-                  {activitySource === "wanikani"
-                    ? "Days before the first review Gaten sent are unknown, not zero."
-                    : "Some days unknown."}
-                </Note>
-              )}
+              {activitySource === "wanikani" && <Note>Only reviews done in Gaten.</Note>}
+              {grid.partial && <Note>Some days unknown.</Note>}
             </>
           )}
         </AnalyticsSection>

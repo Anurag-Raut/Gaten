@@ -12,7 +12,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The review settings' rules: the allowed sizes, the defaults, and that a size belongs to one account. */
+/** The review setting's rules: the allowed sizes, the default, and that a size belongs to one account. */
 class WaniKaniReviewPreferencesTest {
 
     private class Credentials(var token: String?) : WaniKaniCredentials {
@@ -31,10 +31,9 @@ class WaniKaniReviewPreferencesTest {
     }
 
     @Test
-    fun `defaults are all subjects and the app font`() {
+    fun `the default is all subjects`() {
         val snapshot = WaniKaniReviewPreferences(Credentials("a"), Storage()).read()
         assertEquals(ALL_SESSION_SIZE, snapshot.sessionSize)
-        assertFalse(snapshot.varyFont)
     }
 
     @Test
@@ -62,15 +61,6 @@ class WaniKaniReviewPreferencesTest {
     }
 
     @Test
-    fun `the font choice is the device's and survives a change of account`() {
-        val credentials = Credentials("first-token")
-        val preferences = WaniKaniReviewPreferences(credentials, Storage())
-        assertTrue(preferences.setVaryFont(true).varyFont)
-        credentials.token = null
-        assertTrue(preferences.read().varyFont)
-    }
-
-    @Test
     fun `an unreadable stored size reads as All and a failed write is reported`() {
         val storage = Storage()
         val preferences = WaniKaniReviewPreferences(Credentials(null), storage)
@@ -78,6 +68,5 @@ class WaniKaniReviewPreferencesTest {
         assertEquals(ALL_SESSION_SIZE, preferences.read().sessionSize)
         storage.accepts = false
         assertThrows(IllegalStateException::class.java) { preferences.setSessionSize(20) }
-        assertThrows(IllegalStateException::class.java) { preferences.setVaryFont(true) }
     }
 }

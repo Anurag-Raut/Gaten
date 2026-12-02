@@ -6,9 +6,8 @@
 
 /**
  * The pure rules around a WaniKani review session that are not the prompt order itself: the
- * second-chance nudges, the wrap-up, the session-size choices and the font a prompt is drawn in. They
- * live here, import nothing, and are exercised by `.cjs` tests without a renderer; the store wires
- * them to the session.
+ * second-chance nudges, the wrap-up and the session-size choices. They live here, import nothing, and
+ * are exercised by `.cjs` tests without a renderer; the store wires them to the session.
  */
 
 // --- Second-chance nudges ---------------------------------------------------------------------
@@ -154,18 +153,4 @@ export function sessionSizeLabel(size: number): string {
 /** The first [size] subjects of the due queue in its existing order; the whole queue for All. */
 export function takeSessionItems<T>(items: readonly T[], size: number): T[] {
   return size > 0 && size < items.length ? items.slice(0, size) : items.slice();
-}
-
-// --- Font cycling -------------------------------------------------------------------------------
-
-/** The bundled faces a prompt may be drawn in, as `MainApplication` registers them. */
-export const REVIEW_FONT_FAMILIES: readonly string[] = ["Klee One", "Zen Maru Gothic", "Noto Serif JP"];
-
-/**
- * The face for the subject at [index], after [taps] taps of the character: the subject's own face
- * moves one along per tap, wrapping, so three taps come back to where they started.
- */
-export function reviewFontFor(index: number, taps: number): string {
-  const count = REVIEW_FONT_FAMILIES.length;
-  return REVIEW_FONT_FAMILIES[(((index + taps) % count) + count) % count];
 }
