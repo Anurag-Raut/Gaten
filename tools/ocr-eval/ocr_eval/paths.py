@@ -13,6 +13,9 @@ RUNS = HERE / "runs"
 # The primary Gaten checkout holds the gitignored / large inputs.
 MAIN_CHECKOUT = Path(os.environ.get("GATEN_MAIN", "/home/Qui/Projects/gaten"))
 
+BASELINE_DICT_LEN = 18708
+V1_DICT_LEN = 18957
+
 
 def _first_existing(*cands: Path) -> Path | None:
     for c in cands:
@@ -21,12 +24,39 @@ def _first_existing(*cands: Path) -> Path | None:
     return None
 
 
+def _dict_len(path: Path) -> int:
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return len(lines)
+
+
+def _has_ppocr(d: Path) -> bool:
+    return (d / "rec.onnx").is_file() and (d / "dict.txt").is_file()
+
+
 def ppocr_dir() -> Path | None:
-    """Directory holding rec.onnx + dict.txt (override with OCR_EVAL_PPOCR_DIR)."""
+    """Directory holding stock baseline rec.onnx + dict.txt (override with OCR_EVAL_PPOCR_DIR)."""
     env = os.environ.get("OCR_EVAL_PPOCR_DIR")
+    if env:
+        d = Path(env)
+        return d if _has_ppocr(d) else None
     rel = Path("ppocr/src/main/assets/pp-ocr/medium")
-    for d in ([Path(env)] if env else []) + [REPO / rel, MAIN_CHECKOUT / rel]:
-        if (d / "rec.onnx").is_file() and (d / "dict.txt").is_file():
+    for d in (REPO / rel, MAIN_CHECKOUT / rel):
+        if _has_ppocr(d) and _dict_len(d / "dict.txt") == BASELINE_DICT_LEN:
+            return d
+    return None
+
+
+def ppocr_v1_dir() -> Path | None:
+    """Directory holding ja-v1 rec.onnx + dict.txt (override with OCR_EVAL_PPOCR_V1_DIR)."""
+    env = os.environ.get("OCR_EVAL_PPOCR_V1_DIR")
+    if env:
+        d = Path(env)
+        return d if _has_ppocr(d) else None
+    rel = Path("ppocr/src/main/assets/pp-ocr/medium")
+    for d in (Path.home() / "gaten-ocr-train/release-v1", REPO / rel, MAIN_CHECKOUT / rel):
+        if _has_ppocr(d) and _dict_len(d / "dict.txt") == V1_DICT_LEN:
             return d
     return None
 
@@ -36,7 +66,8 @@ def dict_txt() -> Path | None:
     d = ppocr_dir()
     if d:
         return d / "dict.txt"
-    return _first_existing(REPO / "ppocr/src/main/assets/pp-ocr/medium/dict.txt")
+    rel = Path("ppocr/src/main/assets/pp-ocr/medium/dict.txt")
+    return _first_existing(MAIN_CHECKOUT / rel, REPO / rel)
 
 
 def db(name: str) -> Path | None:

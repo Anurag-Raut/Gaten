@@ -1,7 +1,9 @@
 import unittest
 from pathlib import Path
 
-from ocr_eval.cases import Case, Line, Target
+from ocr_eval import paths
+from ocr_eval.adapters import REGISTRY
+from ocr_eval.cases import Case, Line, Target, load_case
 from ocr_eval.score import score_line
 from ocr_eval.textutil import align, norm
 
@@ -32,6 +34,13 @@ class ScoreTests(unittest.TestCase):
     def test_norm(self):
         self.assertEqual(norm("あ い...\n"), "あい…".replace(" ", ""))
         self.assertEqual(align("abc", "abd")[0], 1)
+
+    def test_real_youtube_subtitle_case_and_registry(self):
+        c = load_case(paths.CASES / "real-youtube-subtitle-001")
+        self.assertEqual(len(c.lines), 2)
+        self.assertIn("惹", c.lines[0].hard)
+        self.assertIn("ppocr_v6_medium", REGISTRY)
+        self.assertIn("ppocr_v6_medium_ja_v1", REGISTRY)
 
 
 if __name__ == "__main__":

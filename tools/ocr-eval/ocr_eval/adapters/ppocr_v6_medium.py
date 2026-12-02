@@ -8,6 +8,7 @@ Mirrors app/.../ocr/PpOcrEngine.kt: crop -> (quarter turn CCW if taller than wid
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -27,21 +28,27 @@ class PpOcrV6Medium(Adapter):
         self.sess = None
         self.vocab: list[str] = []
 
+    def _model_dir(self) -> Path | None:
+        return paths.ppocr_dir()
+
     def available(self):
         try:
             import onnxruntime  # noqa: F401
         except ImportError:
             return "onnxruntime not installed"
-        if paths.ppocr_dir() is None:
+        if self._model_dir() is None:
             return "rec.onnx/dict.txt not found (set OCR_EVAL_PPOCR_DIR or GATEN_MAIN)"
         return None
 
     def version(self):
-        d = paths.ppocr_dir()
+        d = self._model_dir()
         return "ppocrv6-medium-onnx-50c7eaca" if d else "missing"
 
     def _vocab_only(self) -> list[str]:
-        txt = (paths.ppocr_dir() / "dict.txt").read_text(encoding="utf-8")
+        d = self._model_dir()
+        if d is None:
+            raise FileNotFoundError("PP-OCR model directory not found")
+        txt = (d / "dict.txt").read_text(encoding="utf-8")
         lines = txt.split("\n")
         if lines and lines[-1] == "":
             lines.pop()
@@ -49,10 +56,13 @@ class PpOcrV6Medium(Adapter):
 
     def load(self):
         import onnxruntime as ort
+        d = self._model_dir()
+        if d is None:
+            raise FileNotFoundError("PP-OCR model directory not found")
         self.vocab = self._vocab_only()
         so = ort.SessionOptions()
         so.log_severity_level = 3
-        self.sess = ort.InferenceSession(str(paths.ppocr_dir() / "rec.onnx"), so,
+        self.sess = ort.InferenceSession(str(d / "rec.onnx"), so,
                                          providers=["CPUExecutionProvider"])
 
     def can_output(self, ch):
