@@ -23,7 +23,7 @@ so a pack that carries only `rec.onnx` and `dict.txt` still recognises text.
 | --- | --- | --- |
 | ML Kit (Japanese text recognition, `com.google.mlkit:text-recognition-japanese`) | Default detector and recognizer out of the box, and the fallback for the optional engine | Bundled in the app |
 | PP-OCRv6 Medium detector (`PP-OCRv6_medium_det`, 62.0 MB) | *Recommended* optional engine's line finder, used when the pack carries it | Google Play fast-follow asset pack (`ppocr`); no other install can get it |
-| PP-OCRv6 Medium recogniser (`PP-OCRv6_medium_rec`, 76.6 MB) | *Recommended* optional engine: ordinary screen and novel text | Google Play fast-follow asset pack (`ppocr`); no other install can get it |
+| PP-OCRv6 Medium recogniser (`PP-OCRv6_medium_rec`, Gaten fine-tune `ja-v1`, 76.8 MB) | *Recommended* optional engine: ordinary screen and novel text, including 249 Japanese kanji the upstream dictionary lacks (躾, 凧, 燵, 鯵 …) | Google Play fast-follow asset pack (`ppocr`); no other install can get it |
 
 Gaten itself downloads neither engine's weights: the pack is Google Play's own delivery, and the
 reader's **Download** only asks Play for it. An install Google Play did not make — a sideloaded APK,
@@ -85,7 +85,7 @@ build never sees the pack at all.
 Play's published sizing guidance (from Play's documentation, not verified here): the base module's
 compressed download may be at most ~500 MB, each asset pack at most 1.5 GB, and fast-follow plus
 on-demand packs ~30 GB cumulatively; above ~200 MB a cellular install shows a non-blocking size
-dialog. The `ppocr` pack is about 138.6 MB — the 76.6 MB recogniser, its 0.07 MB dictionary and the
+dialog. The `ppocr` pack is about 138.9 MB — the 76.8 MB recogniser, its 0.08 MB dictionary and the
 62.0 MB detector — far inside every limit.
 
 ### What the build verifies, and what it does not
@@ -100,15 +100,30 @@ build time, the app trusts the pack's files by size alone.
 
 | File | Pinned source | Bytes | SHA-256 |
 | --- | --- | --- | --- |
-| PP-OCRv6 Medium ONNX | [PaddlePaddle/PP-OCRv6_medium_rec_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) @ `50c7eacafc52fa7bcf4194e8cd08e46f8558504b`, `inference.onnx` | 76,554,979 | `9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba` |
-| Dictionary | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) @ `b03f46425e8ff4442b268ce449e3eef758146cd4`, `ppocr/utils/dict/ppocrv6_dict.txt` | 74,947 | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` |
+| PP-OCRv6 Medium ONNX (Gaten `ja-v1`) | [Gaten release `ocr-model-ppocrv6-medium-ja-v1`](https://github.com/Anurag-Raut/Gaten/releases/tag/ocr-model-ppocrv6-medium-ja-v1), `rec.onnx` | 76,757,745 | `9ff69cbfa76011081ec8074fc775133e82438a47563f5f052a61b815984b6d48` |
+| Dictionary (Gaten `ja-v1`) | [Gaten release `ocr-model-ppocrv6-medium-ja-v1`](https://github.com/Anurag-Raut/Gaten/releases/tag/ocr-model-ppocrv6-medium-ja-v1), `dict.txt` | 75,943 | `8c68d48914fb8feb5197909a24a9b8c0eca010ca64118308d12e5ec557864eeb` |
 | PP-OCRv6 Medium detector ONNX | [PaddlePaddle/PP-OCRv6_medium_det_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx) @ `61323801669c338b7891481ec7bac61ce31b576a`, `inference.onnx` | 62,032,837 | `eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1` |
 
-Total 138,662,763 B (about 138.6 MB, recogniser + dictionary + detector). The detector is staged as
+Total 138,866,525 B (about 138.9 MB, recogniser + dictionary + detector). The detector is staged as
 `det.onnx`. `ppocr/build.gradle.kts` carries these source pins and verifies them when it stages the
 pack; `ocr/PpOcrModel.kt` carries only the file names and their exact sizes, which is what it checks
 on the pack Play delivered. The two lists must agree — a stale size there would read a half-delivered
 pack as installed.
+
+### The `ja-v1` recogniser
+
+The recogniser and its dictionary are Gaten's own fine-tune, published as the GitHub release
+`ocr-model-ppocrv6-medium-ja-v1`. It starts from PaddlePaddle's trainable weights for the same model
+(`PaddlePaddle/PP-OCRv6_medium_rec_safetensors` @ `024cad6a831de75c2c3c26e711ba8c4a82ccd24b`, which
+reproduce the upstream `inference.onnx` above), keeps the upstream dictionary's 18,708 lines unchanged
+and in order, and appends the 249 BMP kanji that appear in JMdict but not in it — mostly kanji made
+in Japan, absent from a Chinese-centred character set, such as 躾, 凧, 燵, 鯵, 辷, 椛, 縺 and 呟. The
+output grows from 18,710 to 18,959 classes; the space class stays last. It was fine-tuned on
+synthetic phone-screen text (public-domain Aozora Bunko lines, JMdict words for the new kanji, SIL
+OFL fonts) with distillation to the original model so old characters keep their behaviour. On fonts
+held out of training it reads 99.4% of the new kanji and is better than the original on general,
+dim dark-mode, modern-punctuation and old rare-character text; the pipeline, the gates and the
+numbers are in `tools/ocr-train/RESULTS-v1.md` and the release's `MODEL_CARD.md`.
 
 ## Graph contracts
 
@@ -117,9 +132,9 @@ pack as installed.
 | | PP-OCRv6 Medium recogniser |
 | --- | --- |
 | Input | `x` float32 `[N, 3, 48, W]` (N and W symbolic; the app runs N = 1) |
-| Output | `fetch_name_0` float32 `[N, T, 18710]` |
+| Output | `fetch_name_0` float32 `[N, T, 18959]` (upstream: 18710) |
 | Sequence | `T` is roughly `W / 8`, exactly `W / 8` at the widths probed (48, 320, 640, …) |
-| Classes | 18710 = blank (0) + 18,708 dict symbols (1..18708) + space (18709) |
+| Classes | 18959 = blank (0) + 18,957 dict symbols (1..18957: the upstream 18,708, then 249 appended kanji) + space (18958) |
 | Preprocess | height 48, planar BGR, `(px/255 - 0.5) / 0.5` |
 | Decode | CTC greedy: argmax, drop class 0, collapse repeats |
 | Mode id | `medium` (`RecognitionMode.PP_MEDIUM`) |
@@ -172,7 +187,7 @@ The tensor width is dynamic; `T` is roughly `W / 8`, so width is the character b
 it into `[320, 1280]` (`PpOcrGeometry`): 320 is PaddleOCR's `RecResizeImg` default, so short lines
 pad up to it; 1280 is the ceiling (roughly 26 CJK characters before a wider line is squeezed). The
 upstream reference pipeline instead uses a floor of 16 and a cap of 640, or 2400 for a long strip.
-The logits tensor `[T, 18710]` float32 is the cost driver — about 74,840 bytes per timestep, up to
+The logits tensor `[T, 18959]` float32 is the cost driver — about 75,836 bytes per timestep, up to
 roughly 12 MB at `T` = 160.
 
 ### Vertical text
@@ -215,8 +230,9 @@ SDK terms.
 
 - ML Kit Japanese text recognition: Google LLC, bundled and used on-device
   ([ML Kit terms](https://developers.google.com/ml-kit/terms)).
-- PP-OCRv6 Medium recogniser: PaddlePaddle `PP-OCRv6_medium_rec_onnx` (Apache-2.0). Dictionary:
-  PaddlePaddle/PaddleOCR (Apache-2.0). Detector: PaddlePaddle `PP-OCRv6_medium_det_onnx`
+- PP-OCRv6 Medium recogniser: Gaten's fine-tune of PaddlePaddle `PP-OCRv6_medium_rec` (Apache-2.0;
+  a modified work, see `NOTICE` and the release's `MODEL_CARD.md`). Dictionary: PaddlePaddle/PaddleOCR
+  (Apache-2.0) with 249 appended kanji. Detector: PaddlePaddle `PP-OCRv6_medium_det_onnx`
   (Apache-2.0).
 - Play Asset Delivery client: Google LLC, `com.google.android.play:asset-delivery`.
 
@@ -229,7 +245,12 @@ attributed.
 
 ## Verification
 
-Done, on this revision: the pinned files were fetched over HTTPS and hash-verified — `rec.onnx`
+The `ja-v1` recogniser was verified separately: the release assets were downloaded back over HTTPS
+and match the pinned sizes and SHA-256s above, and its gates (contract, size, latency and every
+accuracy suite) were re-run on the released file; see `tools/ocr-train/RESULTS-v1.md`. The record
+below is the original upstream pin's.
+
+Done, on the upstream revision: the pinned files were fetched over HTTPS and hash-verified — `rec.onnx`
 76,554,979 B `9c09abf0…`, `dict.txt` 74,947 B `b5f2bfe2…`, `det.onnx` 62,032,837 B `eb13b44b…`, the
 dictionary holding 18,708 lines and so 18,710 output classes once the blank and the trailing space
 are counted — and the recogniser's ONNX graph was read

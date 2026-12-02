@@ -42,12 +42,19 @@ reading of a line is also what the optional engine falls back to.
 
 PP-OCRv6 Medium (optional text recognition)
 ------------------------------------------
-PP-OCRv6_medium_rec_onnx, by PaddlePaddle.
+PP-OCRv6_medium_rec, by PaddlePaddle, modified by Gaten.
 Licence: Apache License 2.0
-https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx
-(revision 50c7eacafc52fa7bcf4194e8cd08e46f8558504b)
+Base weights: https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_safetensors
+(revision 024cad6a831de75c2c3c26e711ba8c4a82ccd24b)
+Statement of changes: Gaten extended the model's output layer with 249 kanji that appear in JMdict
+but not in the original dictionary, fine-tuned it on synthetic Japanese screen text, and exported
+it to ONNX. Published as the Gaten GitHub release ocr-model-ppocrv6-medium-ja-v1, whose
+MODEL_CARD.md records the training data (public-domain Aozora Bunko text, JMdict words — EDRDG,
+CC BY-SA 4.0 — and SIL Open Font License fonts used only to render training images) and the
+evaluation.
 
-ppocrv6_dict.txt, from PaddlePaddle/PaddleOCR (the recognizer's character dictionary).
+ppocrv6_dict.txt, from PaddlePaddle/PaddleOCR (the recognizer's character dictionary), with the
+249 kanji above appended by Gaten.
 Licence: Apache License 2.0
 https://github.com/PaddlePaddle/PaddleOCR
 (revision b03f46425e8ff4442b268ce449e3eef758146cd4)
