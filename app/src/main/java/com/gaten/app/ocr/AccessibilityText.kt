@@ -64,7 +64,10 @@ object AccessibilityText {
                 Log.d(TAG, "No accessibility windows to read")
                 return null
             }
-            val collector = AccessibilityCollector(service.packageName, width, height, SystemClock::elapsedRealtime)
+            val collector = AccessibilityCollector(
+                service.packageName, width, height, SystemClock::elapsedRealtime,
+                report = { Log.d(TAG, "Accessibility pass: $it") }
+            )
             // `getWindows()` lists the topmost window first: every earlier opaque window can hide this one.
             val result = collector.collect(roots) { index ->
                 (0 until index).mapNotNull { above ->

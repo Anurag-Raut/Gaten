@@ -73,7 +73,9 @@ class AccessibilityCollector(
     private val traversalBudgetMs: Long = TRAVERSAL_BUDGET_MS,
     private val rectBudgetMs: Long = RECT_BUDGET_MS,
     private val maxCharsPerNode: Int = MAX_CHARS_PER_NODE,
-    private val maxNodes: Int = MAX_NODES
+    private val maxNodes: Int = MAX_NODES,
+    /** Told why a pass gave nothing back, for the log. */
+    private val report: (String) -> Unit = {}
 ) {
 
     private class Candidate(val view: A11yNodeView, val text: String, val bounds: Box)
@@ -119,7 +121,10 @@ class AccessibilityCollector(
                 }
                 if (overBudget) break
             }
-            if (overBudget) return null
+            if (overBudget) {
+                report("traversal stopped after $visited nodes in ${clock() - started} ms (budget ${traversalBudgetMs} ms, cap $maxNodes)")
+                return null
+            }
             val nodes = ArrayList<A11yTextNode>(candidates.size)
             var withRects = 0
             var rectsTruncated = false
@@ -140,9 +145,13 @@ class AccessibilityCollector(
                 }
                 nodes.add(A11yTextNode(text, candidate.bounds, rects))
             }
-            if (nodes.isEmpty()) return null
+            if (nodes.isEmpty()) {
+                report("no visible Japanese text among $visited nodes")
+                return null
+            }
             return A11yCollection(nodes, visited, withRects, clock() - started, rectsTruncated)
         } catch (e: Exception) {
+            report("traversal threw ${e.javaClass.simpleName} after $visited nodes")
             return null
         } finally {
             handedOut.forEach { runCatching { it.release() } }
@@ -170,10 +179,14 @@ class AccessibilityCollector(
         /** Nodes looked at per pass: a tree this large is not a screen of text. */
         const val MAX_NODES = 4_000
 
-        /** Time to walk the trees before the pass gives up and OCR takes over. */
-        const val TRAVERSAL_BUDGET_MS = 100L
+        /**
+         * Time to walk the trees before the pass gives up and OCR takes over. Every node is a binder
+         * call into the app (about 2 ms each for a Chrome page, ~200 nodes); the pass runs beside the
+         * screenshot and OCR, which take longer than this, so the budget costs no wait.
+         */
+        const val TRAVERSAL_BUDGET_MS = 600L
 
         /** Time to spend asking nodes for character rectangles. */
-        const val RECT_BUDGET_MS = 80L
+        const val RECT_BUDGET_MS = 200L
     }
 }
