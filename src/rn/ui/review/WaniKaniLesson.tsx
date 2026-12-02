@@ -50,6 +50,7 @@ import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {lessonJudgement} from "./wanikani-cue";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {PronunciationButton} from "./PronunciationButton";
 import {atTeachStart, lessonStepsOf, teachForward, type LessonStep} from "./wanikani-lesson-steps";
 import {revealEntering} from "../reference/reveal";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
@@ -74,7 +75,14 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
     case "reading":
       return (
         <ReferenceSection title="Reading">
-          <ReferenceValue>{item.readings.join(", ")}</ReferenceValue>
+          <View style={styles.readingRow}>
+            <ReferenceValue>{item.readings.join(", ")}</ReferenceValue>
+            <PronunciationButton
+              subjectId={item.subjectId}
+              reading={item.primaryReading}
+              audios={item.audios}
+            />
+          </View>
           {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
         </ReferenceSection>
       );
@@ -337,6 +345,7 @@ const styles = StyleSheet.create({
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
   taskPillWrap: {marginTop: spacing.m},
   composition: {gap: spacing.s},
+  readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   stepActions: {flexDirection: "row", alignItems: "center", gap: spacing.m},
   stepBack: {flex: 1},
   stepNext: {flex: 2},

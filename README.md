@@ -365,7 +365,14 @@ the overlay.
 in an `Authorization` header; opening a kanji or one of its radicals sends that character or that
 subject id, with a kanji's composition adding its own radicals' ids. All of it goes to
 `api.wanikani.com` over HTTPS, plus `cdn.wanikani.com` for the SVG of a radical that has no
-character. Redirects are refused outright and the token is never logged. The scanned sentence, the
+character. Redirects are refused outright and the token is never logged. The account's own lesson
+batch size is read from the same `GET /user`, and a vocabulary word's recording is fetched, once, from
+`files.wanikani.com` (or the older `cdn.wanikani.com`) over HTTPS when you press play or turn autoplay
+on: that request carries no token and nothing about you, is held to the same no-redirect rule, and the
+file is kept in the app-private cache (at most 50 MB, least recently used first; Disconnect clears it).
+Pausing lessons while Apprentice is high, the pronunciation voice and a lesson batch left part-way all
+live on the device alone — the Apprentice count comes from the local assignment copy, and the batch is
+kept as subject ids and a position, never what you typed. The scanned sentence, the
 other words of the lookup and the screenshot are never sent. The account's own study progress — the
 level, the review availability, the per-stage counts, the cumulative accuracy and the level history
 the Analytics tab shows — is requested only by the screens that show it — the Analytics tab, Home's
@@ -569,7 +576,9 @@ for them; there are no automatic or periodic fetches:
   `api.wanikani.com` for `GET /user` (the one account call, read only for the subscription's level
   entitlement), and opening a kanji sends that character — a radical, its id, a kanji's composition
   the ids of its own radicals — in the request for that one page. `cdn.wanikani.com` is asked only
-  for the SVG of a radical that has no character. All over HTTPS, with redirects refused. The scanned
+  for the SVG of a radical that has no character, and `files.wanikani.com` (or `cdn.wanikani.com`) for
+  a vocabulary word's recording — a plain file request with no token, made only when you play it. All
+  over HTTPS, with redirects refused. The scanned
   sentence, the other words, the screenshot and everything else looked up stay on the device. The other
   account data read is the study progress the Analytics tab shows — the level, the counts per review
   stage, the cumulative reading and meaning accuracy with the subjects the account gets wrong most

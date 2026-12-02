@@ -400,6 +400,12 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
+      // The on-device lessons state (Apprentice pause, saved batch) and the saved place's writes.
+      if (name === 'lessonOverview') return async () => null;
+      if (name === 'saveLessonProgress') return async () => true;
+      if (name === 'clearLessonProgress') return async () => true;
+      if (name === 'getLessonPreferences') return async () => ({apprenticePause: 0, voice: 'female', autoplay: false});
+      if (name === 'playPronunciation') return async () => ({status: 'playing'});
       // The on-device review outbox: an answer is queued, then drained in the background.
       if (name === 'queueReview') return async () => ({status: 'queued', pending: 1});
       if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
