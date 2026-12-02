@@ -116,3 +116,16 @@ chars (迍→迚, 簑→簔, 潛→濳 …), not from encoder drift. The real ru
 * The unfrozen-backbone path was only timed (200 steps), not evaluated; the batch-128 timing was not obtained.
 * Export uses opset 17/IR 8: confirm on-device with ORT 1.31 (not done here; no Android run).
 * Paddle (path a) was not installed or run.
+
+## v1 training & release (`run_v1.sh`)
+
+The full v1 pipeline extends the Phase 0 spike with 258 public-domain Aozora Bunko works (`aozora_works_used.tsv`), 29 training / 12 held-out OFL & Apache-2.0 fonts (`fonts_manifest.txt` + system Noto/Source Han CJK), modern web/chat punctuation and Aozora punctuation-normalisation variants (`vlib.py`), stronger KL distillation (`--kl 3.0` on `~isnew` lines, 14,000 steps, batch 64), frozen held-out evaluation suites (`evalv1`), eval-DB + real-screenshot checks, and gate verification (`15_gates.py`).
+
+Configure paths via environment variables (never store data, checkpoints, or models inside the repo):
+
+```bash
+cd tools/ocr-train
+GATEN=/path/to/gaten W=~/gaten-ocr-train EVALDB=/path/to/ocr-eval REAL_SCREENSHOT=/path/to/comment.jpg RUN=r3 ./run_v1.sh
+```
+
+See [RESULTS-v1.md](RESULTS-v1.md) for baseline vs `r1` vs `r3` metrics and contamination notes.
