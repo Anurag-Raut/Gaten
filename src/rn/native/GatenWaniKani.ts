@@ -265,6 +265,30 @@ export type WaniKaniReviewSubmissionResult =
   | { status: "authRejected" }
   | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
 
+/** The reader's own meaning synonyms for one subject (WaniKani `study_materials`). */
+export interface WaniKaniStudyMaterial {
+  subjectId: number;
+  meaningSynonyms: string[];
+}
+
+/** What reading the synonyms for a queue answered. */
+export type WaniKaniStudyMaterialsResult =
+  | { status: "available"; offline: boolean; materials: WaniKaniStudyMaterial[] }
+  | { status: "needsToken" }
+  | { status: "authRejected" }
+  | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
+
+/**
+ * What adding or removing a synonym answered. `refused` is HTTP 401/403: WaniKani would not take the
+ * write, usually because the token lacks the study_materials create/update permission.
+ */
+export type WaniKaniSynonymWriteResult =
+  | { status: "saved"; material: WaniKaniStudyMaterial }
+  | { status: "unchanged"; material?: WaniKaniStudyMaterial }
+  | { status: "refused" }
+  | { status: "needsToken" }
+  | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
+
 /** What writing a finished review to the on-device outbox answered. */
 export type WaniKaniQueueReviewResult =
   | { status: "queued"; pending: number }
@@ -455,6 +479,9 @@ interface GatenWaniKaniNative {
     statuses: WaniKaniSubjectStatus[];
   }>;
   reviewLedger(): Promise<WaniKaniLedgerSummary>;
+  studyMaterials(subjectIds: number[]): Promise<WaniKaniStudyMaterialsResult>;
+  addSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult>;
+  removeSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult>;
 }
 
 const GatenWaniKani = NativeModules.GatenWaniKani as GatenWaniKaniNative;
@@ -629,4 +656,19 @@ export function subjectStatuses(
 /** The on-device ledger of accepted reviews, with reviews per local day. */
 export function reviewLedger(): Promise<WaniKaniLedgerSummary> {
   return GatenWaniKani.reviewLedger();
+}
+
+/** The reader's meaning synonyms for the subjects in a queue, kept per account on the device. */
+export function studyMaterials(subjectIds: number[]): Promise<WaniKaniStudyMaterialsResult> {
+  return GatenWaniKani.studyMaterials(subjectIds);
+}
+
+/** Adds a meaning synonym, sending WaniKani the merged list so website-added ones survive. */
+export function addSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult> {
+  return GatenWaniKani.addSynonym(subjectId, synonym);
+}
+
+/** Removes a meaning synonym, sending WaniKani the merged list. */
+export function removeSynonym(subjectId: number, synonym: string): Promise<WaniKaniSynonymWriteResult> {
+  return GatenWaniKani.removeSynonym(subjectId, synonym);
 }

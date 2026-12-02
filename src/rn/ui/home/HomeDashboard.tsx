@@ -103,7 +103,11 @@ function StreakBanner({
         </View>
         <View style={styles.streakCopy}>
           <Text
-            accessibilityLabel="Daily streak. Anki study days follow your collection's rollover."
+            accessibilityLabel={
+              streak.includesWaniKani
+                ? "Daily streak. A day counts when Anki or the WaniKani reviews Gaten sent show activity. Anki study days follow your collection's rollover."
+                : "Daily streak. Anki study days follow your collection's rollover."
+            }
             style={[typeScale.titleMedium, styles.streakTitle, {color: ink}]}
           >
             Daily streak

@@ -20,8 +20,15 @@ import * as GatenWaniKani from "../../native/GatenWaniKani";
 import {GatenCardWebView} from "../../native/GatenCardWebView";
 import {svgDocument} from "../wanikani/WaniKaniPanel";
 import {useTheme} from "../theme";
+import {PressableScale} from "../PressableScale";
 import {spacing, typeScale} from "../tokens";
-import {forecastShare, type Forecast, type ForecastHour, type LeechRow} from "./model";
+import {
+  forecastShare,
+  type Forecast,
+  type ForecastHour,
+  type LeechRow,
+  type LeechTarget,
+} from "./model";
 
 /** The accent strengths a column is drawn at, from the quietest hour to the busiest. */
 const FORECAST_INTENSITY = [0.2, 0.42, 0.67, 1] as const;
@@ -189,47 +196,70 @@ function LeechGlyph({row}: {row: LeechRow}) {
  * subject's glyph, its meaning over its kind, the side it fails on in that side's task colour, and
  * the accuracy of that side as one small figure.
  */
-export function LeechList({rows}: {rows: LeechRow[]}): React.JSX.Element {
+export function LeechList({
+  rows,
+  onOpen,
+}: {
+  rows: LeechRow[];
+  /** Opens a row's reference page. A row with no target is not a button, whatever this does. */
+  onOpen?: (target: LeechTarget) => void;
+}): React.JSX.Element {
   const {colors} = useTheme();
   const {fontScale} = useWindowDimensions();
   return (
     <View>
-      {rows.map((row, index) => (
-        <View
-          key={row.key}
-          accessible
-          accessibilityLabel={row.spoken}
-          style={[
-            styles.leechRow,
-            index > 0 && {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
-            {minHeight: Math.ceil(56 * Math.min(fontScale, 1.6))},
-          ]}
-        >
-          <LeechGlyph row={row} />
-          <View style={styles.leechBody}>
-            <Text numberOfLines={1} style={[typeScale.bodyMedium, {color: colors.onSurface}]}>
-              {row.meaning}
-            </Text>
-            <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
-              {row.kindLabel}
-            </Text>
+      {rows.map((row, index) => {
+        const rowStyle = [
+          styles.leechRow,
+          index > 0 && {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
+          {minHeight: Math.ceil(56 * Math.min(fontScale, 1.6))},
+        ];
+        const content = (
+          <>
+            <LeechGlyph row={row} />
+            <View style={styles.leechBody}>
+              <Text numberOfLines={1} style={[typeScale.bodyMedium, {color: colors.onSurface}]}>
+                {row.meaning}
+              </Text>
+              <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
+                {row.kindLabel}
+              </Text>
+            </View>
+            <View style={styles.leechSide}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  typeScale.labelMedium,
+                  {color: row.side === "reading" ? colors.reviewReading : colors.reviewMeaning},
+                ]}
+              >
+                {row.sideLabel}
+              </Text>
+              <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
+                {row.accuracy}
+              </Text>
+            </View>
+          </>
+        );
+        // Only a subject with a reference page is a button; vocabulary rows stay plain, so nothing
+        // on the page promises a page that is not there.
+        const target = row.target;
+        return target != null && onOpen != null ? (
+          <PressableScale
+            key={row.key}
+            accessibilityRole="button"
+            accessibilityLabel={row.spoken}
+            onPress={() => onOpen(target)}
+            style={rowStyle}
+          >
+            {content}
+          </PressableScale>
+        ) : (
+          <View key={row.key} accessible accessibilityLabel={row.spoken} style={rowStyle}>
+            {content}
           </View>
-          <View style={styles.leechSide}>
-            <Text
-              numberOfLines={1}
-              style={[
-                typeScale.labelMedium,
-                {color: row.side === "reading" ? colors.reviewReading : colors.reviewMeaning},
-              ]}
-            >
-              {row.sideLabel}
-            </Text>
-            <Text numberOfLines={1} style={[typeScale.labelSmall, {color: colors.onSurfaceVariant}]}>
-              {row.accuracy}
-            </Text>
-          </View>
-        </View>
-      ))}
+        );
+      })}
     </View>
   );
 }

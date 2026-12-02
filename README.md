@@ -191,7 +191,8 @@ likely to need a real device to confirm.
 
 6. **Optional — connect WaniKani.** Open **Settings → WaniKani**, create
    a personal access token on WaniKani (read access alone is enough for the reference pages; reviewing
-   what is due also needs the permission WaniKani lists for creating reviews), and paste it in. Gaten
+   what is due also needs the permission WaniKani lists for creating reviews, and adding a meaning
+   synonym from a review needs its `study_materials` create and update permissions), and paste it in. Gaten
    checks the token against WaniKani before storing it, and keeps it outside the backup set.
    **Disconnect** removes the token and every cached page. See *Optional WaniKani reference pages*.
 
@@ -331,8 +332,20 @@ and the `GET /subjects` behind its ids — and sends each finished subject back 
 It also reads the lesson queue (`GET /assignments?immediately_available_for_lessons=true`) and starts
 a finished lesson with `PUT /assignments/<id>/start` — the only documented way to complete one, since
 a lesson quiz is never sent as a review (see *Reviewing WaniKani subjects in Gaten*). No other account
-data is read, and the only writes are the review or lesson the reader has just finished. The Anki
-export is untouched: nothing from WaniKani goes into a note, and no Anki card gains a WaniKani view.
+data is read, and the only writes are the review or lesson the reader has just finished and, when the
+reader asks for it, a meaning synonym (below). The Anki export is untouched: nothing from WaniKani goes into a note, and no Anki card gains a WaniKani view.
+
+**Your own synonyms.** A review reads the account's `study_materials` for the subjects in its queue
+(`GET /study_materials?subject_ids=…`, at most 100 ids a request) and keeps them on the device per
+account, so a typed synonym is accepted exactly like one of WaniKani's own meanings — same
+normalisation, same typo rule. After a wrong meaning answer, **Show answer** offers “Add *what you
+typed* as a synonym”: Gaten reads the subject's current list, adds yours, and sends only the merged
+list (`POST /study_materials`, or `PUT /study_materials/<id>` when one exists), so synonyms added on
+the website are not lost. As on WaniKani, adding a synonym does not undo the miss that prompted it; the
+retry is accepted and the review still reports the wrong answer. **Show answer** also lists your
+synonyms with a Remove action. This needs a token with the `study_materials` **create** and **update**
+permissions; without them WaniKani answers 401/403 and Gaten says so and changes nothing. Reading
+synonyms needs no extra permission.
 
 **Connecting.** Create a token on WaniKani's *Personal access tokens* page — read access alone is
 enough for these pages, and reviewing what is due also needs the permission WaniKani lists for

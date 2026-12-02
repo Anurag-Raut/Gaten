@@ -130,6 +130,16 @@ object WaniKaniRepository {
     /** The ledger of reviews WaniKani accepted, with reviews per local day. */
     fun reviewLedger(context: Context): WaniKaniLedgerSummary? = client(context).reviewLedger()
 
+    /** The reader's meaning synonyms for the subjects in a queue. */
+    suspend fun studyMaterials(context: Context, subjectIds: List<Int>): WaniKaniStudyMaterialsRead =
+        client(context).studyMaterials(subjectIds)
+
+    suspend fun addSynonym(context: Context, subjectId: Int, synonym: String): WaniKaniSynonymWrite =
+        client(context).addSynonym(subjectId, synonym)
+
+    suspend fun removeSynonym(context: Context, subjectId: Int, synonym: String): WaniKaniSynonymWrite =
+        client(context).removeSynonym(subjectId, synonym)
+
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {
         val app = context.applicationContext

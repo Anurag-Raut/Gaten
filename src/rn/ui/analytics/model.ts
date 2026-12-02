@@ -22,6 +22,7 @@
  * count was taken over — the copy beside the grid says so rather than letting the reader assume
  * midnight.
  */
+import type {WaniKaniLedgerSummary} from "../../native/GatenWaniKani";
 import type {AnkiActivityDay, AnkiCollectionCounts} from "./useAnkiStats";
 
 /**
@@ -206,13 +207,16 @@ function dayBefore(now: number, daysAgo: number): Date {
  * day held. An answered zero and a day the source would not answer are different facts, so they get
  * different sentences — and the unknown one uses the exact words the design asks for.
  */
-function spokenFor(day: Date, cards: number | null): string {
+function spokenFor(day: Date, cards: number | null, unit: ActivityUnit): string {
   const date = dateFor(day);
   if (cards == null) {
     return `${date}, Activity unknown`;
   }
-  return cards === 0 ? `${date}, No cards` : `${date}, ${cards} cards`;
+  return cards === 0 ? `${date}, No ${unit}` : `${date}, ${cards} ${unit}`;
 }
+
+/** What a grid counts: Anki's distinct cards, or the reviews Gaten itself sent to WaniKani. */
+export type ActivityUnit = "cards" | "reviews";
 
 /** The local date one cell sits on, in the grid's own short form ("Mon 5 Jan"). */
 function dateFor(day: Date): string {
@@ -231,6 +235,8 @@ export interface HeatmapCell {
   date: string;
   /** What a screen reader reads for this cell. */
   spoken: string;
+  /** What `cards` counts: the field keeps its name from the Anki grid, the unit says what it is. */
+  unit: ActivityUnit;
 }
 
 /** The twelve-week grid, and the summary the page states beside it. */
@@ -243,6 +249,8 @@ export interface HeatmapGrid {
   cards: number | null;
   /** True when at least one day in the window could not be read. */
   partial: boolean;
+  /** What the cells count. */
+  unit: ActivityUnit;
 }
 
 /** One day with somewhere to sit in the grid, before it is painted into a cell. */
@@ -270,7 +278,11 @@ interface PlacedDay {
  * it is simply unknown, and `partial` says that some of the drawn days are missing. Nothing here
  * reads a clock other than the one passed in, so the same window always draws the same way.
  */
-export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
+export function heatmap(
+  activity: AnkiActivityDay[],
+  now: number,
+  unit: ActivityUnit = "cards"
+): HeatmapGrid {
   const thisMonday = mondayOf(now);
   const placed: PlacedDay[] = [];
 
@@ -302,7 +314,8 @@ export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
       cards: day.cards,
       level: day.cards == null ? null : day.cards === 0 ? 0 : bandOf(day.cards, bands),
       date: dateFor(day.at),
-      spoken: spokenFor(day.at, day.cards),
+      spoken: spokenFor(day.at, day.cards, unit),
+      unit,
     };
   }
 
@@ -312,7 +325,76 @@ export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
     cards:
       answered.length === 0 ? null : answered.reduce((total, day) => total + day.cards, 0),
     partial: placed.some((day) => day.cards == null),
+    unit,
   };
+}
+
+/** The local `YYYY-MM-DD` of [date], the form the ledger's `perDay` is keyed by. */
+export function localDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * The first local day the ledger can speak for, as `YYYY-MM-DD`, or null when it has recorded nothing.
+ * Everything before it is unknown rather than zero: the ledger only holds reviews Gaten sent, so a day
+ * before the first one says nothing about what was reviewed elsewhere. A ledger the cap has cut is
+ * complete only from the day after the newest dropped review, because the cut day is partial.
+ */
+export function ledgerKnownFrom(ledger: WaniKaniLedgerSummary): string | null {
+  if (ledger.perDay.length === 0) {
+    return null;
+  }
+  let from = ledger.perDay[0].date;
+  if (ledger.truncatedThrough != null) {
+    const afterCut = new Date(ledger.truncatedThrough);
+    afterCut.setDate(afterCut.getDate() + 1);
+    const key = localDateKey(afterCut);
+    if (key > from) {
+      from = key;
+    }
+  }
+  return from;
+}
+
+/**
+ * The ledger's reviews per local day as the window the grid reads, today first: a number from the
+ * first known day on (zero when that day holds no review), null before it. `since` is that first known
+ * day. A null ledger — WaniKani not connected, or never read — has no known day at all.
+ */
+export function ledgerActivity(
+  ledger: WaniKaniLedgerSummary | null,
+  now: number,
+  days: number
+): {activity: AnkiActivityDay[]; since: string | null} {
+  const since = ledger == null ? null : ledgerKnownFrom(ledger);
+  const counts = new Map<string, number>();
+  for (const day of ledger?.perDay ?? []) {
+    counts.set(day.date, day.count);
+  }
+  const activity: AnkiActivityDay[] = [];
+  for (let daysAgo = 0; daysAgo < days; daysAgo += 1) {
+    const key = localDateKey(dayBefore(now, daysAgo));
+    activity.push({daysAgo, cards: since == null || key < since ? null : counts.get(key) ?? 0});
+  }
+  return {activity, since};
+}
+
+/**
+ * The line that says what the WaniKani grid counts, and where it starts: "Reviews done in Gaten since
+ * 12 Jan". Reviews on WaniKani's own website never reach the ledger, so the sentence names Gaten and
+ * the reader is never led to read the grid as their whole WaniKani history. The year is added once the
+ * date is not this year's.
+ */
+export function ledgerSinceLabel(since: string | null, now: number): string {
+  if (since == null) {
+    return "Gaten has not sent any WaniKani reviews yet.";
+  }
+  const [year, month, day] = since.split("-").map(Number);
+  const thisYear = new Date(now).getFullYear();
+  const date = `${day} ${MONTH_LABELS[month - 1]}${year === thisYear ? "" : ` ${year}`}`;
+  return `Reviews done in Gaten since ${date}.`;
 }
 
 /**
@@ -720,6 +802,13 @@ export interface LeechInput {
   attempts: number;
 }
 
+/**
+ * Where a tapped leech row goes: the kanji or radical reference page WaniKani's own pages give it.
+ * Vocabulary has no page of its own in the WaniKani reference, so its rows have no target and are not
+ * offered as buttons.
+ */
+export type LeechTarget = {route: "Kanji"; character: string} | {route: "Radical"; id: number};
+
 /** One row of the leech list. */
 export interface LeechRow {
   key: string;
@@ -736,6 +825,8 @@ export interface LeechRow {
   /** `62%`: how often the weakest side was answered correctly. */
   accuracy: string;
   spoken: string;
+  /** The reference page a tap opens, or null for a row that is not a button (vocabulary). */
+  target: LeechTarget | null;
 }
 
 /** What the leech section can say: unread, read-and-none, or the rows. */
@@ -743,6 +834,25 @@ export type LeechList =
   | {state: "unknown"}
   | {state: "empty"}
   | {state: "rows"; rows: LeechRow[]};
+
+/**
+ * The page behind a leech row. A kanji needs its character, and a radical opens by its subject id —
+ * including one that is only a drawing, which the page draws itself. A kanji WaniKani sent without
+ * characters has nothing to look up and stays a plain row.
+ */
+export function leechTarget(
+  kind: LeechRow["kind"],
+  subjectId: number,
+  characters: string | null
+): LeechTarget | null {
+  if (kind === "radical") {
+    return {route: "Radical", id: subjectId};
+  }
+  if (kind === "kanji" && characters != null && characters !== "") {
+    return {route: "Kanji", character: characters};
+  }
+  return null;
+}
 
 const LEECH_KINDS: Record<string, {kind: LeechRow["kind"]; label: string}> = {
   radical: {kind: "radical", label: "Radical"},
@@ -773,6 +883,7 @@ export function leechList(
     const accuracy = `${Math.max(0, Math.min(100, Math.round(leech.accuracy)))}%`;
     const meaning = leech.meaning != null && leech.meaning !== "" ? leech.meaning : BLANK;
     const named = leech.characters ?? (kind.kind === "radical" ? "radical drawing" : "unnamed subject");
+    const target = leechTarget(kind.kind, leech.subjectId, leech.characters);
     return {
       key: String(leech.subjectId),
       subjectId: leech.subjectId,
@@ -784,7 +895,10 @@ export function leechList(
       side,
       sideLabel,
       accuracy,
-      spoken: `${kind.label} ${named}, ${meaning}. Weakest side ${side}, ${accuracy} correct over ${leech.attempts} answers.`,
+      spoken: `${kind.label} ${named}, ${meaning}. Weakest side ${side}, ${accuracy} correct over ${leech.attempts} answers.${
+        target == null ? "" : " Opens its reference page."
+      }`,
+      target,
     };
   });
   return {state: "rows", rows};

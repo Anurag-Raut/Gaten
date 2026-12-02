@@ -92,8 +92,19 @@ type HomeStackNavigation = NativeStackScreenProps<
   keyof HomeStackParamList
 >["navigation"];
 
+/**
+ * The Analytics stack's own navigation. It carries the same two reference pages as Home's, under the
+ * same names, so the open-or-toggle helpers below serve both: they are written against Home's type and
+ * only ever push, replace or pop the Kanji and Radical routes the two stacks share.
+ */
+type AnalyticsStackNavigation = NativeStackScreenProps<
+  AnalyticsStackParamList,
+  keyof AnalyticsStackParamList
+>["navigation"];
+type ReferenceNavigation = HomeStackNavigation | AnalyticsStackNavigation;
+
 /** The top of a stack — the page a StackRouter's `push` would land above. */
-function topRoute(navigation: HomeStackNavigation) {
+function topRoute(navigation: ReferenceNavigation) {
   const state = navigation.getState();
   return state.routes[state.index];
 }
@@ -116,7 +127,8 @@ function openReview(navigation: HomeStackNavigation, ask: () => void): void {
  * only opening something new ticks), a different kanji replaces the one on top, and a chain never
  * exceeds one kanji plus one radical.
  */
-function openKanji(navigation: HomeStackNavigation, character: string): void {
+function openKanji(reference: ReferenceNavigation, character: string): void {
+  const navigation = reference as HomeStackNavigation;
   const top = topRoute(navigation);
   const params = top.params;
   if (
@@ -137,7 +149,8 @@ function openKanji(navigation: HomeStackNavigation, character: string): void {
 }
 
 /** The radical reference, with the same toggle semantics as the kanji's. */
-function openRadical(navigation: HomeStackNavigation, id: number): void {
+function openRadical(reference: ReferenceNavigation, id: number): void {
+  const navigation = reference as HomeStackNavigation;
   const top = topRoute(navigation);
   const params = top.params;
   if (
@@ -164,7 +177,7 @@ function openRadical(navigation: HomeStackNavigation, id: number): void {
  * just opened as a tap on the open reference and pops it straight back out, leaving the reader on
  * the results. Focus flips on the state change, not on the animation, so this is deterministic.
  */
-function whenFocused(navigation: HomeStackNavigation, run: () => void): void {
+function whenFocused(navigation: ReferenceNavigation, run: () => void): void {
   if (navigation.isFocused()) {
     run();
   }
@@ -278,6 +291,41 @@ function AnalyticsRoute({
   return (
     <AnalyticsScreen
       onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
+      onOpenLeech={(target) =>
+        whenFocused(navigation, () =>
+          target.route === "Kanji"
+            ? openKanji(navigation, target.character)
+            : openRadical(navigation, target.id)
+        )
+      }
+    />
+  );
+}
+
+function AnalyticsKanjiRoute({
+  route,
+  navigation,
+}: NativeStackScreenProps<AnalyticsStackParamList, "Kanji">) {
+  return (
+    <SearchKanjiScreen
+      character={route.params.character}
+      onBack={() => navigation.goBack()}
+      onOpenRadical={(id) => whenFocused(navigation, () => openRadical(navigation, id))}
+      onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
+    />
+  );
+}
+
+function AnalyticsRadicalRoute({
+  route,
+  navigation,
+}: NativeStackScreenProps<AnalyticsStackParamList, "Radical">) {
+  return (
+    <SearchRadicalScreen
+      id={route.params.id}
+      onBack={() => navigation.goBack()}
+      onOpenRadical={(id) => whenFocused(navigation, () => openRadical(navigation, id))}
+      onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
     />
   );
 }
@@ -356,6 +404,8 @@ function AnalyticsTabStack() {
   return (
     <AnalyticsStack.Navigator screenOptions={STACK_SCREEN_OPTIONS}>
       <AnalyticsStack.Screen name="AnalyticsTab" component={AnalyticsRoute} />
+      <AnalyticsStack.Screen name="Kanji" component={AnalyticsKanjiRoute} />
+      <AnalyticsStack.Screen name="Radical" component={AnalyticsRadicalRoute} />
       <AnalyticsStack.Screen name="SettingsPage" component={SettingsPageRoute} />
     </AnalyticsStack.Navigator>
   );

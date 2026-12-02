@@ -61,7 +61,7 @@ import {reviewCue} from "./wanikani-cue";
 import {MnemonicText} from "../reference/ReferenceText";
 import {useJudgedAnswer} from "./useJudgedAnswer";
 import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
-import type {WaniKaniSession} from "./review-store";
+import {synonymsFor, type WaniKaniSession} from "./review-store";
 import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-detail-tabs";
 
 /**
@@ -129,6 +129,86 @@ function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) 
   );
 }
 
+/**
+ * The reader's own synonyms for the subject, and — on the wrong meaning answer being held — the offer
+ * to add what they typed. Quiet text actions, no card: the accent is the action, the ink is the
+ * state. The note says plainly what happened, including that adding a synonym after a miss does not
+ * undo the miss, because on WaniKani it does not either.
+ */
+function SynonymSection({
+  session,
+  onAdd,
+  onRemove,
+}: {
+  session: WaniKaniSession;
+  onAdd: () => void;
+  onRemove: (text: string) => void;
+}) {
+  const {colors} = useTheme();
+  const item = session.items[session.index];
+  if (item == null) return null;
+  const own = synonymsFor(session, session.index);
+  const typed = session.reviewedEntry.trim();
+  const offered =
+    session.phase === "reviewed" &&
+    session.part === "meaning" &&
+    typed !== "" &&
+    !own.some((synonym) => synonym.toLowerCase() === typed.toLowerCase());
+  if (own.length === 0 && !offered && session.synonymNote == null) return null;
+  const disabled = session.synonymBusy;
+  return (
+    <View style={styles.detailBlock}>
+      {own.length > 0 && (
+        <>
+          <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Your synonyms</Text>
+          {own.map((synonym) => (
+            <View key={synonym} style={styles.synonymRow}>
+              <Text style={[styles.synonymText, {color: colors.onSurface}]}>{synonym}</Text>
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel={`Remove synonym ${synonym}`}
+                accessibilityState={{disabled}}
+                disabled={disabled}
+                onPress={() => onRemove(synonym)}
+                style={styles.synonymAction}
+              >
+                <Text style={[styles.synonymActionLabel, {color: colors.accent, opacity: disabled ? 0.4 : 1}]}>
+                  Remove
+                </Text>
+              </PressableScale>
+            </View>
+          ))}
+        </>
+      )}
+      {offered && (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`Add ${typed} as a synonym`}
+          accessibilityState={{disabled}}
+          disabled={disabled}
+          onPress={onAdd}
+          style={[styles.synonymAdd, own.length > 0 && styles.detailLabelSpaced]}
+        >
+          <Text style={[styles.synonymActionLabel, {color: colors.accent, opacity: disabled ? 0.4 : 1}]}>
+            {`Add “${typed}” as a synonym`}
+          </Text>
+        </PressableScale>
+      )}
+      {session.synonymNote != null && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            styles.synonymNote,
+            {color: session.synonymNote.tone === "error" ? colors.error : colors.onSurfaceVariant},
+          ]}
+        >
+          {session.synonymNote.text}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 export function WaniKaniReview({
   session,
   busy,
@@ -138,6 +218,8 @@ export function WaniKaniReview({
   onContinue,
   onRetrySubmit,
   onToggleWrapUp,
+  onAddSynonym,
+  onRemoveSynonym,
 }: {
   session: WaniKaniSession;
   busy: boolean;
@@ -147,6 +229,8 @@ export function WaniKaniReview({
   onContinue: () => void;
   onRetrySubmit: () => void;
   onToggleWrapUp: () => void;
+  onAddSynonym: () => void;
+  onRemoveSynonym: (text: string) => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -379,6 +463,9 @@ export function WaniKaniReview({
                     </View>
                   )}
                   <ReviewDetails item={item} tab={activeTab} />
+                  {activeTab === "meaning" && (
+                    <SynonymSection session={session} onAdd={onAddSynonym} onRemove={onRemoveSynonym} />
+                  )}
                 </Collapsible>
               </>
             )}
@@ -469,6 +556,12 @@ const styles = StyleSheet.create({
   detailJapanese: {...typeScale.glyphMedium, marginTop: spacing.xs, ...HERO_LETTERING},
   contextSpaced: {marginTop: spacing.l},
   contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
+  synonymRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44},
+  synonymText: {...typeScale.bodyMedium, flexShrink: 1},
+  synonymAction: {minHeight: 44, justifyContent: "center", paddingStart: spacing.m},
+  synonymAdd: {minHeight: 44, justifyContent: "center"},
+  synonymActionLabel: {...typeScale.labelMedium},
+  synonymNote: {...typeScale.bodySmall, marginTop: spacing.s},
   failure: {...typeScale.bodySmall, marginTop: spacing.m},
   pending: {marginTop: spacing.m},
 });
