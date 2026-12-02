@@ -322,7 +322,7 @@ export function WaniKaniReview({
               </Text>
             )}
             {session.feedback != null && (
-              <Feedback tone={session.feedback.tone} text={session.feedback.text} />
+              <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
             )}
             {session.feedback != null && (
               <>
@@ -446,7 +446,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   revealLabel: {...typeScale.labelMedium},
-  refused: {...typeScale.bodySmall, marginTop: spacing.s},
+  refused: {...typeScale.bodySmall, marginTop: spacing.s, textAlign: "center"},
   tabRow: {flexDirection: "row", alignItems: "stretch", minHeight: 50, borderBottomWidth: 1},
   tabCell: {flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center"},
   tabLabel: {...typeScale.bodySmall},
@@ -459,6 +459,6 @@ const styles = StyleSheet.create({
   readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   contextSpaced: {marginTop: spacing.l},
   contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
-  failure: {...typeScale.bodySmall, marginTop: spacing.m},
+  failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
   pending: {marginTop: spacing.m},
 });
