@@ -63,4 +63,49 @@ class LineCropTest {
         assertTrue(crop.width >= 1)
         assertTrue(crop.height >= 1)
     }
+
+    @Test
+    fun smallCropUpscalesBothSidesToAtLeastMinMlKitSidePreservingAspect() {
+        // Portrait subtitle line (~20 px tall after 10% padding -> 24 px) scales to 48 px tall.
+        val plan = LineCrop.mlKitScalePlan(width = 360, height = 24)
+
+        assertTrue(plan.isScaled)
+        assertEquals(720, plan.width)
+        assertEquals(48, plan.height)
+        assertTrue(plan.width >= LineCrop.MIN_MLKIT_SIDE_PX)
+        assertTrue(plan.height >= LineCrop.MIN_MLKIT_SIDE_PX)
+    }
+
+    @Test
+    fun tinySquareCircleCropUpscalesAboveMlKitMinimum() {
+        val plan = LineCrop.mlKitScalePlan(width = 25, height = 25)
+
+        assertTrue(plan.isScaled)
+        assertEquals(48, plan.width)
+        assertEquals(48, plan.height)
+    }
+
+    @Test
+    fun normalSizedCropIsNotScaled() {
+        val plan = LineCrop.mlKitScalePlan(width = 400, height = 60)
+
+        assertEquals(400, plan.width)
+        assertEquals(60, plan.height)
+        assertEquals(false, plan.isScaled)
+    }
+
+    @Test
+    fun extremeThinStripRespectsMaxScaledSideCap() {
+        val plan = LineCrop.mlKitScalePlan(width = 5000, height = 1)
+
+        assertTrue(plan.width <= 8192)
+    }
+
+    @Test
+    fun returnedGeometryUnscalesBackToOriginalCoordinates() {
+        val plan = LineCrop.mlKitScalePlan(width = 360, height = 24)
+        val unscaled = LineCrop.unscaleBox(Box(20, 4, 700, 44), plan, 360, 24)
+
+        assertEquals(Box(10, 2, 350, 22), unscaled)
+    }
 }

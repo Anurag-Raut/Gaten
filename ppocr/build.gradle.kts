@@ -48,23 +48,24 @@ val packAssetPath = "pp-ocr/medium"
 data class PinnedAsset(val name: String, val url: String, val sha256: String, val size: Long)
 
 /**
- * PaddlePaddle's official PP-OCRv6 medium recogniser, the dictionary it decodes through, and the
- * optional detector that finds the lines the recogniser reads.
+ * Gaten's PP-OCRv6 medium recogniser (PaddlePaddle's official model fine-tuned with the 249 JMdict
+ * kanji its dictionary lacks, published as a Gaten GitHub release), the dictionary it decodes
+ * through, and PaddlePaddle's optional detector that finds the lines the recogniser reads. How the
+ * recogniser was made and evaluated is in tools/ocr-train/RESULTS-v1.md and the release's
+ * MODEL_CARD.md.
  */
 val pinnedAssets = listOf(
     PinnedAsset(
         name = "rec.onnx",
-        url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/" +
-            "50c7eacafc52fa7bcf4194e8cd08e46f8558504b/inference.onnx",
-        sha256 = "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
-        size = 76_554_979L
+        url = "https://github.com/Anurag-Raut/Gaten/releases/download/ocr-model-ppocrv6-medium-ja-v1/" + "rec.onnx",
+        sha256 = "9ff69cbfa76011081ec8074fc775133e82438a47563f5f052a61b815984b6d48",
+        size = 76_757_745L
     ),
     PinnedAsset(
         name = "dict.txt",
-        url = "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/" +
-            "b03f46425e8ff4442b268ce449e3eef758146cd4/ppocr/utils/dict/ppocrv6_dict.txt",
-        sha256 = "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
-        size = 74_947L
+        url = "https://github.com/Anurag-Raut/Gaten/releases/download/ocr-model-ppocrv6-medium-ja-v1/" + "dict.txt",
+        sha256 = "8c68d48914fb8feb5197909a24a9b8c0eca010ca64118308d12e5ec557864eeb",
+        size = 75_943L
     ),
     PinnedAsset(
         name = "det.onnx",

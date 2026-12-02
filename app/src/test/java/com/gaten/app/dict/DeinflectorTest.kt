@@ -166,4 +166,45 @@ class DeinflectorTest {
     fun emptyInputHasNoCandidates() {
         assertEquals(emptyList<String>(), candidates(""))
     }
+
+    @Test
+    fun continuativeStemFormsCoverIchidanGodanSuruAndKuru() {
+        assertCandidate("惹きつけ", "惹きつける")
+        assertCandidate("食べ", "食べる")
+        assertFirstCandidate("買い", "買う")
+        assertFirstCandidate("書き", "書く")
+        assertFirstCandidate("泳ぎ", "泳ぐ")
+        assertFirstCandidate("話し", "話す")
+        assertFirstCandidate("待ち", "待つ")
+        assertFirstCandidate("死に", "死ぬ")
+        assertFirstCandidate("遊び", "遊ぶ")
+        assertFirstCandidate("読み", "読む")
+        assertFirstCandidate("取り", "取る")
+        assertFirstCandidate("し", "する")
+        assertFirstCandidate("き", "くる")
+        assertFirstCandidate("来", "来る")
+    }
+
+    @Test
+    fun continuativeStemsCarryAccurateWordTypesAndDoNotChainPastInitialSurface() {
+        assertEquals(
+            setOf(WordType.ICHIDAN),
+            Deinflector.deinflect("惹きつけ").first { it.base == "惹きつける" }.wordTypes
+        )
+        assertEquals(
+            setOf(WordType.GODAN_KU),
+            Deinflector.deinflect("書き").first { it.base == "書く" }.wordTypes
+        )
+        assertEquals(
+            setOf(WordType.SURU),
+            Deinflector.deinflect("し").first { it.base == "する" }.wordTypes
+        )
+        assertEquals(
+            setOf(WordType.KURU),
+            Deinflector.deinflect("来").first { it.base == "来る" }.wordTypes
+        )
+        // Must not chain 食べる -> 食べるる or allow continuative stems when disabled.
+        assertFalse(candidates("食べ").contains("食べるる"))
+        assertFalse(Deinflector.candidates("惹きつけ", allowContinuativeStem = false).contains("惹きつける"))
+    }
 }

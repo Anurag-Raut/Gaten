@@ -26,7 +26,7 @@ import java.io.File
  * is written to app storage, so there is no second copy to fall back to or to reconcile.
  *
  * The graph was read off the ONNX file itself: input `x` float32 `[N,3,48,W]` (W dynamic), output
- * `fetch_name_0` float32 `[N,T,18710]` with `T` about `W/8`.
+ * `fetch_name_0` float32 `[N,T,18959]` with `T` about `W/8`.
  */
 object PpOcrModel {
     /**
@@ -43,7 +43,7 @@ object PpOcrModel {
         val revision: String,
         val approximateDownloadBytes: Long
     ) {
-        MEDIUM("medium", "Enhanced", "ppocrv6-medium-onnx-50c7eaca", 76_629_926L)
+        MEDIUM("medium", "Enhanced", "ppocrv6-medium-ja-v1-9ff69cbf", 76_833_688L)
     }
 
     /** One file the pack carries: its name, and the exact size a complete pack holds. */
@@ -55,8 +55,9 @@ object PpOcrModel {
     /** The optional DB text detector, beside the recogniser under the pack's `pp-ocr/medium` directory. */
     internal const val DET_FILE = "det.onnx"
 
-    // PaddlePaddle/PP-OCRv6_medium_rec_onnx @ 50c7eacafc52fa7bcf4194e8cd08e46f8558504b
-    // (ONNX IR 6, opset 11; dict: PaddlePaddle/PaddleOCR @ b03f46425e8ff4442b268ce449e3eef758146cd4).
+    // Gaten release ocr-model-ppocrv6-medium-ja-v1: PaddlePaddle/PP-OCRv6_medium_rec_safetensors @
+    // 024cad6a831de75c2c3c26e711ba8c4a82ccd24b fine-tuned with 249 JMdict kanji appended to the
+    // PaddleOCR @ b03f46425e8ff4442b268ce449e3eef758146cd4 ppocrv6 dictionary (ONNX IR 8, opset 17).
     /**
      * The files [PpOcrEngine] reads, and the sizes a complete pack must hold.
      *
@@ -67,8 +68,8 @@ object PpOcrModel {
      * its own to lean on and does not re-verify them.
      */
     internal val files = listOf(
-        PackFile(MODEL_FILE, 76_554_979L),
-        PackFile(DICT_FILE, 74_947L)
+        PackFile(MODEL_FILE, 76_757_745L),
+        PackFile(DICT_FILE, 75_943L)
     )
 
     // PaddlePaddle/PP-OCRv6_medium_det_onnx @ 61323801669c338b7891481ec7bac61ce31b576a
