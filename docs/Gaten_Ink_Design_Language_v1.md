@@ -597,6 +597,14 @@ underline beneath it stays the accent.
 - **A refused reading** (non-kana input) shows exactly **`Remove invalid characters`** in quiet
   `onSurfaceVariant` with the wrong-answer shake and buzz, judges and counts nothing, and clears the
   note on the next keystroke.
+- **A nudge** is a refusal with a reason, shown in the same quiet slot, with the same shake and buzz, counting
+  nothing: `That's the reading. Type the meaning.` (a reading on a meaning prompt), `We're looking for the
+  on'yomi` / `kun'yomi` (the other reading of a kanji), and `Type the reading in kana.` (the kanji typed back).
+- **Wrap up** is a quiet accent text control under the progress line. On, no new subject starts: subjects with a
+  part answered plus up to ten already queued are finished, then the normal summary; **Resume all** restores the
+  queue in order. Reviews per session (Settings, WaniKani: All or 10-100 in tens, per account) takes the first N
+  due subjects. **Vary review font** (off by default) draws only the prompt character in Klee One, Zen Maru
+  Gothic or Noto Serif JP, one per subject, and tapping the character cycles; headings and app text are untouched.
 - **Saving** is stated above the scrolling card, directly under the progress line, while
   `phase === submitting`: a `BusyRow` reading **`Saving to WaniKani`** stays on screen at any scroll
   position and above the keyboard — it is never in the footer. `BusyRow`'s ring is a custom 900 ms
