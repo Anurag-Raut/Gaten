@@ -46,7 +46,8 @@ object WaniKaniRepository {
     suspend fun reconnect(context: Context): WaniKaniConnection = client(context).reconnect()
 
     /**
-     * Forgets the token and every cached subject, image and entitlement. False when either the token
+     * Forgets the token and everything on the device: cached subjects, images and entitlement, and the
+     * account's assignment copy, waiting answers and review ledger. False when either the token
      * or something in the cache could not be cleared, so the caller can say so instead of promising a
      * clean device.
      */
@@ -85,7 +86,25 @@ object WaniKaniRepository {
      * The subjects waiting to be learned right now, freshly asked of WaniKani and kept nowhere. The
      * lesson half of the queue read: the same two requests, against the lessons filter.
      */
-    suspend fun lessonsQueue(context: Context): WaniKaniLessonQueue = client(context).lessonsQueue()
+    suspend fun lessonsQueue(context: Context, dailyBudget: Int = NO_LESSON_BUDGET): WaniKaniLessonQueue =
+        client(context).lessonsQueue(dailyBudget)
+
+    /** The unfinished lesson batch revalidated against the live queue; see [WaniKaniClient.resumeLesson]. */
+    suspend fun resumeLesson(context: Context): WaniKaniLessonResume = client(context).resumeLesson()
+
+    /** Keeps the account's unfinished lesson batch on the device. */
+    fun saveLessonProgress(context: Context, saved: WaniKaniSavedLesson): Boolean =
+        client(context).saveLessonProgress(saved)
+
+    /** Forgets the account's unfinished lesson batch. */
+    fun clearLessonProgress(context: Context): Boolean = client(context).clearLessonProgress()
+
+    /** The lessons row's state from the device alone: Apprentice gate, batch size, unfinished batch. */
+    fun lessonOverview(context: Context, apprenticeLimit: Int): WaniKaniLessonOverview? =
+        client(context).lessonOverview(apprenticeLimit)
+
+    /** The folder the pronunciation audio is cached in: inside the cache, so a disconnect clears it. */
+    fun audioDir(context: Context): File = File(File(context.applicationContext.noBackupFilesDir, CACHE), "audio")
 
     /**
      * Starts one lesson with `PUT /assignments/<id>/start` - the only documented way to finish one,
@@ -94,6 +113,55 @@ object WaniKaniRepository {
      */
     suspend fun startLesson(context: Context, assignmentId: Int): WaniKaniLessonStart =
         client(context).startLesson(assignmentId)
+
+    /**
+     * Writes a finished review to the account's on-device outbox before anything is sent; the caller
+     * may move on as soon as this returns. Send it with [drainReviewOutbox].
+     */
+    fun queueReview(
+        context: Context,
+        assignmentId: Int,
+        subjectId: Int,
+        incorrectMeaningAnswers: Int,
+        incorrectReadingAnswers: Int,
+        completedAtMillis: Long,
+        availableAtMillis: Long
+    ): WaniKaniReviewQueued = client(context).queueReview(
+        assignmentId, subjectId, incorrectMeaningAnswers, incorrectReadingAnswers,
+        completedAtMillis, availableAtMillis
+    )
+
+    /** Sends the answers waiting in the outbox - on foreground, on hub open, before a session. */
+    suspend fun drainReviewOutbox(context: Context, force: Boolean): WaniKaniDrainResult =
+        client(context).drainReviewOutbox(force)
+
+    /** What the outbox holds: answers waiting, answers WaniKani refused, and whether to reconnect. */
+    fun reviewOutbox(context: Context): WaniKaniOutboxStatus? = client(context).reviewOutbox()
+
+    /** Clears the list of refused reviews once the reader has seen it. */
+    fun clearRejectedReviews(context: Context): Boolean = client(context).clearRejectedReviews()
+
+    /** How each subject stands on the account, from the local assignment copy: no request is made. */
+    fun subjectStatuses(context: Context, subjectIds: List<Int>): WaniKaniSubjectStatuses =
+        client(context).subjectStatuses(subjectIds)
+
+    /**
+     * How kanji and words of a lookup stand on the account, from the local copy only: no request is
+     * made, so it is safe on the lookup path. See [WaniKaniClient.lookupProgress].
+     */
+    fun lookupProgress(context: Context, requests: List<LookupProgressRequest>): LookupProgressResult =
+        client(context).lookupProgress(requests)
+
+    /**
+     * Brings the copy the lookups are coloured from up to date (a delta sync and the subject index),
+     * unless it was synced less than [maxAgeMillis] ago. Called when the app comes to the foreground,
+     * never from the lookup overlay itself.
+     */
+    suspend fun syncLookupProgress(context: Context, maxAgeMillis: Long): WaniKaniLookupSync =
+        client(context).syncLookupProgress(maxAgeMillis)
+
+    /** The ledger of reviews WaniKani accepted, with reviews per local day. */
+    fun reviewLedger(context: Context): WaniKaniLedgerSummary? = client(context).reviewLedger()
 
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {

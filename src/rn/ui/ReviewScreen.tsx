@@ -408,6 +408,8 @@ export function ReviewScreen({
             onStartLessons={() => reviewActions.startLessons()}
             onRetrySync={() => reviewActions.retryWaniKaniSync()}
             onConnect={() => reviewActions.showWaniKaniConnect()}
+            onSendWaiting={() => reviewActions.wkSendWaiting()}
+            onClearRejected={() => reviewActions.wkClearRejected()}
           />
         ) : step.kind === "wkReview" ? (
           <WaniKaniReview
@@ -418,6 +420,7 @@ export function ReviewScreen({
             onCheck={() => reviewActions.wkCheck()}
             onContinue={() => reviewActions.wkContinue()}
             onRetrySubmit={() => reviewActions.wkRetrySubmit()}
+            onToggleWrapUp={() => reviewActions.wkToggleWrapUp()}
           />
         ) : step.kind === "wkLesson" ? (
           <WaniKaniLesson

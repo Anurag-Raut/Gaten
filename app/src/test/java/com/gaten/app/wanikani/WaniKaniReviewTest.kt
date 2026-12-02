@@ -35,7 +35,7 @@ class WaniKaniReviewTest {
     private val dir by lazy { File(folder.root, "wanikani") }
 
     private fun client(api: WaniKaniApi, credentials: WaniKaniCredentials = StubCredentials(TOKEN)): WaniKaniClient =
-        WaniKaniClient(dir, credentials, api) { 0L }
+        WaniKaniClient(dir, credentials, api) { NOW }
 
     @Test
     fun `the queue decodes an image-only radical and a kana vocabulary with no reading`() = runBlocking {
@@ -65,9 +65,9 @@ class WaniKaniReviewTest {
         assertEquals(emptyList<String>(), kana.readings)
         assertNull(kana.primaryReading)
 
-        // The assignments are filtered by WaniKani itself, and the subjects are asked for in one
-        // request, by the ids the queue is about.
-        assertEquals("assignments?immediately_available_for_review=true&hidden=false", api.requests[0])
+        // The assignments are read whole the first time (the queue is cut from the local copy), and
+        // the subjects are asked for in one request, by the ids the queue is about.
+        assertEquals("assignments", api.requests[0])
         assertEquals("subjects?ids=1,917", api.requests[1])
     }
 
@@ -156,7 +156,7 @@ class WaniKaniReviewTest {
         val available = client(api).reviewQueue() as WaniKaniReviewQueue.Available
         assertEquals(listOf(1, 2, 3), available.items.map { it.subjectId })
         // The hidden assignment is not queued, and is not even asked about.
-        assertEquals("subjects?ids=3,2,1", api.requests[1])
+        assertEquals("subjects?ids=1,2,3", api.requests[1])
     }
 
     @Test
@@ -314,6 +314,9 @@ class WaniKaniReviewTest {
         const val TOKEN = "0123456789abcdef0123456789abcdef"
         const val EARLY = "2026-01-02T03:04:05.000000Z"
         const val LATE = "2026-01-02T09:04:05.000000Z"
+
+        /** After both of the above, so every assignment a test builds is due. */
+        val NOW: Long = java.time.Instant.parse("2026-01-03T00:00:00Z").toEpochMilli()
     }
 }
 

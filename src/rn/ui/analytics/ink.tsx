@@ -309,6 +309,18 @@ function countText(value: number, decimals: number, suffix: string): string {
  * page of figures does not mount a native TextInput per number. The final string is the exact value
  * the surrounding label already announces to a screen reader.
  */
+export function initialAnimatedDisplay(
+  value: string,
+  count: {value: number | null; decimals?: number; suffix?: string} | null | undefined,
+  entranceValue: number,
+  reducedMotion: boolean
+): string {
+  if (count?.value == null || reducedMotion || entranceValue >= 1) {
+    return value;
+  }
+  return countText(0, count.decimals ?? 0, count.suffix ?? "");
+}
+
 export function AnimatedValueText({
   value,
   count,
@@ -331,12 +343,12 @@ export function AnimatedValueText({
   // UI-thread entrance at a bounded rate, and only a changed string is sent through React; the ring
   // and bar still move entirely on the UI thread.
   const [display, setDisplay] = useState(() =>
-    reducedMotion ? value : countText(0, decimals, suffix)
+    initialAnimatedDisplay(value, count, entrance.value, reducedMotion)
   );
   const displayRef = useRef(display);
 
   useEffect(() => {
-    if (!focused || raw == null) {
+    if (raw == null) {
       return;
     }
     if (reducedMotion || entrance.value >= 1) {
@@ -344,6 +356,9 @@ export function AnimatedValueText({
         displayRef.current = value;
         setDisplay(value);
       }
+      return;
+    }
+    if (!focused) {
       return;
     }
     let frame = 0;
@@ -435,6 +450,53 @@ export function AnalyticsSection({
         ) : null}
       </View>
       <View style={styles.sectionBody}>{children}</View>
+    </View>
+  );
+}
+
+/**
+ * The switch between the sources one grid can show. Word tabs, as the design language has them: no
+ * fill, no pill, the selected word in the accent over a short underline. Never a "both" choice — the
+ * two sources count different things (Anki's distinct cards, Gaten's WaniKani reviews), and adding
+ * them would be a number nobody measured.
+ */
+export function SourceTabs<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: {key: T; label: string}[];
+  value: T;
+  onChange: (key: T) => void;
+}): React.JSX.Element {
+  const {colors} = useTheme();
+  return (
+    <View style={styles.sourceTabs} accessibilityRole="tablist">
+      {options.map((option) => {
+        const selected = option.key === value;
+        return (
+          <PressableScale
+            key={option.key}
+            accessibilityRole="tab"
+            accessibilityState={{selected}}
+            onPress={() => onChange(option.key)}
+            style={styles.sourceTab}
+          >
+            <Text
+              style={[
+                typeScale.labelMedium,
+                {
+                  color: selected ? colors.accent : colors.onSurfaceVariant,
+                  fontWeight: selected ? "700" : "500",
+                },
+              ]}
+            >
+              {option.label}
+            </Text>
+            {selected && <View style={[styles.sourceTabUnderline, {backgroundColor: colors.accent}]} />}
+          </PressableScale>
+        );
+      })}
     </View>
   );
 }
@@ -914,9 +976,10 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
       cards += cell.cards;
     }
   }
+  const unit = columns.flat().find((cell) => cell != null)?.unit ?? "cards";
   const parts = [
     `${studiedDays} ${studiedDays === 1 ? "day" : "days"} studied`,
-    `${cards} ${cards === 1 ? "card" : "cards"}`,
+    `${cards} ${unit === "reviews" ? (cards === 1 ? "review" : "reviews") : cards === 1 ? "card" : "cards"}`,
   ];
   if (unknownDays > 0) parts.push(`${unknownDays} ${unknownDays === 1 ? "day" : "days"} not read`);
   return `Study activity, last twelve weeks: ${parts.join(", ")}`;
@@ -926,6 +989,11 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
 function dayDetailText(cell: HeatmapCell): string {
   if (cell.cards == null) {
     return "Activity unknown";
+  }
+  if (cell.unit === "reviews") {
+    return cell.cards === 0
+      ? "No reviews"
+      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"}`;
   }
   if (cell.cards === 0) {
     return "No cards studied";
@@ -1686,6 +1754,9 @@ const styles = StyleSheet.create({
   sectionTitle: {flexShrink: 1},
   sectionMeta: {maxWidth: "44%", textAlign: "right"},
   sectionBody: {gap: spacing.m},
+  sourceTabs: {flexDirection: "row", gap: spacing.l},
+  sourceTab: {minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center"},
+  sourceTabUnderline: {position: "absolute", bottom: 4, width: "100%", height: 2, borderRadius: 1},
   thinRule: {width: "100%", height: 1, marginVertical: 17},
   metric: {minWidth: 0},
   // `typeScale.eyebrow` (11 sp, tracked 1.2 px) plus the uppercase the role leaves to its caller: small

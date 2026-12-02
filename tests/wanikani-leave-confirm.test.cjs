@@ -48,10 +48,22 @@ const stubs = {
     loadWaniKaniStats: async () => {},
     resetWaniKaniStats: () => {},
   },
+  '../wanikani/useLookupProgressSync': {triggerLookupProgressSync: () => Promise.resolve(false)},
 };
 
 const {shouldConfirmLeaving} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
   if (name in stubs) return stubs[name];
+  if (name === './wanikani-lesson-steps') {
+    return loadTypeScript('src/rn/ui/review/wanikani-lesson-steps.ts', () => {
+      throw new Error('Unexpected import: wanikani-lesson-steps');
+    });
+  }
+  if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+  if (name === './review-session') {
+    return loadTypeScript('src/rn/ui/review/review-session.ts', () => {
+      throw new Error('Unexpected import: review-session');
+    });
+  }
   if (name === './meaning-match') {
     // The store's answer check, loaded for real rather than stubbed, so this harness follows the
     // module wherever it goes — the rule under test here never calls it.

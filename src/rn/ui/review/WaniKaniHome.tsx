@@ -171,6 +171,8 @@ export function WaniKaniHome({
   onStartLessons,
   onRetrySync,
   onConnect,
+  onSendWaiting,
+  onClearRejected,
 }: {
   hub: WaniKaniHubState;
   busy: boolean;
@@ -179,6 +181,8 @@ export function WaniKaniHome({
   onStartLessons: () => void;
   onRetrySync: () => void;
   onConnect: () => void;
+  onSendWaiting?: () => void;
+  onClearRejected?: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -198,6 +202,27 @@ export function WaniKaniHome({
     : pending === "sync" ? "Refreshing"
     : null;
   const locked = busy || pending != null;
+  // Answers finished on this device that WaniKani has not heard yet (or has refused): said plainly,
+  // so a review is never silently "done" while it is only on the phone.
+  const outboxLines: {key: string; text: string; action?: string}[] = [];
+  const waiting = hub.outbox?.pending ?? 0;
+  if (hub.outbox != null && waiting > 0) {
+    outboxLines.push({
+      key: "waiting",
+      text: hub.outbox.authRejected
+        ? `${waiting} ${waiting === 1 ? "answer" : "answers"} waiting to sync. Reconnect WaniKani to send ${waiting === 1 ? "it" : "them"}.`
+        : `${waiting} ${waiting === 1 ? "answer" : "answers"} waiting to sync`,
+      action: hub.outbox.authRejected ? undefined : "Send now",
+    });
+  }
+  const refused = hub.outbox?.rejected.length ?? 0;
+  if (hub.outbox != null && refused > 0) {
+    outboxLines.push({
+      key: "rejected",
+      text: `WaniKani did not accept ${refused} ${refused === 1 ? "answer" : "answers"}: ${hub.outbox.rejected[0].message}`,
+      action: "Dismiss",
+    });
+  }
 
   // Today's two device-local figures. Each is shown only when the read that produced it succeeded
   // and is stamped with today's own date; anything else is a dash with the reason beside it.
@@ -438,6 +463,25 @@ export function WaniKaniHome({
           <SectionCaption>Available study</SectionCaption>
           {sectionFor(reviews)}
           {sectionFor(lessons)}
+          {outboxLines.map((line) => (
+            <View key={line.key} style={styles.outboxRow}>
+              <Text
+                style={[styles.caveat, styles.outboxText, {color: colors.onSurfaceVariant}]}
+                accessibilityLiveRegion="polite"
+              >
+                {line.text}
+              </Text>
+              {line.action != null && (
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={line.action}
+                  onPress={line.key === "rejected" ? onClearRejected : onSendWaiting}
+                >
+                  <Text style={[styles.caveat, {color: colors.accent}]}>{line.action}</Text>
+                </PressableScale>
+              )}
+            </View>
+          ))}
           {sharedCaveat != null && (
             <Text style={[styles.caveat, {color: colors.onSurfaceVariant}]}>{sharedCaveat}</Text>
           )}
@@ -522,6 +566,8 @@ const styles = StyleSheet.create({
   notice: {...typeScale.micro, marginTop: spacing.m, marginBottom: spacing.xs},
   // The page's own footnote: the design's 11 dp muted line, one spacing step under the last row.
   caveat: {...typeScale.micro, marginTop: spacing.m},
+  outboxRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.m},
+  outboxText: {flexShrink: 1},
   // The skeleton is the shared row's own geometry: 48 dp holder, 12 dp gap, one 1 dp divider.
   row: {
     flexDirection: "row",

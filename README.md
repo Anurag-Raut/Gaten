@@ -317,6 +317,18 @@ dictionary entry one Back away. Tapping a radical in that composition opens the 
 drawing included: the radicals no font has are rendered from the SVG WaniKani serves for them. A
 button on either page opens the real page on `wanikani.com` in the browser.
 
+**Where a kanji or word stands, in lookups.** With a token connected, the lookup sheet and the word
+page mark the headword and each kanji tile with where it stands on the account: five pips, one more
+filled for each group from Apprentice to Burned (a lesson that is waiting is five outlines; a locked
+subject, or one the account has nothing for, gets no mark), always with the group's name beside it or
+in the control's accessibility label. The marks are read from the on-device assignment copy plus a small
+index of the characters of the subjects those assignments point at (`GET /subjects?ids=`, at most 100
+ids a request, filled a few requests at a time when the app comes to the foreground and kept per
+account). A lookup itself never makes a request and never waits on one: with no copy yet, or while
+offline, it shows what the copy says or nothing. The kanji page adds "as of <time>" when the copy is
+more than a day old. **Settings → WaniKani → Show WaniKani progress in lookups** turns it off;
+**Disconnect** deletes the index with the rest of the account's copy.
+
 **What it reads, and what it writes.** Three things here are the account's own. `GET /user` is read
 for the subscription's entitlement, so content above the account's levels is marked as such rather
 than shown (a free account covers levels 1–3). And with a token connected, the **Analytics** tab reads
@@ -341,8 +353,9 @@ before storing it, so a token on the device is always one WaniKani accepted, and
 the moment it is saved: the token is never shown or logged again, and it is sent only to
 `api.wanikani.com` — the image requests to `cdn.wanikani.com` carry no token at all. It is stored in
 app-private storage outside the backup set, encrypted with an Android Keystore key, so it is in
-neither a cloud backup nor a device-to-device transfer. **Disconnect** deletes the token and every
-cached page.
+neither a cloud backup nor a device-to-device transfer. **Disconnect** deletes the token and everything
+Gaten keeps for the account: every cached page, the assignment copy, any answers still waiting to be
+sent, and the review ledger (see *What stays on the device*).
 
 **Offline and caching.** A page is cached as it is fetched; from then on the saved copy answers
 without touching the network at all, and the sheet says so. A miss while offline says exactly that,
@@ -364,15 +377,45 @@ the overlay.
 in an `Authorization` header; opening a kanji or one of its radicals sends that character or that
 subject id, with a kanji's composition adding its own radicals' ids. All of it goes to
 `api.wanikani.com` over HTTPS, plus `cdn.wanikani.com` for the SVG of a radical that has no
-character. Redirects are refused outright and the token is never logged. The scanned sentence, the
+character. Redirects are refused outright and the token is never logged. The account's own lesson
+batch size is read from the same `GET /user`, and a vocabulary word's recording is fetched, once, from
+`files.wanikani.com` (or the older `cdn.wanikani.com`) over HTTPS when you press play or turn autoplay
+on: that request carries no token and nothing about you, is held to the same no-redirect rule, and the
+file is kept in the app-private cache (at most 50 MB, least recently used first; Disconnect clears it).
+Pausing lessons while Apprentice is high, the pronunciation voice and a lesson batch left part-way all
+live on the device alone — the Apprentice count comes from the local assignment copy, and the batch is
+kept as subject ids and a position, never what you typed. The scanned sentence, the
 other words of the lookup and the screenshot are never sent. The account's own study progress — the
 level, the review availability, the per-stage counts, the cumulative accuracy and the level history
 the Analytics tab shows — is requested only by the screens that show it — the Analytics tab, Home's
 WaniKani card and the review page — from `api.wanikani.com` alone, and kept on this device; the queues
-the **Review** page opens are requested only for that page and kept nowhere. Nothing else about the
+the **Review** and lesson pages open are requested only for those pages, and what they read of your
+assignments is kept in a small on-device copy (see *What stays on the device*). Nothing else about the
 account is read, and
 the only writes are the review or lesson the reader has just finished — see *Reviewing WaniKani
 subjects in Gaten*.
+
+**What stays on the device.** Besides the cached pages and the entitlement, Gaten keeps three things
+per connected account, in the same app-private folder as the token (outside the backup set), in a
+subfolder named by a digest of that account's token — never the token, and never shared between two
+tokens:
+
+- **An assignment copy**: for each assignment, its id, subject id, SRS stage and the times it was
+  unlocked, started, passed, burned and is next due — no subject content. The review and lesson queues
+  are built from it after a quick sync that asks WaniKani only for what changed since the last one
+  (`updated_after`); the first sync reads everything, page by page. If WaniKani cannot be reached, the
+  queue is shown from the copy and says it may be out of date.
+- **Pending answers**: a finished review is written to the device *before* it is sent, so it survives
+  the app being closed or killed; it carries the assignment and subject ids, the number of wrong
+  meaning and reading answers, and the time you finished it — never what you typed. Each is sent as
+  `POST /reviews` when the app opens, when the WaniKani page opens and before a new session; the Home
+  page of WaniKani says how many are waiting, and a review WaniKani refuses stays listed until you
+  dismiss it rather than disappearing.
+- **A review ledger**: one short line per review WaniKani accepted (the review's id, the assignment and
+  subject, the SRS stage before and after, the wrong-answer counts and the time), capped at the latest
+  20,000, kept for statistics on this device.
+
+**Disconnect** deletes all three along with the token and the cached pages.
 
 **Attribution.** WaniKani and its content belong to [Tofugu LLC](https://www.wanikani.com/). Gaten's
 WaniKani pages are an unofficial third-party reference: Gaten is not affiliated with or endorsed by
@@ -545,39 +588,48 @@ for them; there are no automatic or periodic fetches:
   `api.wanikani.com` for `GET /user` (the one account call, read only for the subscription's level
   entitlement), and opening a kanji sends that character — a radical, its id, a kanji's composition
   the ids of its own radicals — in the request for that one page. `cdn.wanikani.com` is asked only
-  for the SVG of a radical that has no character. All over HTTPS, with redirects refused. The scanned
+  for the SVG of a radical that has no character, and `files.wanikani.com` (or `cdn.wanikani.com`) for
+  a vocabulary word's recording — a plain file request with no token, made only when you play it. All
+  over HTTPS, with redirects refused. The scanned
   sentence, the other words, the screenshot and everything else looked up stay on the device. The other
   account data read is the study progress the Analytics tab shows — the level, the counts per review
   stage, the cumulative reading and meaning accuracy with the subjects the account gets wrong most
   often, and its level history — together with the review availability that same read carries: the
   reviews available now and over the next 24 hours. And when the reader reviews, what is due now:
   `GET /assignments?immediately_available_for_review=true` and the `GET /subjects` behind its ids.
-  All of it is from `api.wanikani.com`; all of it but the review queue — which is read fresh every
-  time and kept nowhere — is kept on this device. The one thing ever written back is a review the
-  reader has just finished, sent as `POST /reviews` with the subject's id and the number of wrong
-  meaning and reading answers; no lesson is submitted and nothing else about the account is read.
+  All of it is from `api.wanikani.com` and kept on this device. The one thing ever written back is a
+  review the reader has finished, sent as `POST /reviews` with the assignment's id, the number of wrong
+  meaning and reading answers and the time it was finished — from the answers waiting on the device,
+  so a review finished offline is sent later; no lesson is submitted through it and nothing else about
+  the account is read.
   Nothing is prefetched: with the network gone the saved pages still answer, and nothing else happens.
 
 The WaniKani personal access token lives in app-private storage outside the backup set
 (`noBackupFilesDir`), encrypted with an Android Keystore key: it is not in a cloud backup and not in
 a device-to-device transfer. It is never logged, never shown again after it is saved, and Disconnect
-deletes it along with every cached page — reporting it if any of that could not be removed.
+deletes it along with every cached page, the assignment copy, the answers waiting to be sent and the
+review ledger — reporting it if any of that could not be removed.
 
 Of the account itself Gaten reads three things. One is the subscription's level entitlement — plan,
 level and expiry — used only to refuse a subject above the account's levels. Another is the study
 progress the **Analytics** tab shows: the level, the counts per review stage, the cumulative reading
 and meaning accuracy with the subjects it gets wrong most often, and its level history, together with
 the review availability that same read carries — all of it as described above. The third is the
-review queue, read only when the reader opens it. The cache holds the first two: the entitlement, and
-one small snapshot per connected account (keyed by a digest of that account's token, never the
-token). The queue is never cached at all. What the Analytics tab reads of them is aggregate or
+review queue, read only when the reader opens it. The cache holds the entitlement and one small
+snapshot per connected account (keyed by a digest of that account's token, never the token). The
+queues are cut from an on-device copy of the account's assignments — ids, SRS stage and dates, no
+subject content — kept so they can be brought up to date by asking only for what changed. Beside it
+the device keeps the answers finished but not yet sent (ids, wrong-answer counts and the time, never
+what was typed) and a ledger of the last 20,000 reviews WaniKani accepted. All three sit in the same
+private folder as the token, outside the backup set, and Disconnect deletes them. What the Analytics tab reads of them is aggregate or
 count-only, never a card or a subject row it keeps: the count of a filtered scope, from six
 `GET /assignments` requests whose rows are read past and discarded; the review availability above;
 one running correct/total pair per subject from `GET /review_statistics`, paged to the end; and one
 row per attempt at a level from `GET /level_progressions`, read the same way — the last two kept only
 inside that small on-device snapshot. The only write is a review the reader has just answered: one
 `POST /reviews` carrying the subject's id and how many times its meaning and reading were answered
-wrongly. No lesson is submitted, and no assignment is changed in any other way.
+wrongly (and the time it was finished). No lesson is submitted through it, and no assignment is changed
+in any other way.
 
 Apart from those optional model downloads, nothing else is fetched, and the screenshot never leaves
 the device: it stays in memory, is never uploaded, never shared and never written to disk. Reviewing Anki cards changes nothing here either:

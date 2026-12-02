@@ -59,6 +59,7 @@ import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
 import {MnemonicText} from "../reference/ReferenceText";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {PronunciationButton} from "./PronunciationButton";
 import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
 import type {WaniKaniSession} from "./review-store";
 import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-detail-tabs";
@@ -74,7 +75,14 @@ function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) 
     return (
       <View style={styles.detailBlock}>
         <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary reading</Text>
-        <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
+        <View style={styles.readingRow}>
+          <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
+          <PronunciationButton
+            subjectId={item.subjectId}
+            reading={item.primaryReading}
+            audios={item.audios}
+          />
+        </View>
         {item.readingMnemonic !== "" && (
           <>
             <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
@@ -136,6 +144,7 @@ export function WaniKaniReview({
   onCheck,
   onContinue,
   onRetrySubmit,
+  onToggleWrapUp,
 }: {
   session: WaniKaniSession;
   busy: boolean;
@@ -144,6 +153,7 @@ export function WaniKaniReview({
   onCheck: () => void;
   onContinue: () => void;
   onRetrySubmit: () => void;
+  onToggleWrapUp: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -209,6 +219,25 @@ export function WaniKaniReview({
         />
         <View style={{paddingHorizontal: contentInset}}>
           <ProgressLine value={progress} height={3} />
+        </View>
+        {/* Wrap up sits under the progress line, quiet: text, not a button. On, it says how many
+            prompts are left and offers the whole queue back. */}
+        <View style={[styles.wrapUpRow, {paddingHorizontal: contentInset}]}>
+          <Text style={[styles.wrapUpStatus, {color: colors.onSurfaceVariant}]}>
+            {session.wrapUp ? `Wrapping up · ${session.totalParts - session.cursor} left` : ""}
+          </Text>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={session.wrapUp ? "Resume the full session" : "Wrap up this session"}
+            accessibilityState={{disabled: submitting || failed}}
+            disabled={submitting || failed}
+            onPress={onToggleWrapUp}
+            style={styles.wrapUpAction}
+          >
+            <Text style={[styles.wrapUpLabel, {color: colors.accent, opacity: submitting || failed ? 0.4 : 1}]}>
+              {session.wrapUp ? "Resume all" : "Wrap up"}
+            </Text>
+          </PressableScale>
         </View>
         {/* The footer sits under the keyboard while the reader types, so a save in flight is stated
             above the scrolling card instead: it stays on screen at any scroll position and the
@@ -289,11 +318,11 @@ export function WaniKaniReview({
             </View>
             {session.entryRefused && (
               <Text accessibilityLiveRegion="polite" style={[styles.refused, {color: colors.onSurfaceVariant}]}>
-                Remove invalid characters
+                {session.refusalText ?? "Remove invalid characters"}
               </Text>
             )}
             {session.feedback != null && (
-              <Feedback tone={session.feedback.tone} text={session.feedback.text} />
+              <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
             )}
             {session.feedback != null && (
               <>
@@ -390,6 +419,10 @@ const styles = StyleSheet.create({
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
+  wrapUpRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44},
+  wrapUpStatus: {...typeScale.bodySmall, flexShrink: 1},
+  wrapUpAction: {minHeight: 44, justifyContent: "center", paddingStart: spacing.m},
+  wrapUpLabel: {...typeScale.labelMedium},
   promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
   promptWord: {...typeScale.displayMedium, ...HERO_LETTERING},
   taskPillWrap: {marginTop: spacing.m},
@@ -413,7 +446,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   revealLabel: {...typeScale.labelMedium},
-  refused: {...typeScale.bodySmall, marginTop: spacing.s},
+  refused: {...typeScale.bodySmall, marginTop: spacing.s, textAlign: "center"},
   tabRow: {flexDirection: "row", alignItems: "stretch", minHeight: 50, borderBottomWidth: 1},
   tabCell: {flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center"},
   tabLabel: {...typeScale.bodySmall},
@@ -423,8 +456,9 @@ const styles = StyleSheet.create({
   detailLabelSpaced: {marginTop: spacing.l},
   detailText: {...typeScale.bodyMedium, marginTop: spacing.xs},
   detailJapanese: {...typeScale.glyphMedium, marginTop: spacing.xs, ...HERO_LETTERING},
+  readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   contextSpaced: {marginTop: spacing.l},
   contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
-  failure: {...typeScale.bodySmall, marginTop: spacing.m},
+  failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
   pending: {marginTop: spacing.m},
 });

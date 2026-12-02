@@ -727,12 +727,24 @@ export const AnswerInput = React.forwardRef<TextInput, TextInputProps>(function 
  * right one was. Colour is never the only signal; the words say it too. It holds still: the answer
  * the reader got wrong is what moves, so the verdict that names the mistake stays put and readable.
  */
-export function Feedback({tone, text}: {tone: "right" | "wrong"; text: string}) {
+export function Feedback({
+  tone,
+  text,
+  centered = false,
+}: {
+  tone: "right" | "wrong";
+  text: string;
+  centered?: boolean;
+}) {
   const {colors} = useTheme();
   return (
     <Text
       accessibilityLiveRegion="polite"
-      style={[styles.feedback, {color: tone === "right" ? colors.success : colors.error}]}
+      style={[
+        styles.feedback,
+        centered && styles.feedbackCentered,
+        {color: tone === "right" ? colors.success : colors.error},
+      ]}
     >
       {text}
     </Text>
@@ -1083,6 +1095,7 @@ const styles = StyleSheet.create({
     borderRadius: 0,
   },
   feedback: {...typeScale.bodySmall, minHeight: 21, marginTop: 17},
+  feedbackCentered: {textAlign: "center"},
   answerStroke: {width: "100%"},
   answerStrokeLine: {position: "absolute", left: 0, right: 0, bottom: 0, height: 2},
   answerShake: {width: "100%"},

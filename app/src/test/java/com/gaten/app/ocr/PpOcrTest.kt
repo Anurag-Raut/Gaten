@@ -125,8 +125,8 @@ class PpOcrTest {
         // PpOcrPack.completeDir checks, so a wrong number would either read a half-delivered pack as
         // installed or never accept a complete one.
         assertEquals(listOf("rec.onnx", "dict.txt"), files.map { it.name })
-        assertEquals(76_554_979L, files.first { it.name == PpOcrModel.MODEL_FILE }.size)
-        assertEquals(74_947L, files.first { it.name == PpOcrModel.DICT_FILE }.size)
+        assertEquals(76_757_745L, files.first { it.name == PpOcrModel.MODEL_FILE }.size)
+        assertEquals(75_943L, files.first { it.name == PpOcrModel.DICT_FILE }.size)
 
         // And the size the settings screen advertises as the download is exactly their sum.
         assertEquals(PpOcrModel.Engine.MEDIUM.approximateDownloadBytes, files.sumOf { it.size })

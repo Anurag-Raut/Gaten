@@ -46,6 +46,9 @@ internal class WaniKaniStore(
     private val budgetBytes: Long = CACHE_BUDGET_BYTES
 ) {
 
+    /** The cache root; the account-scoped files live under it, so clearing the cache clears them too. */
+    val root: File get() = dir
+
     /** The cached resource JSON of subject [id], or null when it is not cached. */
     fun subject(id: Int): String? = readTouched(File(subjectsDir, "$id.json"))
 

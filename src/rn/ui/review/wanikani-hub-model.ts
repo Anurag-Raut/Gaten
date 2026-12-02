@@ -226,6 +226,17 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
       refreshing: hub.refreshing,
     };
   }
+  const overview = hub.lessonOverview ?? null;
+  if (overview?.paused === true && hub.pausedLesson == null && overview.saved == null) {
+    // The reader's own Apprentice rule, from the local copy: said with its count and left with no
+    // action, because there is nothing to open until reviews bring the count back under the limit.
+    return {
+      ...lessonsRow("Lessons paused"),
+      extra: `Apprentice ${overview.apprentice} of ${overview.apprenticeLimit} · lessons paused`,
+      notice: `New lessons resume once Apprentice is at or below ${overview.apprenticeLimit}.`,
+      refreshing: hub.refreshing,
+    };
+  }
   if (hub.lessonFailure != null) {
     return {...lessonsRow("Lessons unavailable"), tap: "lessons", notice: failureCopy(hub.lessonFailure)};
   }
@@ -262,6 +273,19 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
       notice: limitNotice,
     };
   }
+  const saved = overview?.saved ?? null;
+  if (saved != null) {
+    // A batch left part-way - kept on the device, so it is here after the app was closed too.
+    const left = Math.max(0, saved.subjectIds.length - (saved.phase === "teaching" ? 0 : saved.quizIndex));
+    return {
+      ...lessonsRow("Resume lessons"),
+      extra: saved.phase === "teaching" ? "Teaching in progress" : "Quiz in progress",
+      trailing: {value: String(left), label: "left"},
+      tap: "lessons",
+      refreshing: hub.refreshing,
+      notice: limitNotice,
+    };
+  }
   const summary = hub.summary;
   const stale = summary.sync !== "fresh";
   const update = sessionUpdate(hub, stale);
@@ -272,7 +296,9 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   // unanswered read leaves the composition unknown.
   const remainingDailyBudget = dailyLimit == null ? null : Math.max(0, dailyLimit - learnedToday);
   const batchSize =
-    remainingDailyBudget == null ? null : Math.min(count, LESSON_BATCH_SIZE, remainingDailyBudget);
+    remainingDailyBudget == null
+      ? null
+      : Math.min(count, overview?.batchSize ?? LESSON_BATCH_SIZE, remainingDailyBudget);
   const batch =
     batchSize == null || count === 0
       ? null

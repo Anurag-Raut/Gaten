@@ -40,12 +40,15 @@ import com.gaten.app.lifecycle.classifyWindowEvent
 import com.gaten.app.lifecycle.displayChanged
 import com.gaten.app.lifecycle.lookupAdmitted
 import com.gaten.app.media.MediaPauser
+import com.gaten.app.ocr.A11yCollection
+import com.gaten.app.ocr.AccessibilityText
 import com.gaten.app.ocr.OcrModels
 import com.gaten.app.rn.AccessibilityReturn
 import com.gaten.app.rn.GatenBridgeEmitter
 import com.gaten.app.trigger.FloatingTriggerButton
 import com.gaten.app.trigger.TriggerPreferences
 import com.gaten.app.ui.overlay.OverlayWindowController
+import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -91,6 +94,15 @@ private const val ShadeCollapseMs = 300L
 class GatenAccessibilityService : AccessibilityService() {
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /**
+     * Reads the accessibility tree while the screenshot is being taken. Its own thread: the pass
+     * makes cross-process calls and must never queue the screenshot's copy behind it.
+     */
+    private val accessibilityExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** The accessibility pass of the capture in flight, with the token it belongs to. */
+    private var accessibilityPass: Pair<Long, CompletableDeferred<A11yCollection?>>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     // The platform can deliver a result after service teardown. Main-thread delivery still drains
     // and closes that result after the image-copy executor has been shut down.
@@ -283,6 +295,9 @@ class GatenAccessibilityService : AccessibilityService() {
         // The screenshot executor is stopped before the overlay goes: a queued or late callback must
         // not be able to reach the repository or the window of a service that is gone.
         executor.shutdown()
+        accessibilityExecutor.shutdownNow()
+        accessibilityPass?.second?.cancel()
+        accessibilityPass = null
         floatingButton?.hide()
         mediaPauser.release()
         OcrModels.releaseNow()
@@ -464,6 +479,7 @@ class GatenAccessibilityService : AccessibilityService() {
     /** Invalidates capture callbacks and closes without resuming playback or retaining the frame. */
     private fun cancelLookup() {
         captureToken.abort()
+        cancelAccessibilityPass()
         lookupFromBubble = false
         pendingGeometry = null
         overlayGeometry = null
@@ -596,6 +612,7 @@ class GatenAccessibilityService : AccessibilityService() {
             return
         }
 
+        startAccessibilityPass(token)
         Log.d(TAG, "takeScreenshot requested (+${elapsedSinceTrigger()} ms since the trigger)")
         try {
             takeScreenshot(
@@ -621,6 +638,53 @@ class GatenAccessibilityService : AccessibilityService() {
             Log.w(TAG, "Could not request the screenshot", e)
             finishCapture(token)
         }
+    }
+
+    /**
+     * Starts reading the text the apps on screen expose, in step with the screenshot: the tree is
+     * read at the moment of the trigger, so what it says is what the frozen frame shows. The result
+     * is picked up in [acceptScreenshot]; any failure — retrieving window content unavailable, an
+     * exception, a cancelled capture — completes it with null, which the index treats as "OCR only".
+     * Cancelling the deferred (the overlay closing) stops the walk at its next node.
+     */
+    private fun startAccessibilityPass(token: Long) {
+        val pass = CompletableDeferred<A11yCollection?>()
+        // A pass nobody picked up belongs to a capture that is over: stop its walk.
+        accessibilityPass?.second?.cancel()
+        accessibilityPass = token to pass
+        try {
+            val bounds = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+            accessibilityExecutor.execute {
+                pass.complete(
+                    try {
+                        // Read until done; stop only when this capture is over (closed, replaced).
+                        AccessibilityText.collect(this, bounds.width(), bounds.height()) { pass.isCancelled }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Accessibility pass failed", e)
+                        null
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not start the accessibility pass", e)
+            pass.complete(null)
+        }
+    }
+
+    /** The accessibility pass that belongs to capture [token], once; null for any other capture. */
+    private fun takeAccessibilityPass(token: Long): CompletableDeferred<A11yCollection?>? {
+        val pass = accessibilityPass
+        accessibilityPass = null
+        if (pass != null && pass.first != token) pass.second.cancel()
+        return pass?.takeIf { it.first == token }?.second
+    }
+
+    /** Stops an uncollected accessibility pass — either any pass, or only [token]'s. */
+    private fun cancelAccessibilityPass(token: Long? = null) {
+        val pass = accessibilityPass ?: return
+        if (token != null && pass.first != token) return
+        accessibilityPass = null
+        pass.second.cancel()
     }
 
     /**
@@ -671,7 +735,10 @@ class GatenAccessibilityService : AccessibilityService() {
             finishCapture(token)
             return
         }
-        if (!overlay.show(bitmap, token, showCloseButton = !lookupFromBubble) {
+        if (!overlay.show(
+                bitmap, token, showCloseButton = !lookupFromBubble,
+                accessibility = takeAccessibilityPass(token)
+            ) {
                 captureToken.isCurrent(token) && admissionAllowed()
             }
         ) {
@@ -720,6 +787,7 @@ class GatenAccessibilityService : AccessibilityService() {
      * cancelled wait does not clear a newer capture's request.
      */
     private fun finishCapture(token: Long) {
+        cancelAccessibilityPass(token)
         if (!captureToken.complete(token)) return
         pendingGeometry = null
         syncFloatingButton()

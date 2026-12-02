@@ -50,12 +50,15 @@ import {
   Metric,
   MetricPair,
   Ring,
+  SourceTabs,
   SourceUnavailable,
   StackedBar,
   useAnalyticsEntrance,
   type DistributionPart,
   type SourceTone,
 } from "./ink";
+import {ForecastChart} from "./wanikani-charts";
+import {useWaniKaniLedger} from "./useWaniKaniLedger";
 import {
   AccuracyArt,
   AnkiConnectionArt,
@@ -66,19 +69,25 @@ import {
 } from "./illustrations";
 import {
   accuracyOf,
+  activeDaysCaption,
   activeStages,
+  activityCountCaption,
   averageLevelDays,
   collectionTotal,
   daysOnLevel,
   daysOnLevelLabel,
+  forecastHours,
+  forecastTotalLabel,
   formatCount,
   heatmap,
+  ledgerActivity,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
   type HeatmapCell,
 } from "./model";
 import {
+  ANKI_ACTIVITY_DAYS,
   useAnkiStats,
   type AnkiStatsFailure,
   type AnkiStatsSnapshot,
@@ -452,6 +461,9 @@ export function AnalyticsScreen({
   // The heatmap's open day, by the day's own offset, so a refresh that redraws the same day keeps
   // the detail open on the fresh count and a day that disappears closes it on its own.
   const [selectedDayAgo, setSelectedDayAgo] = useState<number | null>(null);
+  // Which source the study-activity grid draws, once the reader has chosen; until then the grid
+  // follows whichever source has numbers (Anki first). The two are never summed.
+  const [activityChoice, setActivityChoice] = useState<"anki" | "wanikani" | null>(null);
 
   const openSettings = useCallback(
     (page: SettingsPageName) => {
@@ -516,7 +528,22 @@ export function AnalyticsScreen({
   }
 
   // --- Study activity -------------------------------------------------------
-  const grid = ankiData != null ? heatmap(ankiData.activity, now) : null;
+  // WaniKani's side is the ledger of reviews Gaten itself sent, so it is only read once the account
+  // has answered, and it names Gaten wherever it is shown.
+  const ledger = useWaniKaniLedger(wkData != null, focused);
+  const activitySource: "anki" | "wanikani" =
+    wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
+      ? "wanikani"
+      : "anki";
+  const ledgerWindow = ledgerActivity(ledger, now, ANKI_ACTIVITY_DAYS);
+  const grid =
+    activitySource === "wanikani"
+      ? ledger == null
+        ? null
+        : heatmap(ledgerWindow.activity, now, "reviews")
+      : ankiData != null
+        ? heatmap(ankiData.activity, now)
+        : null;
 
   // --- Anki -----------------------------------------------------------------
   const collection = ankiData?.collection ?? null;
@@ -597,6 +624,12 @@ export function AnalyticsScreen({
   for (const subject of recall?.bySubject ?? []) {
     subjectShares.set(subject.key, subject.total > 0 ? subject.correct / subject.total : null);
   }
+
+  // --- Next 24 hours ----------------------------------------------------------
+  // Read from the snapshot only. An hour the snapshot does not cover is unknown, never zero: see
+  // `model.ts`.
+  const forecast = wkData != null ? forecastHours(wkData.forecast, now) : null;
+  const forecastTotal = forecastTotalLabel(forecast);
 
   // --- Level progress -------------------------------------------------------
   const history = wkData?.levelHistory ?? null;
@@ -750,17 +783,68 @@ export function AnalyticsScreen({
           )}
         </AnalyticsSection>
 
+        {/* Next 24 hours — the hourly forecast WaniKani's summary answers, the current hour first and
+            everything already available folded into it. The total sits in the header; an hour the
+            last read does not cover is an outlined box, never a zero. */}
+        <AnalyticsSection
+          title="Next 24 hours"
+          meta={forecastTotal != null ? `${forecastTotal} · WaniKani` : "WaniKani"}
+        >
+          {wkData == null ? (
+            <AnalyticsEmpty
+              art={StudyActivityArt}
+              message={downstreamMessage(wkState, "Your review forecast will appear here.")}
+            />
+          ) : forecast == null || forecast.unknown ? (
+            <InlineUnavailable>Forecast unavailable.</InlineUnavailable>
+          ) : (
+            <>
+              <ForecastChart forecast={forecast} entrance={wkEntrance} />
+              {(forecast.partial || wanikani.stale) && (
+                <Note>
+                  {[
+                    forecast.partial ? "Outlined hours not read yet." : null,
+                    wanikani.stale ? "From an earlier read." : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </Note>
+              )}
+            </>
+          )}
+        </AnalyticsSection>
+
         {/* Study activity — the one section AnkiDroid can answer over twelve weeks, because exact-day
             distinct-card searches are what the released provider supports. It is never presented as
             review events, and a day it would not answer stays unknown. It sits after the two source
             summaries because it is the one section that reads a long history rather than today's
             state, and because the two summaries are what a reader opens the page for. While AnkiDroid
             has no numbers the section draws the design's motif and one line, and no second action. */}
-        <AnalyticsSection title="Study activity" meta="12 weeks · Anki">
+        <AnalyticsSection
+          title="Study activity"
+          meta={activitySource === "wanikani" ? "12 weeks · WaniKani" : "12 weeks · Anki"}
+        >
+          {wkData != null && (
+            <SourceTabs
+              options={[
+                {key: "anki", label: "Anki"},
+                {key: "wanikani", label: "WaniKani"},
+              ]}
+              value={activitySource}
+              onChange={(key) => {
+                setActivityChoice(key);
+                setSelectedDayAgo(null);
+              }}
+            />
+          )}
           {grid == null ? (
             <AnalyticsEmpty
               art={StudyActivityArt}
-              message={downstreamMessage(ankiState, "Study history will appear here.")}
+              message={
+                activitySource === "wanikani"
+                  ? "Study history will appear here."
+                  : downstreamMessage(ankiState, "Study history will appear here.")
+              }
             />
           ) : (
             <>
@@ -768,24 +852,25 @@ export function AnalyticsScreen({
                 left={{
                   value: formatCount(grid.activeDays),
                   count: {value: grid.activeDays, decimals: 0},
-                  caption: "active days",
+                  caption: activeDaysCaption(grid.activeDays),
                   muted: grid.activeDays == null,
                   hero: false,
                 }}
                 right={{
                   value: formatCount(grid.cards),
                   count: {value: grid.cards, decimals: 0},
-                  caption: "cards",
+                  caption: activityCountCaption(grid.unit, grid.cards),
                   muted: grid.cards == null,
                   hero: false,
                 }}
-                entrance={ankiEntrance}
+                entrance={activitySource === "wanikani" ? wkEntrance : ankiEntrance}
               />
               <Heatmap
                 columns={grid.columns}
                 selectedDayAgo={selectedDayAgo}
                 onSelectDay={toggleDay}
               />
+              {activitySource === "wanikani" && <Note>Only reviews done in Gaten.</Note>}
               {grid.partial && <Note>Some days unknown.</Note>}
             </>
           )}

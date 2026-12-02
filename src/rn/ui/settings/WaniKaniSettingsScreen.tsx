@@ -20,18 +20,22 @@
  * Nothing here reports a success in prose: a save that worked shows through the button's own
  * Saving… → Save round-trip, and only failures take ink under the field they belong to.
  */
-import React, {useEffect, useState} from "react";
+import React, {useCallback, useEffect, useState} from "react";
 import {KeyboardAvoidingView, ScrollView, Text, View, useWindowDimensions} from "react-native";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
-import type {WaniKaniFailure} from "../../native/GatenWaniKani";
+import type {WaniKaniFailure, WaniKaniVoice} from "../../native/GatenWaniKani";
 import {Button, Icon} from "../components";
 import {BusySpinner} from "../review/review-ui";
 import {reloadKanjiReferenceSource} from "../kanjiReference";
 import {reviewStore} from "../review/review-store";
 import {ScreenHeader} from "../ScreenHeader";
 import {resetWaniKaniStats} from "../analytics/useWaniKaniStats";
-import {FieldLabel, SettingsGroup, TextField} from "./settings-components";
+import {notifyLookupProgressChanged} from "../wanikani/lookupProgressEvents";
+import {triggerLookupProgressSync} from "../wanikani/useLookupProgressSync";
+import {FieldLabel, SettingsGroup, SwitchRow, TextField} from "./settings-components";
+import {PressableScale} from "../PressableScale";
+import {SESSION_SIZES, sessionSizeLabel} from "../review/review-session";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useTheme} from "../theme";
 import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
@@ -49,6 +53,15 @@ const WANIKANI_TOKEN_URL = "https://www.wanikani.com/settings/personal_access_to
  */
 const MIN_LESSON_LIMIT = 1;
 const MAX_LESSON_LIMIT = 20;
+
+/** Off, or 50–300 in steps of 25, mirroring `isValidApprenticePause` on the native side. */
+const APPRENTICE_PAUSES = [0, ...Array.from({length: 11}, (_, index) => 50 + index * 25)];
+
+const VOICES: {value: WaniKaniVoice; label: string}[] = [
+  {value: "female", label: "Female"},
+  {value: "male", label: "Male"},
+  {value: "alternate", label: "Alternate"},
+];
 
 /**
  * What connecting buys the reader: the one line the plainly disconnected state carries. It says
@@ -102,6 +115,16 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
   const [preferenceLoading, setPreferenceLoading] = useState(true);
   const [preferenceLoadFailed, setPreferenceLoadFailed] = useState(false);
   const [preferenceRefresh, setPreferenceRefresh] = useState(0);
+  // The review session's own settings, drafted here and written by the same Save. `null` until the
+  // stored values are read, so an unknown value is never written over with an assumption.
+  const [sessionSize, setSessionSize] = useState<number | null>(null);
+  const [lookupProgress, setLookupProgress] = useState(true);
+  const [reviewPrefsError, setReviewPrefsError] = useState<string | null>(null);
+  // The lesson and audio settings, drafted the same way: null until the stored values are read.
+  const [apprenticePause, setApprenticePause] = useState<number | null>(null);
+  const [voice, setVoice] = useState<WaniKaniVoice>("female");
+  const [autoplay, setAutoplay] = useState(false);
+  const [lessonPrefsError, setLessonPrefsError] = useState<string | null>(null);
 
   // The token's state is storage, not memory: read it on every arrival.
   useEffect(() => {
@@ -138,6 +161,65 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
     };
   }, [preferenceRefresh]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void GatenWaniKani.getLookupProgressEnabled()
+      .then((stored) => {
+        if (!cancelled) setLookupProgress(stored);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Applied the moment it is flipped, like the other switches on the settings pages; a write that did
+  // not take reads back as what the device now has.
+  const changeLookupProgress = useCallback((enabled: boolean) => {
+    setLookupProgress(enabled);
+    void GatenWaniKani.setLookupProgressEnabled(enabled)
+      .then((stored) => {
+        setLookupProgress(stored);
+        notifyLookupProgressChanged();
+        if (stored) {
+          void triggerLookupProgressSync();
+        }
+      })
+      .catch(() => setLookupProgress(!enabled));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void GatenWaniKani.getReviewPreferences()
+      .then((stored) => {
+        if (cancelled) return;
+        setSessionSize(stored.sessionSize);
+      })
+      .catch(() => {
+        if (!cancelled) setReviewPrefsError("Could not load the review settings.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferenceRefresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void GatenWaniKani.getLessonPreferences()
+      .then((stored) => {
+        if (cancelled) return;
+        setApprenticePause(stored.apprenticePause);
+        setVoice(stored.voice);
+        setAutoplay(stored.autoplay);
+      })
+      .catch(() => {
+        if (!cancelled) setLessonPrefsError("Could not load the lesson settings.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferenceRefresh]);
+
   /**
    * The page's one action. It commits both drafts in the order they can safely be committed: the
    * lesson limit is local and goes first, then a non-blank token is checked with WaniKani and
@@ -166,6 +248,30 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setDailyLimitInput(String(preferences.dailyLimit));
         })
         .catch(() => setPreferenceError("Could not save the daily lesson setting. Try again."))
+        .finally(() => setPreferenceBusy(false));
+    }
+    if (sessionSize != null) {
+      setPreferenceBusy(true);
+      setReviewPrefsError(null);
+      void GatenWaniKani.setReviewPreferences(sessionSize)
+        .then((stored) => {
+          setSessionSize(stored.sessionSize);
+        })
+        .catch(() => setReviewPrefsError("Could not save the review settings. Try again."))
+        .finally(() => setPreferenceBusy(false));
+    }
+    if (apprenticePause != null) {
+      setPreferenceBusy(true);
+      setLessonPrefsError(null);
+      void GatenWaniKani.setLessonPreferences(apprenticePause, voice, autoplay)
+        .then((stored) => {
+          setApprenticePause(stored.apprenticePause);
+          setVoice(stored.voice);
+          setAutoplay(stored.autoplay);
+          // The hub's lessons row reads this setting; it is read again next time it opens.
+          reviewStore.lessonSettingsChanged();
+        })
+        .catch(() => setLessonPrefsError("Could not save the lesson settings. Try again."))
         .finally(() => setPreferenceBusy(false));
     }
     if (tokenDraft !== "") {
@@ -220,6 +326,7 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setAnswer(result);
           // A device that never chose follows the connection, so the reference moves with it.
           void reloadKanjiReferenceSource();
+          if (configured && result.status === "connected") void triggerLookupProgressSync();
           if (!configured) reviewStore.resetWaniKaniAccount();
         });
       })
@@ -240,6 +347,7 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setConnected(configured);
           setAnswer(result);
           void reloadKanjiReferenceSource();
+          if (configured && result.status === "connected") void triggerLookupProgressSync();
           if (!configured) reviewStore.resetWaniKaniAccount();
         });
       })
@@ -398,6 +506,163 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
               </Text>
             )}
           </View>
+          <View style={{paddingVertical: spacing.m}}>
+            <FieldLabel label="Pause lessons when Apprentice exceeds" />
+            {/* Off, then 50 to 300: the chosen one takes the accent and its underline, like the
+                session size above. Off is the default; the count it compares is the local copy's. */}
+            <View
+              accessibilityRole="radiogroup"
+              style={{flexDirection: "row", flexWrap: "wrap", columnGap: spacing.xs}}
+            >
+              {APPRENTICE_PAUSES.map((limit) => {
+                const selected = limit === apprenticePause;
+                return (
+                  <PressableScale
+                    key={limit}
+                    accessibilityRole="radio"
+                    accessibilityState={{selected, disabled: saving || apprenticePause == null}}
+                    accessibilityLabel={
+                      limit === 0 ? "Never pause lessons" : `Pause lessons above ${limit} Apprentice items`
+                    }
+                    disabled={saving || apprenticePause == null}
+                    onPress={() => {
+                      setApprenticePause(limit);
+                      setLessonPrefsError(null);
+                    }}
+                    style={{minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center"}}
+                  >
+                    <Text
+                      style={[
+                        typeScale.titleMedium,
+                        {color: selected ? colors.accent : colors.onSurfaceVariant},
+                      ]}
+                    >
+                      {limit === 0 ? "Off" : String(limit)}
+                    </Text>
+                    {selected && (
+                      <View
+                        style={{position: "absolute", bottom: 6, width: 20, height: 3, borderRadius: 2, backgroundColor: colors.accent}}
+                      />
+                    )}
+                  </PressableScale>
+                );
+              })}
+            </View>
+          </View>
+          <View style={{paddingVertical: spacing.m}}>
+            <FieldLabel label="Pronunciation voice" />
+            <View
+              accessibilityRole="radiogroup"
+              style={{flexDirection: "row", flexWrap: "wrap", columnGap: spacing.m}}
+            >
+              {VOICES.map((option) => {
+                const selected = option.value === voice;
+                return (
+                  <PressableScale
+                    key={option.value}
+                    accessibilityRole="radio"
+                    accessibilityState={{selected, disabled: saving || apprenticePause == null}}
+                    accessibilityLabel={`${option.label} voice`}
+                    disabled={saving || apprenticePause == null}
+                    onPress={() => {
+                      setVoice(option.value);
+                      setLessonPrefsError(null);
+                    }}
+                    style={{minHeight: 48, justifyContent: "center"}}
+                  >
+                    <Text
+                      style={[
+                        typeScale.titleMedium,
+                        {color: selected ? colors.accent : colors.onSurfaceVariant},
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                    {selected && (
+                      <View
+                        style={{position: "absolute", bottom: 6, left: 0, right: 0, height: 3, borderRadius: 2, backgroundColor: colors.accent}}
+                      />
+                    )}
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {lessonPrefsError != null && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[typeScale.bodySmall, {color: colors.error, marginTop: spacing.xs}]}
+              >
+                {lessonPrefsError}
+              </Text>
+            )}
+          </View>
+          <SwitchRow
+            icon="volume_up"
+            title="Autoplay pronunciation"
+            summary="Play a vocabulary word after a correct reading answer in a review."
+            value={autoplay}
+            onValueChange={setAutoplay}
+            disabled={saving || apprenticePause == null}
+          />
+        </SettingsGroup>
+
+        <SettingsGroup title="Reviews" style={{marginTop: spacing.l}}>
+          <View style={{paddingVertical: spacing.m}}>
+            <FieldLabel label="Reviews per session" />
+            {/* Eleven choices in one wrapped line of text: the chosen one takes the accent and its
+                underline, the rest stay quiet. Nothing is boxed — a choice is a word, not a card. */}
+            <View
+              accessibilityRole="radiogroup"
+              style={{flexDirection: "row", flexWrap: "wrap", columnGap: spacing.xs}}
+            >
+              {SESSION_SIZES.map((size) => {
+                const selected = size === sessionSize;
+                return (
+                  <PressableScale
+                    key={size}
+                    accessibilityRole="radio"
+                    accessibilityState={{selected, disabled: saving || sessionSize == null}}
+                    accessibilityLabel={size === 0 ? "All reviews per session" : `${size} reviews per session`}
+                    disabled={saving || sessionSize == null}
+                    onPress={() => {
+                      setSessionSize(size);
+                      setReviewPrefsError(null);
+                    }}
+                    style={{minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center"}}
+                  >
+                    <Text
+                      style={[
+                        typeScale.titleMedium,
+                        {color: selected ? colors.accent : colors.onSurfaceVariant},
+                      ]}
+                    >
+                      {sessionSizeLabel(size)}
+                    </Text>
+                    {selected && (
+                      <View
+                        style={{position: "absolute", bottom: 6, width: 20, height: 3, borderRadius: 2, backgroundColor: colors.accent}}
+                      />
+                    )}
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {reviewPrefsError != null && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[typeScale.bodySmall, {color: colors.error, marginTop: spacing.xs}]}
+              >
+                {reviewPrefsError}
+              </Text>
+            )}
+          </View>
+          <SwitchRow
+            icon="palette"
+            title="Show WaniKani progress in lookups"
+            summary="Mark kanji and words with where they stand on your account: Apprentice to Burned. Read from this phone; no request is made."
+            value={lookupProgress}
+            onValueChange={changeLookupProgress}
+          />
         </SettingsGroup>
 
         {isKnownConnected && !changingToken && (

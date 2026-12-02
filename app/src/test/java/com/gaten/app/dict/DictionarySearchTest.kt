@@ -484,14 +484,15 @@ class DictionarySearchTest {
     private fun entry(
         primary: String,
         kana: List<String> = listOf(primary),
-        id: Int = primary.hashCode()
+        id: Int = primary.hashCode(),
+        pos: List<String> = emptyList()
     ): DictEntry = DictEntry(
         id = id,
         primary = primary,
         kanji = listOf(primary),
         kana = kana,
         glosses = listOf("gloss of $primary"),
-        pos = listOf("n"),
+        pos = pos,
         common = false
     )
 

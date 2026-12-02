@@ -30,7 +30,7 @@ import kotlin.math.ceil
  * This is recognition only. The line box is decided by the caller — the same boxes ML Kit /
  * [ScreenLineReader] already produce — and this turns the crop into text. The graph is the
  * recogniser from the upstream PP-OCRv6 medium pair (ordinary screen and novel text): input `x`
- * `[N,3,48,W]` float32, output `fetch_name_0` `[N,T,18710]` float32 with `T` about `W/8`. Inputs are
+ * `[N,3,48,W]` float32, output `fetch_name_0` `[N,T,18959]` float32 with `T` about `W/8`. Inputs are
  * BGR, scaled to `[0,1]` and normalised with mean and std of 0.5, exactly as PaddleOCR's
  * `RecResizeImg` does; this is deliberately not a grayscale square.
  *
@@ -250,7 +250,7 @@ object PpOcrEngine {
  * rest. The width is the crop's own ratio clamped into `[MIN_WIDTH, MAX_WIDTH]`: short lines are
  * padded up to the official 320, wider ones grow to keep their text at its true aspect, and past
  * [PpOcrGeometry.MAX_WIDTH] they are squeezed as `RecResizeImg` does past its input width. That one
- * bound keeps the timestep count about `width/8` (160 at the 1280 maximum) — and so the `[T,18710]`
+ * bound keeps the timestep count about `width/8` (160 at the 1280 maximum) — and so the `[T,18959]`
  * output — bounded. Pure Kotlin so it can be unit tested.
  */
 internal data class PpOcrPlan(val width: Int, val resizedWidth: Int, val rotated: Boolean)
@@ -268,7 +268,7 @@ internal object PpOcrGeometry {
     /**
      * The single upper bound on the input width. A 48-pixel line of CJK glyphs is about square, so
      * 1280 covers roughly 26 characters before the crop is squeezed; the timestep count stays at most
-     * 160 and the `[T,18710]` logits under ~12 MB. Lines wider than this keep their whole text but are
+     * 160 and the `[T,18959]` logits under ~12 MB. Lines wider than this keep their whole text but are
      * squeezed, the same as `RecResizeImg` does past its input width.
      */
     internal const val MAX_WIDTH = 1280
@@ -341,7 +341,7 @@ internal object PpOcrPreprocess {
 }
 
 /**
- * CTC greedy decoding for the recognisers' `[T,18710]` logits: per timestep take the most likely
+ * CTC greedy decoding for the recognisers' `[T,18959]` logits: per timestep take the most likely
  * class, drop blanks (class 0) and collapse a class repeated across consecutive timesteps (the
  * duplicate collapse of PaddleOCR's `CTCLabelDecode`, which keeps a class that recurs after a blank).
  * A space is class `dict.size + 1` and is kept, as the upstream decoder keeps it. Pure, so it can be

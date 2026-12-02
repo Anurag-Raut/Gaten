@@ -36,6 +36,10 @@ function loadReviewStore(wk = {}) {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
+      // The on-device review outbox: an answer is queued, then drained in the background.
+      if (name === 'queueReview') return async () => ({status: 'queued', pending: 1});
+      if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
+      if (name === 'reviewOutbox') return async () => ({pending: 0, authRejected: false, lastError: null, rejected: []});
       return missing(name);
     },
   });
@@ -65,6 +69,17 @@ function loadReviewStore(wk = {}) {
         throw new Error('Unexpected import: wanikani-romaji');
       });
     }
+    if (name === './wanikani-lesson-steps') {
+      return loadTypeScript('src/rn/ui/review/wanikani-lesson-steps.ts', () => {
+        throw new Error('Unexpected import: wanikani-lesson-steps');
+      });
+    }
+    if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+    if (name === './review-session') {
+      return loadTypeScript('src/rn/ui/review/review-session.ts', () => {
+        throw new Error('Unexpected import: review-session');
+      });
+    }
     if (name === './meaning-match') {
       return loadTypeScript('src/rn/ui/review/meaning-match.ts', () => {
         throw new Error('Unexpected import: meaning-match');
@@ -76,6 +91,7 @@ function loadReviewStore(wk = {}) {
       return {getAnkiDecks: () => ({}), loadAnkiDecks: async () => {}};
     }
     if (name === '../analytics/useWaniKaniStats') return analytics;
+    if (name === '../wanikani/useLookupProgressSync') return {triggerLookupProgressSync: () => Promise.resolve(false)};
     throw new Error(`Unexpected import: ${name}`);
   });
 }
@@ -153,9 +169,9 @@ test('a meaning retry judges the edited answer on Enter and clears only the unch
   const submissions = [];
   const store = await openReviews({
     reviewQueue: async () => ({status: 'available', items: [radical(1)]}),
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   });
 
