@@ -437,3 +437,159 @@ test('useAnkiStats loads without the bridge and exposes only the refresh action'
   assert.equal(anki.ANKI_ACTIVITY_DAYS, 84);
   assert.equal(anki.ANKI_QUERIES_PER_CALL, 12);
 });
+
+// --- Next 24 hours and leeches ---------------------------------------------------------------------
+
+const HOUR = 3_600_000;
+
+function buckets(from, counts) {
+  return counts.map((count, index) => ({availableAt: from + index * HOUR, count}));
+}
+
+test('forecastHours puts the current hour first, 25 columns, with the total of the buckets', () => {
+  const start = Date.UTC(2026, 11, 2, 9);
+  const forecast = model.forecastHours(buckets(start, [12, 0, 3, ...new Array(22).fill(1)]), start + 20 * 60_000);
+
+  assert.equal(forecast.hours.length, 25);
+  assert.equal(forecast.hours[0].at, start);
+  assert.equal(forecast.hours[0].label, 'Now');
+  assert.equal(forecast.hours[0].current, true);
+  assert.equal(forecast.hours[0].count, 12);
+  assert.equal(forecast.hours[1].at, start + HOUR);
+  assert.equal(forecast.hours[1].current, false);
+  // The same 25-bucket sum Home's "due in 24 hours" figure is.
+  assert.equal(forecast.total, 12 + 0 + 3 + 22);
+  assert.equal(forecast.total, 37);
+  assert.equal(forecast.partial, false);
+  assert.equal(forecast.unknown, false);
+  assert.deepEqual(forecast.peak, {count: 12, clock: 'now'});
+  // Local clock labels come from the device's own Date, whatever the zone is.
+  const when = new Date(start + 3 * HOUR);
+  const hour12 = when.getHours() % 12 === 0 ? 12 : when.getHours() % 12;
+  const expected = when.getMinutes() === 0
+    ? `${hour12} ${when.getHours() >= 12 ? 'pm' : 'am'}`
+    : `${hour12}:${String(when.getMinutes()).padStart(2, '0')} ${when.getHours() >= 12 ? 'pm' : 'am'}`;
+  assert.equal(forecast.hours[3].label, expected);
+  assert.equal(model.forecastTotalLabel(forecast), '37 reviews');
+});
+
+test('forecastHours folds hours already past into the first column', () => {
+  const start = Date.UTC(2026, 11, 2, 9);
+  // Read at 9:00, looked at 11:10: the 9:00 and 10:00 buckets are available now, and the 11:00 one too.
+  const forecast = model.forecastHours(buckets(start, [4, 2, 1, 5, ...new Array(21).fill(0)]), start + 2 * HOUR + 600_000);
+
+  assert.equal(forecast.hours[0].at, start + 2 * HOUR);
+  assert.equal(forecast.hours[0].count, 4 + 2 + 1);
+  assert.equal(forecast.hours[1].count, 5);
+  assert.equal(forecast.hours[1].at, start + 3 * HOUR);
+});
+
+test('forecastHours never draws an hour the snapshot does not cover as zero', () => {
+  const start = Date.UTC(2026, 11, 2, 9);
+  // A snapshot read three hours ago: nothing for the last three hours of today's window.
+  const forecast = model.forecastHours(buckets(start, [2, 0, 7, ...new Array(22).fill(0)]), start + 3 * HOUR);
+
+  const known = forecast.hours.filter((hour) => hour.count != null);
+  const unknown = forecast.hours.filter((hour) => hour.count == null);
+  assert.equal(known.length + unknown.length, 25);
+  assert.equal(unknown.length, 3);
+  assert.deepEqual(unknown.map((hour) => hour.at), [start + 25 * HOUR, start + 26 * HOUR, start + 27 * HOUR]);
+  assert.equal(forecast.partial, true);
+  assert.equal(forecast.unknown, false);
+  // A bucket WaniKani answered with nothing in it is a real zero, and stays a number.
+  assert.equal(forecast.hours.find((hour) => hour.at === start + 4 * HOUR).count, 0);
+  assert.match(model.forecastTotalLabel(forecast), /^at least 9 reviews$/);
+  assert.equal(model.forecastShare(unknown[0], 7), null);
+  assert.equal(model.forecastShare(forecast.hours.find((hour) => hour.at === start + 4 * HOUR), 7), 0);
+});
+
+test('forecastHours is unknown without buckets or when none reach the current window', () => {
+  assert.equal(model.forecastHours([], 0), null);
+  assert.equal(model.forecastHours(null, 0), null);
+  assert.equal(model.forecastHours(undefined, 0), null);
+  assert.equal(model.forecastTotalLabel(null), null);
+
+  const start = Date.UTC(2026, 11, 2, 9);
+  // Every bucket is more than a day ahead of "now": nothing covers the window, and nothing is invented.
+  const ahead = model.forecastHours(buckets(start + 40 * HOUR, [3, 4]), start);
+  assert.equal(ahead.unknown, true);
+  assert.equal(ahead.hours.every((hour) => hour.count == null), true);
+  assert.equal(model.forecastTotalLabel(ahead), null);
+});
+
+test('forecastHours with nothing due is a known zero, not an empty chart', () => {
+  const start = Date.UTC(2026, 11, 2, 9);
+  const quiet = model.forecastHours(buckets(start, new Array(25).fill(0)), start);
+
+  assert.equal(quiet.total, 0);
+  assert.equal(quiet.peak, null);
+  assert.equal(quiet.unknown, false);
+  assert.equal(model.forecastTotalLabel(quiet), '0 reviews');
+  assert.equal(model.forecastShare(quiet.hours[0], 0), 0);
+  const one = model.forecastHours(buckets(start, [1, ...new Array(24).fill(0)]), start);
+  assert.equal(model.forecastTotalLabel(one), '1 review');
+});
+
+const leech = (patch) => ({
+  subjectId: 1,
+  type: 'kanji',
+  characters: '一',
+  meaning: 'One',
+  score: 2,
+  weakest: 'reading',
+  accuracy: 61.6,
+  attempts: 14,
+  ...patch,
+});
+
+test('leechList says unknown for any list the read did not make, and empty only for a real none', () => {
+  assert.deepEqual(model.leechList(null), {state: 'unknown'});
+  assert.deepEqual(model.leechList(undefined), {state: 'unknown'});
+  assert.deepEqual(model.leechList({}), {state: 'unknown'});
+  assert.deepEqual(model.leechList({leeches: null}), {state: 'unknown'});
+  assert.deepEqual(model.leechList({leeches: []}), {state: 'empty'});
+});
+
+test('leechList rows carry the glyph, the meaning, the weakest side and its accuracy', () => {
+  const list = model.leechList({
+    leeches: [
+      leech({}),
+      leech({subjectId: 2, type: 'radical', characters: null, meaning: 'Ground', weakest: 'meaning', accuracy: 40}),
+      leech({subjectId: 3, type: 'kana_vocabulary', characters: 'ねこ', meaning: null, weakest: 'meaning', accuracy: 100.4}),
+      leech({subjectId: 4, type: 'vocabulary', characters: '猫', meaning: 'Cat'}),
+      leech({subjectId: 5, type: 'mystery', characters: null, meaning: 'Odd'}),
+    ],
+  });
+
+  assert.equal(list.state, 'rows');
+  const [kanji, radical, kana, vocab, odd] = list.rows;
+  assert.deepEqual(
+    [kanji.kind, kanji.kindLabel, kanji.characters, kanji.meaning, kanji.side, kanji.sideLabel, kanji.accuracy],
+    ['kanji', 'Kanji', '一', 'One', 'reading', 'Reading', '62%']
+  );
+  // A radical with no characters is drawn, and names itself by its meaning.
+  assert.equal(radical.drawn, true);
+  assert.equal(radical.characters, null);
+  assert.equal(radical.sideLabel, 'Meaning');
+  assert.equal(radical.accuracy, '40%');
+  assert.match(radical.spoken, /Radical radical drawing, Ground\. Weakest side meaning, 40% correct over 14 answers\./);
+  // Kana vocabulary is vocabulary; an unnamed subject is a dash, not an empty string.
+  assert.equal(kana.kind, 'vocabulary');
+  assert.equal(kana.meaning, '—');
+  assert.equal(kana.accuracy, '100%');
+  assert.equal(vocab.drawn, false);
+  // A kind it does not know is still listed, and never drawn as a radical.
+  assert.equal(odd.kindLabel, 'Subject');
+  assert.equal(odd.drawn, false);
+  assert.deepEqual(list.rows.map((row) => row.key), ['1', '2', '3', '4', '5']);
+});
+
+test('the Analytics screen says "No leeches yet" only for a list the read made and found empty', () => {
+  const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
+  const occurrences = screen.split('No leeches yet').length - 1;
+  assert.equal(occurrences, 1);
+  const at = screen.indexOf('No leeches yet');
+  assert.match(screen.slice(Math.max(0, at - 160), at), /leeches\.state === "empty"/);
+  // The unknown list has its own sentence, and neither state is drawn as the other.
+  assert.match(screen, /Leeches unavailable\./);
+});

@@ -56,6 +56,7 @@ import {
   type DistributionPart,
   type SourceTone,
 } from "./ink";
+import {ForecastChart, LeechList} from "./wanikani-charts";
 import {
   AccuracyArt,
   AnkiConnectionArt,
@@ -71,8 +72,11 @@ import {
   collectionTotal,
   daysOnLevel,
   daysOnLevelLabel,
+  forecastHours,
+  forecastTotalLabel,
   formatCount,
   heatmap,
+  leechList,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
@@ -598,6 +602,13 @@ export function AnalyticsScreen({
     subjectShares.set(subject.key, subject.total > 0 ? subject.correct / subject.total : null);
   }
 
+  // --- Next 24 hours and leeches ---------------------------------------------
+  // Both read the snapshot only. An hour the snapshot does not cover is unknown, never zero, and a
+  // leech list the read could not make is unavailable, never "none": see `model.ts`.
+  const forecast = wkData != null ? forecastHours(wkData.forecast, now) : null;
+  const forecastTotal = forecastTotalLabel(forecast);
+  const leeches = wkData != null ? leechList(recall) : null;
+
   // --- Level progress -------------------------------------------------------
   const history = wkData?.levelHistory ?? null;
   const level = wkData?.level ?? null;
@@ -747,6 +758,55 @@ export function AnalyticsScreen({
                 )}
               </View>
             </View>
+          )}
+        </AnalyticsSection>
+
+        {/* Next 24 hours — the hourly forecast WaniKani's summary answers, the current hour first and
+            everything already available folded into it. The total sits in the header; an hour the
+            last read does not cover is an outlined box, never a zero. */}
+        <AnalyticsSection
+          title="Next 24 hours"
+          meta={forecastTotal != null ? `${forecastTotal} · WaniKani` : "WaniKani"}
+        >
+          {wkData == null ? (
+            <AnalyticsEmpty
+              art={StudyActivityArt}
+              message={downstreamMessage(wkState, "Your review forecast will appear here.")}
+            />
+          ) : forecast == null || forecast.unknown ? (
+            <InlineUnavailable>Forecast unavailable.</InlineUnavailable>
+          ) : (
+            <>
+              <ForecastChart forecast={forecast} entrance={wkEntrance} />
+              <Note>
+                {forecast.peak == null
+                  ? "Nothing is due in the next 24 hours."
+                  : `Busiest ${forecast.peak.clock === "now" ? "right now" : `at ${forecast.peak.clock}`} · ${formatCount(forecast.peak.count)}`}
+                {forecast.partial ? " Outlined hours are not in the last read." : ""}
+                {wanikani.stale ? " From an earlier read." : ""}
+              </Note>
+            </>
+          )}
+        </AnalyticsSection>
+
+        {/* Leeches — the subjects the account keeps getting wrong, worst first: wrong answers over
+            the current streak, scored per side, with burned and hidden subjects left out. Rows are
+            read-only: Analytics has no page to push a subject onto. */}
+        <AnalyticsSection title="Leeches" meta="WaniKani">
+          {wkData == null || leeches == null ? (
+            <AnalyticsEmpty
+              art={AccuracyArt}
+              message={downstreamMessage(wkState, "Your leeches will appear here.")}
+            />
+          ) : leeches.state === "unknown" ? (
+            <InlineUnavailable>Leeches unavailable.</InlineUnavailable>
+          ) : leeches.state === "empty" ? (
+            <Note>No leeches yet. Subjects you keep missing will be listed here.</Note>
+          ) : (
+            <>
+              <LeechList rows={leeches.rows} />
+              <Note>Ranked by wrong answers against the current streak. Burned subjects are left out.</Note>
+            </>
           )}
         </AnalyticsSection>
 
