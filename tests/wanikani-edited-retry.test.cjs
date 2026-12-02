@@ -36,6 +36,10 @@ function loadReviewStore(wk = {}) {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
+      // The on-device review outbox: an answer is queued, then drained in the background.
+      if (name === 'queueReview') return async () => ({status: 'queued', pending: 1});
+      if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
+      if (name === 'reviewOutbox') return async () => ({pending: 0, authRejected: false, lastError: null, rejected: []});
       return missing(name);
     },
   });
@@ -164,9 +168,9 @@ test('a meaning retry judges the edited answer on Enter and clears only the unch
   const submissions = [];
   const store = await openReviews({
     reviewQueue: async () => ({status: 'available', items: [radical(1)]}),
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   });
 

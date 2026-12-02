@@ -34,6 +34,10 @@ function loadReviewStore(wk = {}) {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
+      // The on-device review outbox: an answer is queued, then drained in the background.
+      if (name === 'queueReview') return async () => ({status: 'queued', pending: 1});
+      if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
+      if (name === 'reviewOutbox') return async () => ({pending: 0, authRejected: false, lastError: null, rejected: []});
       return missing(name);
     },
   });
@@ -285,9 +289,9 @@ test('a correct answer stops with the answer on screen until the reader continue
   const submissions = [];
   const store = await openReviews({
     reviewQueue: async () => ({status: 'available', items: [radical(1)]}),
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   });
 
@@ -318,9 +322,9 @@ test('a subject’s meaning and reading are asked apart and its meaning miss sti
   const store = await openReviewsWithLead({
     reviewQueue: async () => ({status: 'available', items}),
     readingAnswer: async (typed) => typed,
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   }, () => 0.9);
 
@@ -365,9 +369,9 @@ test('a queue that draws a reading first asks it first and keeps the subject for
   const store = await openReviewsWithLead({
     reviewQueue: async () => ({status: 'available', items: [item(1), item(2)]}),
     readingAnswer: async (typed) => typed,
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   }, () => 0.1);
 
