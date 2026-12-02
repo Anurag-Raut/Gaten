@@ -456,6 +456,7 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
     if (name === '../../native/GatenWaniKani') return wk;
     if (name === '../anki/useAnkiDecks') return ankiDecks;
     if (name === '../analytics/useWaniKaniStats') return waniKaniStats;
+    if (name === '../wanikani/useLookupProgressSync') return {triggerLookupProgressSync: () => Promise.resolve(false)};
     throw new Error(`Unexpected import: ${name}`);
   });
   return {reviewStore, waniKaniStats, ankiDecks};

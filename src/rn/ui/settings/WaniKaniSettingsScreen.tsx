@@ -31,6 +31,8 @@ import {reloadKanjiReferenceSource} from "../kanjiReference";
 import {reviewStore} from "../review/review-store";
 import {ScreenHeader} from "../ScreenHeader";
 import {resetWaniKaniStats} from "../analytics/useWaniKaniStats";
+import {notifyLookupProgressChanged} from "../wanikani/lookupProgressEvents";
+import {triggerLookupProgressSync} from "../wanikani/useLookupProgressSync";
 import {FieldLabel, SettingsGroup, SwitchRow, TextField} from "./settings-components";
 import {PressableScale} from "../PressableScale";
 import {SESSION_SIZES, sessionSizeLabel} from "../review/review-session";
@@ -177,7 +179,13 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
   const changeLookupProgress = useCallback((enabled: boolean) => {
     setLookupProgress(enabled);
     void GatenWaniKani.setLookupProgressEnabled(enabled)
-      .then(setLookupProgress)
+      .then((stored) => {
+        setLookupProgress(stored);
+        notifyLookupProgressChanged();
+        if (stored) {
+          void triggerLookupProgressSync();
+        }
+      })
       .catch(() => setLookupProgress(!enabled));
   }, []);
 
@@ -321,6 +329,7 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setAnswer(result);
           // A device that never chose follows the connection, so the reference moves with it.
           void reloadKanjiReferenceSource();
+          if (configured && result.status === "connected") void triggerLookupProgressSync();
           if (!configured) reviewStore.resetWaniKaniAccount();
         });
       })
@@ -341,6 +350,7 @@ export function WaniKaniSettingsScreen({onClose}: {onClose: () => void}) {
           setConnected(configured);
           setAnswer(result);
           void reloadKanjiReferenceSource();
+          if (configured && result.status === "connected") void triggerLookupProgressSync();
           if (!configured) reviewStore.resetWaniKaniAccount();
         });
       })

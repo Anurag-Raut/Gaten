@@ -69,7 +69,9 @@ import {
 } from "./illustrations";
 import {
   accuracyOf,
+  activeDaysCaption,
   activeStages,
+  activityCountCaption,
   averageLevelDays,
   collectionTotal,
   daysOnLevel,
@@ -876,18 +878,18 @@ export function AnalyticsScreen({
                 left={{
                   value: formatCount(grid.activeDays),
                   count: {value: grid.activeDays, decimals: 0},
-                  caption: "active days",
+                  caption: activeDaysCaption(grid.activeDays),
                   muted: grid.activeDays == null,
                   hero: false,
                 }}
                 right={{
                   value: formatCount(grid.cards),
                   count: {value: grid.cards, decimals: 0},
-                  caption: grid.unit,
+                  caption: activityCountCaption(grid.unit, grid.cards),
                   muted: grid.cards == null,
                   hero: false,
                 }}
-                entrance={ankiEntrance}
+                entrance={activitySource === "wanikani" ? wkEntrance : ankiEntrance}
               />
               <Heatmap
                 columns={grid.columns}

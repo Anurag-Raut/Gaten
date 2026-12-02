@@ -153,6 +153,102 @@ test('a streak the ledger carries today counts as running', () => {
   assert.equal(week.completedToday, 2);
 });
 
+test('Anki missing with WaniKani ledger activity yields a WaniKani-only streak > 0', () => {
+  const answer = ledger([
+    {date: key(2), count: 4},
+    {date: key(1), count: 2},
+    {date: key(0), count: 3},
+  ]);
+  const week = streak.resolveHomeStreak({
+    ankiUnavailable: true,
+    daily: null,
+    dailyError: 'ANKI_NOT_INSTALLED',
+    waniKaniConnected: true,
+    waniKaniLoading: false,
+    ledger: answer,
+    now,
+  });
+  assert.equal(week.status, 'ready');
+  assert.equal(week.days, 3);
+  assert.equal(week.completedToday, 3);
+  assert.equal(week.includesAnki, false);
+  assert.equal(week.includesWaniKani, true);
+  assert.equal(week.weekdays.find((d) => d.daysAgo === 0).active, true);
+  assert.equal(week.weekdays.find((d) => d.daysAgo === 1).active, true);
+  assert.match(streak.streakBannerLabel(week), /WaniKani reviews Gaten sent/);
+  assert.doesNotMatch(streak.streakBannerLabel(week), /Anki study days/);
+  assert.equal(streak.streakWeekdaySourcePrefix(week), 'WaniKani ');
+
+  // Connected with empty ledger is still ready at 0 days (not unavailable).
+  const emptyWeek = streak.resolveHomeStreak({
+    ankiUnavailable: true,
+    daily: null,
+    dailyError: null,
+    waniKaniConnected: true,
+    waniKaniLoading: false,
+    ledger: ledger([]),
+    now,
+  });
+  assert.equal(emptyWeek.status, 'ready');
+  assert.equal(emptyWeek.days, 0);
+  assert.equal(emptyWeek.includesAnki, false);
+  assert.equal(emptyWeek.includesWaniKani, true);
+});
+
+test('both Anki and WaniKani missing yields unavailable', () => {
+  const week = streak.resolveHomeStreak({
+    ankiUnavailable: true,
+    daily: null,
+    dailyError: 'AnkiDroid not installed',
+    waniKaniConnected: false,
+    waniKaniLoading: false,
+    ledger: null,
+    now,
+  });
+  assert.equal(week.status, 'unavailable');
+  assert.equal(week.days, null);
+  assert.equal(week.includesAnki, false);
+  assert.equal(week.includesWaniKani, false);
+  assert.match(streak.streakBannerLabel(week), /Connect Anki or WaniKani/);
+});
+
+test('both Anki and WaniKani present unions study days and names both sources', () => {
+  const answer = ledger([{date: key(3), count: 1}, {date: key(1), count: 5}]);
+  const week = streak.resolveHomeStreak({
+    ankiUnavailable: false,
+    daily: days(2, 0, 3, 0, 1, 1, 1),
+    dailyError: null,
+    waniKaniConnected: true,
+    waniKaniLoading: false,
+    ledger: answer,
+    now,
+  });
+  assert.equal(week.status, 'ready');
+  assert.equal(week.days, 7);
+  assert.equal(week.includesAnki, true);
+  assert.equal(week.includesWaniKani, true);
+  assert.match(streak.streakBannerLabel(week), /Anki or the WaniKani reviews Gaten sent/);
+  assert.equal(streak.streakWeekdaySourcePrefix(week), '');
+});
+
+test('Anki-only present ignores disconnected ledger and names only Anki', () => {
+  const week = streak.resolveHomeStreak({
+    ankiUnavailable: false,
+    daily: days(1, 2, 0, 0, 0, 0, 0),
+    dailyError: null,
+    waniKaniConnected: false,
+    waniKaniLoading: false,
+    ledger: ledger([{date: key(2), count: 9}]),
+    now,
+  });
+  assert.equal(week.status, 'ready');
+  assert.equal(week.days, 2);
+  assert.equal(week.includesAnki, true);
+  assert.equal(week.includesWaniKani, false);
+  assert.match(streak.streakBannerLabel(week), /Anki study days/);
+  assert.equal(streak.streakWeekdaySourcePrefix(week), 'Anki ');
+});
+
 // --------------------------------------------------------------------------------------- leeches
 
 test('kanji and radical leech rows open a reference page; vocabulary rows stay plain', () => {

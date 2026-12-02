@@ -71,6 +71,7 @@ function loadReviewStore(wk = {}) {
     if (name === '../../native/GatenWaniKani') return waniKani;
     if (name === '../anki/useAnkiDecks') return {getAnkiDecks: () => ({}), loadAnkiDecks: async () => {}};
     if (name === '../analytics/useWaniKaniStats') return analytics;
+    if (name === '../wanikani/useLookupProgressSync') return {triggerLookupProgressSync: () => Promise.resolve(false)};
     throw new Error(`Unexpected import: ${name}`);
   });
 }

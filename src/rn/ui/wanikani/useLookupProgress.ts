@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useState} from "react";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
+import {subscribeLookupProgressChanged} from "./lookupProgressEvents";
 import {
   requestKey,
   type LookupProgressAnswer,
@@ -26,6 +27,13 @@ const EMPTY: LookupProgressState = {enabled: false, syncedAt: null, items: NOTHI
 export function useLookupProgress(requests: LookupProgressRequest[]): LookupProgressState {
   const key = useMemo(() => requests.map(requestKey).join("\n"), [requests]);
   const [state, setState] = useState<LookupProgressState>(EMPTY);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    return subscribeLookupProgressChanged(() => {
+      setRevision((current) => current + 1);
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,7 +60,7 @@ export function useLookupProgress(requests: LookupProgressRequest[]): LookupProg
     return () => {
       cancelled = true;
     };
-  }, [key]);
+  }, [key, revision]);
 
   return state;
 }

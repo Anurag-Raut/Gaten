@@ -20,6 +20,7 @@ import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
 import type {SearchResult} from "../../native/GatenDict";
 import type {HomeDashboardData} from "./useHomeDashboard";
+import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
 import {
   AnkiServiceMark,
   EmptyRecentArtwork,
@@ -103,11 +104,7 @@ function StreakBanner({
         </View>
         <View style={styles.streakCopy}>
           <Text
-            accessibilityLabel={
-              streak.includesWaniKani
-                ? "Daily streak. A day counts when Anki or the WaniKani reviews Gaten sent show activity. Anki study days follow your collection's rollover."
-                : "Daily streak. Anki study days follow your collection's rollover."
-            }
+            accessibilityLabel={streakBannerLabel(streak)}
             style={[typeScale.titleMedium, styles.streakTitle, {color: ink}]}
           >
             Daily streak
@@ -115,7 +112,7 @@ function StreakBanner({
         </View>
         <View style={styles.streakTotal}>
           <Text style={[typeScale.titleMedium, {color: colors.accent}]}>{streakDaysLabel}</Text>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[typeScale.bodySmall, styles.streakTotalLabel, {color: muted}]}>days</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[typeScale.bodySmall, styles.streakTotalLabel, {color: muted}]}>{streak.days === 1 ? "day" : "days"}</Text>
         </View>
       </View>
       <View style={styles.weekRow}>
@@ -149,7 +146,7 @@ function StreakBanner({
           <View
             key={day.key}
             accessible
-            accessibilityLabel={`Anki ${day.label}: ${status}${day.today ? ", today" : ""}`}
+            accessibilityLabel={`${streakWeekdaySourcePrefix(streak)}${day.label}: ${status}${day.today ? ", today" : ""}`}
             style={styles.weekDay}
           >
             <StreakDayMark state={state === "unknown" ? "empty" : state} size={29} />

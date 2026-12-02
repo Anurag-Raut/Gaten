@@ -79,6 +79,7 @@ import {
 import type {WaniKaniConnectOutcome} from "../review/review-store";
 import {FAILURE_LABELS} from "../settings/WaniKaniSettingsScreen";
 import {TextField, useLookupModeRequest} from "../settings/settings-components";
+import {triggerLookupProgressSync} from "../wanikani/useLookupProgressSync";
 import {useTheme} from "../theme";
 import {
   CONTENT_COLUMN,
@@ -2487,6 +2488,7 @@ async function connectWaniKani(token: string): Promise<WaniKaniConnectOutcome> {
     if (result.status === "invalidToken") {
       return {status: "invalidToken"};
     }
+    void triggerLookupProgressSync();
     return {status: "connected"};
   } catch (error) {
     return {status: "failed", failure: waniKaniFailureOf(error)};

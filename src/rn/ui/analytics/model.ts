@@ -202,6 +202,22 @@ function dayBefore(now: number, daysAgo: number): Date {
   return day;
 }
 
+/** What a grid counts: Anki's distinct cards, or the reviews Gaten itself sent to WaniKani. */
+export type ActivityUnit = "cards" | "reviews";
+
+/** Caption for the Study activity active-days figure, singular for 1 and plural otherwise. */
+export function activeDaysCaption(activeDays: number | null): string {
+  return activeDays === 1 ? "active day" : "active days";
+}
+
+/** Caption for the Study activity total-count figure, singular for 1 and plural otherwise. */
+export function activityCountCaption(unit: ActivityUnit, count: number | null): string {
+  if (unit === "reviews") {
+    return count === 1 ? "review" : "reviews";
+  }
+  return count === 1 ? "card" : "cards";
+}
+
 /**
  * The sentence a screen reader reads for one cell: the local date the cell sits on, then what the
  * day held. An answered zero and a day the source would not answer are different facts, so they get
@@ -212,11 +228,8 @@ function spokenFor(day: Date, cards: number | null, unit: ActivityUnit): string 
   if (cards == null) {
     return `${date}, Activity unknown`;
   }
-  return cards === 0 ? `${date}, No ${unit}` : `${date}, ${cards} ${unit}`;
+  return cards === 0 ? `${date}, No ${unit}` : `${date}, ${cards} ${activityCountCaption(unit, cards)}`;
 }
-
-/** What a grid counts: Anki's distinct cards, or the reviews Gaten itself sent to WaniKani. */
-export type ActivityUnit = "cards" | "reviews";
 
 /** The local date one cell sits on, in the grid's own short form ("Mon 5 Jan"). */
 function dateFor(day: Date): string {

@@ -593,3 +593,33 @@ test('the Analytics screen says "No leeches yet" only for a list the read made a
   // The unknown list has its own sentence, and neither state is drawn as the other.
   assert.match(screen, /Leeches unavailable\./);
 });
+
+test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural captions honestly', () => {
+  assert.equal(model.activeDaysCaption(0), 'active days');
+  assert.equal(model.activeDaysCaption(1), 'active day');
+  assert.equal(model.activeDaysCaption(2), 'active days');
+  assert.equal(model.activeDaysCaption(null), 'active days');
+
+  assert.equal(model.activityCountCaption('reviews', 0), 'reviews');
+  assert.equal(model.activityCountCaption('reviews', 1), 'review');
+  assert.equal(model.activityCountCaption('reviews', 2), 'reviews');
+  assert.equal(model.activityCountCaption('cards', 1), 'card');
+  assert.equal(model.activityCountCaption('cards', 2), 'cards');
+
+  const single = model.heatmap([{daysAgo: 0, cards: 1}], NOW, 'reviews');
+  assert.equal(single.activeDays, 1);
+  assert.equal(single.cards, 1);
+  assert.match(single.columns.flat().find(Boolean).spoken, /, 1 review$/);
+
+  const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
+  assert.match(screen, /entrance=\{activitySource === "wanikani" \? wkEntrance : ankiEntrance\}/);
+  assert.match(screen, /caption: activeDaysCaption\(grid\.activeDays\)/);
+  assert.match(screen, /caption: activityCountCaption\(grid\.unit, grid\.cards\)/);
+
+  const ink = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/ink.tsx'), 'utf8');
+  assert.match(ink, /initialAnimatedDisplay\(value, count, entrance\.value, reducedMotion\)/);
+  // Regression guard: reducedMotion or completed entrance updates display before checking focused.
+  const effectSlice = ink.slice(ink.indexOf('export function AnimatedValueText'), ink.indexOf('export function AnalyticsSection'));
+  assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1)') < effectSlice.indexOf('if (!focused)'));
+});
+

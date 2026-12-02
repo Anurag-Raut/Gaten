@@ -43,8 +43,26 @@ export interface HomeStreakState {
   /** Cards reviewed today in Anki plus reviews Gaten sent to WaniKani today. */
   completedToday: number | null;
   error: string | null;
+  /** True when Anki's study-day counts were part of this streak. */
+  includesAnki: boolean;
   /** True when WaniKani's ledger was part of this streak. */
   includesWaniKani: boolean;
+}
+
+export interface HomeStreakInput {
+  /** True when AnkiDroid is missing, unpermitted, not set up, or failed to answer. */
+  ankiUnavailable: boolean;
+  /** The seven study-day counts read from AnkiDroid, or null when unread/unavailable. */
+  daily: Array<number | null> | null;
+  /** Error message if reading AnkiDroid's study days failed. */
+  dailyError: string | null;
+  /** True when WaniKani is connected (ready or refreshing). */
+  waniKaniConnected: boolean;
+  /** True while WaniKani's connection status is still being checked. */
+  waniKaniLoading: boolean;
+  /** The local WaniKani review ledger, or null if disconnected or still loading. */
+  ledger: WaniKaniLedgerSummary | null;
+  now?: number;
 }
 
 /**
@@ -69,24 +87,13 @@ function localDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Turns Anki's current-to-older study-day counts, and the WaniKani ledger when there is one, into the
- * current calendar week and a bounded streak.
- */
-export function makeStreak(
-  anki: Array<number | null>,
-  ledger: WaniKaniLedgerSummary | null = null,
-  now: number = Date.now()
-): HomeStreakState {
-  const wanikani = ledger == null ? null : ledgerActivity(ledger, now, STUDY_DAYS).activity;
-  const daily = anki.map((count, daysAgo) => combineDay(count, wanikani?.[daysAgo]?.cards ?? null));
-  const todayCount = daily[0] ?? null;
+function buildWeekdays(daily: Array<number | null>, now: number): HomeWeekday[] {
   const today = new Date(now);
   const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const daysSinceMonday = (todayDate.getDay() + 6) % 7;
   const monday = new Date(todayDate);
   monday.setDate(monday.getDate() - daysSinceMonday);
-  const weekdays = Array.from({length: 7}, (_, index): HomeWeekday => {
+  return Array.from({length: 7}, (_, index): HomeWeekday => {
     const date = new Date(monday);
     date.setDate(monday.getDate() + index);
     const daysAgo = Math.round((todayDate.getTime() - date.getTime()) / 86_400_000);
@@ -100,7 +107,64 @@ export function makeStreak(
       today: daysAgo === 0,
     };
   });
+}
+
+/**
+ * Turns Anki's current-to-older study-day counts, and the WaniKani ledger when there is one, into the
+ * current calendar week and a bounded streak. When Anki is absent (`null`), computes a WaniKani-only
+ * streak from the ledger if connected, or returns `unavailable` when neither source exists.
+ */
+export function makeStreak(
+  anki: Array<number | null> | null,
+  ledger: WaniKaniLedgerSummary | null = null,
+  now: number = Date.now()
+): HomeStreakState {
+  const wanikani = ledger == null ? null : ledgerActivity(ledger, now, STUDY_DAYS).activity;
+  const includesAnki = anki != null;
   const includesWaniKani = ledger != null;
+
+  if (anki == null) {
+    if (wanikani == null) {
+      return {
+        status: "unavailable",
+        days: null,
+        atLeastSevenDays: false,
+        capped: false,
+        weekdays: buildWeekdays([], now),
+        completedToday: null,
+        error: "Connect Anki or WaniKani to track study days",
+        includesAnki: false,
+        includesWaniKani: false,
+      };
+    }
+    const daily = Array.from({length: STUDY_DAYS}, (_, daysAgo) => wanikani[daysAgo]?.cards ?? null);
+    const todayCount = daily[0] ?? null;
+    const weekdays = buildWeekdays(daily, now);
+    // A WaniKani-only streak starts on today if studied today, or continues from yesterday while
+    // today has no reviews yet. Days before the first ledger entry are null (unknown) and stop it.
+    let index = (todayCount ?? 0) > 0 ? 0 : 1;
+    let days = 0;
+    while (index < daily.length && (daily[index] ?? 0) > 0) {
+      days += 1;
+      index += 1;
+    }
+    const capped = days > 0 && index === daily.length;
+    return {
+      status: "ready",
+      days,
+      atLeastSevenDays: days >= 7,
+      capped,
+      weekdays,
+      completedToday: todayCount,
+      error: null,
+      includesAnki: false,
+      includesWaniKani: true,
+    };
+  }
+
+  const daily = anki.map((count, daysAgo) => combineDay(count, wanikani?.[daysAgo]?.cards ?? null));
+  const todayCount = daily[0] ?? null;
+  const weekdays = buildWeekdays(daily, now);
   const completeWeek = daily.filter((count): count is number => count != null);
   if (daily.length !== STUDY_DAYS || completeWeek.length !== STUDY_DAYS) {
     return {
@@ -111,6 +175,7 @@ export function makeStreak(
       weekdays,
       completedToday: todayCount,
       error: "Anki could not answer all seven study-day counts",
+      includesAnki: true,
       includesWaniKani,
     };
   }
@@ -131,6 +196,94 @@ export function makeStreak(
     weekdays,
     completedToday: todayCount,
     error: null,
+    includesAnki: true,
     includesWaniKani,
   };
+}
+
+/**
+ * Resolves Home's daily streak from whichever study sources are available: Anki-only, WaniKani-only,
+ * the union of both, loading while waiting on an unread source, or unavailable when neither exists.
+ */
+export function resolveHomeStreak(input: HomeStreakInput): HomeStreakState {
+  const now = input.now ?? Date.now();
+  const ledger = input.waniKaniConnected ? input.ledger : null;
+
+  if (!input.ankiUnavailable && input.daily != null) {
+    const week = makeStreak(input.daily, ledger, now);
+    return input.dailyError == null ? week : {...week, error: input.dailyError};
+  }
+
+  if (input.ankiUnavailable || input.dailyError != null) {
+    if (input.waniKaniConnected) {
+      if (ledger == null) {
+        return {
+          status: "loading",
+          days: null,
+          atLeastSevenDays: false,
+          capped: false,
+          weekdays: [],
+          completedToday: null,
+          error: null,
+          includesAnki: false,
+          includesWaniKani: false,
+        };
+      }
+      return makeStreak(null, ledger, now);
+    }
+    if (input.waniKaniLoading) {
+      return {
+        status: "loading",
+        days: null,
+        atLeastSevenDays: false,
+        capped: false,
+        weekdays: [],
+        completedToday: null,
+        error: null,
+        includesAnki: false,
+        includesWaniKani: false,
+      };
+    }
+    const unavailable = makeStreak(null, null, now);
+    return {...unavailable, error: input.dailyError ?? unavailable.error};
+  }
+
+  return {
+    status: "loading",
+    days: null,
+    atLeastSevenDays: false,
+    capped: false,
+    weekdays: [],
+    completedToday: null,
+    error: null,
+    includesAnki: false,
+    includesWaniKani: false,
+  };
+}
+
+/** Honest-state accessibility description naming which sources contribute to the streak. */
+export function streakBannerLabel(streak: Pick<HomeStreakState, "status" | "includesAnki" | "includesWaniKani">): string {
+  if (streak.includesAnki && streak.includesWaniKani) {
+    return "Daily streak. A day counts when Anki or the WaniKani reviews Gaten sent show activity. Anki study days follow your collection's rollover.";
+  }
+  if (streak.includesWaniKani) {
+    return "Daily streak. A day counts when the WaniKani reviews Gaten sent show activity.";
+  }
+  if (streak.includesAnki) {
+    return "Daily streak. Anki study days follow your collection's rollover.";
+  }
+  if (streak.status === "loading") {
+    return "Daily streak.";
+  }
+  return "Daily streak. Connect Anki or WaniKani to track study days.";
+}
+
+/** Source prefix for a weekday accessibility label so only the active source(s) are named. */
+export function streakWeekdaySourcePrefix(
+  streak: Pick<HomeStreakState, "includesAnki" | "includesWaniKani">
+): string {
+  if (streak.includesAnki && streak.includesWaniKani) return "";
+  if (streak.includesWaniKani) return "WaniKani ";
+  if (streak.includesAnki) return "Anki ";
+  return "";
 }

@@ -16,7 +16,7 @@ import {loadAnkiDecks, useAnkiDecks, type AnkiDecksState} from "../anki/useAnkiD
 import {useWaniKaniStats} from "../analytics/useWaniKaniStats";
 import {primeRecentLookupHits} from "../search/searchStore";
 import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
-import {STUDY_DAYS, makeStreak, type HomeStreakState} from "./streak";
+import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
 
 export type {HomeStreakState, HomeWeekday} from "./streak";
 
@@ -98,6 +98,7 @@ const EMPTY_STREAK: HomeStreakState = {
   weekdays: [],
   completedToday: null,
   error: null,
+  includesAnki: false,
   includesWaniKani: false,
 };
 
@@ -276,21 +277,17 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const waniKaniConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
   const ledger = useWaniKaniLedger(waniKaniConnected, focused);
   const anki = ankiCard(decks, daily?.[0] ?? null);
-  const accessLost =
+  const ankiUnavailable =
     decks.status === "unavailable" &&
     (decks.failure === "NOT_INSTALLED" || decks.failure === "PERMISSION" || decks.failure === "NOT_SET_UP");
-  let streak: HomeStreakState;
-  if (accessLost) {
-    // AnkiDroid is gone or unreadable: the week drawn from it is not one we can still claim.
-    streak = {...EMPTY_STREAK, status: "unavailable", error: dailyError ?? "Anki could not be read"};
-  } else if (daily == null) {
-    streak = {...EMPTY_STREAK, status: dailyError == null ? "loading" : "unavailable", error: dailyError};
-  } else {
-    // A day counts as studied if Anki or the WaniKani ledger has activity. The ledger is only read
-    // while WaniKani is connected, so without it this is exactly the Anki-only streak.
-    const week = makeStreak(daily, waniKaniConnected ? ledger : null);
-    streak = dailyError == null ? week : {...week, error: dailyError};
-  }
+  const streak = resolveHomeStreak({
+    ankiUnavailable,
+    daily,
+    dailyError,
+    waniKaniConnected,
+    waniKaniLoading: waniKaniStats.status === "loading",
+    ledger,
+  });
 
   let waniKani: HomeWaniKaniState;
   switch (waniKaniStats.status) {

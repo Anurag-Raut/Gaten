@@ -48,6 +48,7 @@ const stubs = {
     loadWaniKaniStats: async () => {},
     resetWaniKaniStats: () => {},
   },
+  '../wanikani/useLookupProgressSync': {triggerLookupProgressSync: () => Promise.resolve(false)},
 };
 
 const {shouldConfirmLeaving} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {

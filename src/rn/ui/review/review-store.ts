@@ -44,6 +44,7 @@ import {
   loadWaniKaniStats,
   resetWaniKaniStats,
 } from "../analytics/useWaniKaniStats";
+import {triggerLookupProgressSync} from "../wanikani/useLookupProgressSync";
 import type {
   AnkiCardResult,
   AnkiDeckResult,
@@ -1396,6 +1397,9 @@ class ReviewStore {
   private async finishWaniKani(sessionFinished = false): Promise<void> {
     this.pausedReview = null;
     await this.enterWaniKaniHome({force: true, sessionFinished});
+    if (sessionFinished) {
+      void triggerLookupProgressSync();
+    }
   }
 
   /**
@@ -1563,6 +1567,7 @@ class ReviewStore {
       this.resetWaniKaniAccount();
       resetWaniKaniStats();
       await this.enterWaniKaniHome({force: true});
+      void triggerLookupProgressSync();
       return { status: "connected" };
     } catch (error) {
       return { status: "failed", failure: waniKaniFailureOf(error) };
@@ -2014,8 +2019,11 @@ class ReviewStore {
       this.pausedReview = null;
       if (visible) {
         void this.finishWaniKani(true);
-      } else if (this.state.step.kind === "wkHome") {
-        this.set({step: this.hubStep()});
+      } else {
+        if (this.state.step.kind === "wkHome") {
+          this.set({step: this.hubStep()});
+        }
+        void triggerLookupProgressSync();
       }
       return;
     }
@@ -2272,6 +2280,7 @@ class ReviewStore {
       } else if (this.state.step.kind === "wkHome") {
         this.set({step: this.hubStep()});
       }
+      void triggerLookupProgressSync();
       return;
     }
     this.replacePausedLesson(session, {
