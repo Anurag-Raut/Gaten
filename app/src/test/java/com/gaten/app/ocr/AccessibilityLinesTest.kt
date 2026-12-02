@@ -1,0 +1,211 @@
+/*
+ * Gaten
+ * Copyright (C) 2026 Anurag Raut
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.gaten.app.ocr
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AccessibilityLinesTest {
+
+    /** One 40x60 box per character along a row starting at ([left], [top]). */
+    private fun row(count: Int, left: Int, top: Int, cell: Int = 40, height: Int = 60): List<Box> =
+        List(count) { Box(left + it * cell, top, left + (it + 1) * cell, top + height) }
+
+    private fun node(text: String, rects: List<Box?>?, bounds: Box = Box(0, 0, 1000, 1000)) =
+        A11yTextNode(text, bounds, rects)
+
+    @Test
+    fun aWrappedNodeSplitsIntoOneLinePerVisualRow() {
+        val rects = row(4, 100, 200) + row(3, 100, 260)
+        val lines = AccessibilityLines.linesFor(node("躾ける犬が走る", rects))
+        assertEquals(listOf("躾ける犬", "が走る"), lines.map { it.text })
+        assertEquals(Box(100, 200, 260, 260), lines[0].bounds)
+        assertEquals(Box(100, 260, 220, 320), lines[1].bounds)
+        assertEquals(rects.subList(0, 4), lines[0].charBoxes)
+        assertTrue(lines.all { it.source == LineSource.ACCESSIBILITY && !it.vertical })
+        assertTrue(lines.all { it.charBoxes.size == it.text.length })
+    }
+
+    @Test
+    fun aWrapWithOverlappingLineBoxesStillBreaksWhereTheTextJumpsBack() {
+        // Line boxes taller than the line pitch overlap vertically; the jump back to the left edge is the wrap.
+        val rects = row(3, 100, 200, height = 90) + row(3, 100, 230, height = 90)
+        val lines = AccessibilityLines.linesFor(node("犬が走る猫が", rects))
+        assertEquals(listOf("犬が走", "る猫が"), lines.map { it.text })
+    }
+
+    @Test
+    fun aNewlineEndsALineAndIsNotPartOfAny() {
+        val rects = row(2, 0, 0) + listOf(null) + row(2, 0, 100)
+        val lines = AccessibilityLines.linesFor(node("犬猫\n犬猫", rects))
+        assertEquals(listOf("犬猫", "犬猫"), lines.map { it.text })
+    }
+
+    @Test
+    fun offScreenCharactersEndTheLineAndAreNeverSelectable() {
+        val rects = listOf(Box(0, 0, 40, 60), Box(40, 0, 80, 60), null, null, Box(0, 0, 40, 60))
+        val lines = AccessibilityLines.linesFor(node("犬猫の走る", rects))
+        assertEquals(listOf("犬猫", "る"), lines.map { it.text })
+    }
+
+    @Test
+    fun spacesInsideALineKeepTheTextExactEvenWithNoRectangle() {
+        val rects = listOf(Box(0, 0, 40, 60), null, Box(40, 0, 80, 60))
+        val line = AccessibilityLines.linesFor(node("犬 猫", rects)).single()
+        assertEquals("犬 猫", line.text)
+        assertEquals(3, line.charBoxes.size)
+        assertEquals(0, line.charBoxes[1].width)
+    }
+
+    @Test
+    fun leadingAndTrailingWhitespaceIsTrimmedWithItsBoxes() {
+        val rects = row(5, 0, 0)
+        val line = AccessibilityLines.linesFor(node("  犬猫 ", rects)).single()
+        assertEquals("犬猫", line.text)
+        assertEquals(rects.subList(2, 4), line.charBoxes)
+        assertEquals(Box(80, 0, 160, 60), line.bounds)
+    }
+
+    @Test
+    fun aColumnOfTategakiTextIsOneVerticalLine() {
+        val rects = List(3) { Box(500, 100 + it * 40, 540, 100 + (it + 1) * 40) } +
+            List(2) { Box(460, 100 + it * 40, 500, 100 + (it + 1) * 40) }
+        val lines = AccessibilityLines.linesFor(node("縦書きの本", rects))
+        assertEquals(listOf("縦書き", "の本"), lines.map { it.text })
+        assertTrue(lines.all { it.vertical })
+    }
+
+    @Test
+    fun withoutRectanglesTheNodeBoxIsCutEvenlyAndEveryLineStaysExact() {
+        val bounds = Box(100, 100, 500, 160)
+        val line = AccessibilityLines.linesFor(node("躾ける", null, bounds)).single()
+        assertEquals("躾ける", line.text)
+        assertEquals(bounds, line.bounds)
+        assertEquals(interpolateCharBoxes("躾ける", bounds, false), line.charBoxes)
+        assertEquals(LineSource.ACCESSIBILITY, line.source)
+    }
+
+    @Test
+    fun withoutRectanglesNewlinesShareTheNodeBoxTopToBottom() {
+        val lines = AccessibilityLines.linesFor(node("犬猫\n\n猫犬", null, Box(0, 0, 200, 200)))
+        assertEquals(listOf("犬猫", "猫犬"), lines.map { it.text })
+        assertEquals(Box(0, 0, 200, 100), lines[0].bounds)
+        assertEquals(Box(0, 100, 200, 200), lines[1].bounds)
+    }
+
+    @Test
+    fun mismatchedRectangleCountFallsBackToTheNodeBox() {
+        val line = AccessibilityLines.linesFor(node("犬猫", row(5, 0, 0), Box(0, 0, 80, 60))).single()
+        assertEquals(Box(0, 0, 80, 60), line.bounds)
+        assertEquals("犬猫", line.text)
+    }
+
+    @Test
+    fun theRefineStepOnlyTouchesSingleRowOrColumnFallbackLines() {
+        var refined = 0
+        val refine = { line: ScreenLine -> refined++; line.copy(bounds = Box(1, 1, 2, 2)) }
+        val oneRow = AccessibilityLines.linesFor(node("犬猫犬猫", null, Box(0, 0, 400, 60)), refine).single()
+        assertEquals(Box(1, 1, 2, 2), oneRow.bounds)
+        val block = AccessibilityLines.linesFor(node("犬猫犬猫犬猫犬猫", null, Box(0, 0, 100, 400)), refine).single()
+        assertEquals(Box(0, 0, 100, 400), block.bounds)
+        // Exact rectangles are never "refined" off the ink.
+        AccessibilityLines.linesFor(node("犬猫", row(2, 0, 0)), refine)
+        assertEquals(1, refined)
+    }
+
+    @Test
+    fun shapeOfSeparatesRowsColumnsAndWrappedBlocks() {
+        assertEquals(AccessibilityLines.Shape.HORIZONTAL_LINE, AccessibilityLines.shapeOf(Box(0, 0, 400, 60), 8))
+        assertEquals(AccessibilityLines.Shape.VERTICAL_LINE, AccessibilityLines.shapeOf(Box(0, 0, 60, 400), 8))
+        assertEquals(AccessibilityLines.Shape.BLOCK, AccessibilityLines.shapeOf(Box(0, 0, 200, 400), 40))
+        assertEquals(AccessibilityLines.Shape.BLOCK, AccessibilityLines.shapeOf(Box(0, 0, 0, 0), 4))
+    }
+
+    @Test
+    fun linesWithNoJapaneseAreDroppedByTheSameRuleAsOcrLines() {
+        assertTrue(AccessibilityLines.linesFor(node("Settings", row(8, 0, 0))).isEmpty())
+        assertTrue(AccessibilityLines.linesFor(node("12:45", null, Box(0, 0, 100, 40))).isEmpty())
+        assertTrue(AccessibilityLines.linesFor(node("一", row(1, 0, 0))).isEmpty())
+        assertEquals(listOf("Lv.5 勇者"), AccessibilityLines.linesFor(node("Lv.5 勇者", row(7, 0, 0))).map { it.text })
+    }
+
+    @Test
+    fun identicalNodesFromTwoWindowsAreIndexedOnce() {
+        val a = node("犬猫", null, Box(0, 0, 80, 60))
+        assertEquals(1, AccessibilityLines.linesFor(listOf(a, a.copy())).size)
+    }
+
+    @Test
+    fun clipKeepsWhatIsOnTheDisplayAndNullsWhatIsNot() {
+        assertEquals(Box(0, 10, 100, 200), AccessibilityLines.clip(Box(-50, 10, 100, 500), 1080, 200))
+        assertNull(AccessibilityLines.clip(Box(2000, 0, 2100, 50), 1080, 2400))
+    }
+
+    @Test
+    fun anOcrLineMostlyUnderAccessibilityTextIsDropped() {
+        val a11y = listOf(ScreenLine("躾ける", Box(0, 0, 120, 60), false, interpolateCharBoxes("躾ける", Box(0, 0, 120, 60), false), source = LineSource.ACCESSIBILITY))
+        val misread = ocrLine("残蹴る", Box(0, 0, 120, 60))
+        val partly = ocrLine("猫", Box(100, 0, 220, 60)) // 20/120 covered
+        val elsewhere = ocrLine("犬", Box(0, 500, 40, 560))
+        val merged = AccessibilityLines.merge(ScreenText(listOf(misread, partly, elsewhere), 1080, 2400), a11y, 1080, 2400)!!
+        assertEquals(listOf("躾ける", "猫", "犬"), merged.lines.map { it.text })
+        assertEquals(
+            listOf(LineSource.ACCESSIBILITY, LineSource.OCR, LineSource.OCR),
+            merged.lines.map { it.source }
+        )
+    }
+
+    @Test
+    fun exactlyHalfCoveredStaysAndMoreThanHalfGoes() {
+        val cover = listOf(Box(0, 0, 50, 100))
+        assertFalse(AccessibilityLines.isCovered(Box(0, 0, 100, 100), cover))
+        assertTrue(AccessibilityLines.isCovered(Box(0, 0, 100, 100), cover + Box(50, 0, 51, 100)))
+        assertFalse(AccessibilityLines.isCovered(Box(0, 0, 0, 0), cover))
+    }
+
+    @Test
+    fun withoutAccessibilityLinesTheOcrIndexIsReturnedUntouched() {
+        val ocr = ScreenText(listOf(ocrLine("犬", Box(0, 0, 40, 60))), 1080, 2400)
+        assertSame(ocr, AccessibilityLines.merge(ocr, emptyList(), 1080, 2400))
+        assertNull(AccessibilityLines.merge(null, emptyList(), 1080, 2400))
+    }
+
+    @Test
+    fun whenOcrFailedTheAccessibilityLinesAreTheWholeIndex() {
+        val line = AccessibilityLines.linesFor(node("犬猫", null, Box(0, 0, 80, 60)))
+        val merged = AccessibilityLines.merge(null, line, 1080, 2400)!!
+        assertEquals(line, merged.lines)
+        assertEquals(1080, merged.width)
+    }
+
+    @Test
+    fun boxOnlyDetectorLinesUnderAccessibilityTextAreDropped() {
+        val a11y = AccessibilityLines.linesFor(node("犬猫", null, Box(0, 0, 80, 60)))
+        val boxOnly = ScreenLine("", Box(0, 0, 80, 60), false, listOf(Box(0, 0, 80, 60)))
+        val merged = AccessibilityLines.merge(ScreenText(listOf(boxOnly), 100, 100), a11y, 100, 100)!!
+        assertEquals(1, merged.lines.size)
+    }
+
+    @Test
+    fun anExactLineIsNeverRewrittenOrDroppedByTheOcrStages() {
+        val line = AccessibilityLines.linesFor(node("躾ける", null, Box(0, 0, 120, 60))).single()
+        val screen = ScreenText(listOf(line), 1080, 2400)
+        assertSame(line, line.withText("残蹴る"))
+        assertSame(screen, screen.withLineText(0, "残蹴る"))
+        assertSame(screen, screen.withDroppedLine(0))
+        // An OCR line still follows the old rules.
+        val ocr = ocrLine("残", Box(0, 0, 40, 60))
+        assertEquals("躾", ocr.withText("躾").text)
+    }
+
+    private fun ocrLine(text: String, bounds: Box) =
+        ScreenLine(text, bounds, false, interpolateCharBoxes(text, bounds, false))
+}

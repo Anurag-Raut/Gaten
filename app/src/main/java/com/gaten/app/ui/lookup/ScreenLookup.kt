@@ -145,7 +145,9 @@ fun lookupFromSelection(
     val words = ArrayList<ScannedWord>()
     val selected = ArrayList<String>(spans.size)
     for (span in spans) {
-        val text = OcrRepair.repair(screen.lines[span.lineIndex].text, cachedLookup)
+        val line = screen.lines[span.lineIndex]
+        // An accessibility line is the app's own string: it is looked up as it is.
+        val text = if (line.isExact) line.text else OcrRepair.repair(line.text, cachedLookup)
         if (span.start >= span.endExclusive || span.endExclusive > text.length) continue
         selected.add(text.substring(span.start, span.endExclusive))
         words.addAll(
@@ -176,7 +178,7 @@ fun lookupFromTap(
     // A box-only line has no reading yet; the tap path reads it (runTapLookup), this one cannot.
     if (line.text.isEmpty()) return null
     val cachedLookup = memoizedLookup(lookup)
-    val text = OcrRepair.repair(line.text, cachedLookup)
+    val text = if (line.isExact) line.text else OcrRepair.repair(line.text, cachedLookup)
     if (maxWords <= 0) return TapLookup(LookupResult(text, emptyList()), line.bounds)
     // Rank before the cap and the dedup: the cap must fall on the ranked list, or the words
     // nearest the tap on a long line are cut by words that merely scanned earlier.

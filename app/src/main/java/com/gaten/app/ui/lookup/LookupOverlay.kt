@@ -469,7 +469,9 @@ fun LookupOverlay(
     LaunchedEffect(reader) {
         val current = screen ?: return@LaunchedEffect
         // Lines the PP detector found carry no text yet: they are read when picked, not ahead.
-        reader?.prefetch(prefetchOrder(current).filter { current.lines[it].text.isNotEmpty() })
+        reader?.prefetch(
+            prefetchOrder(current).filter { current.lines[it].text.isNotEmpty() && !current.lines[it].isExact }
+        )
     }
 
     // Open the offline dictionary once and keep it warm for the whole overlay lifetime.
@@ -556,7 +558,7 @@ fun LookupOverlay(
             val session = Any()
             val outcome = try {
                 val repo = awaitRepo()
-                val lookup = runLookup(context, bmp, bitmapBox, repo, cache = cropCache)
+                val lookup = runLookup(context, bmp, bitmapBox, repo, cache = cropCache, screen = screen)
                 val failure = (repoState as? RepoState.Failed)?.message
                 if (failure != null) lookup.copy(error = failure) else lookup
             } catch (e: CancellationException) {
