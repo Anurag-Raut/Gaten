@@ -123,6 +123,7 @@ internal class WaniKaniClient(
         drainLock.withLock {
             val tokenCleared = credentials.clear()
             val cacheCleared = synchronized(WaniKaniFiles.lock) { store.clear() }
+            LookupProgressResolver.forget()
             tokenCleared && cacheCleared
         }
     }
@@ -529,6 +530,135 @@ internal class WaniKaniClient(
 
     private fun untracked(id: Int) = WaniKaniSubjectStatus(id, false, 0, false, false, false, false)
 
+    /**
+     * How each kanji or word of a lookup stands on the account, from the local copy alone: the
+     * assignment copy and the subject index are read from the account's own files (kept in memory
+     * between lookups), and no request is ever made - this is the path the lookup overlay takes, and
+     * it must never wait on the network. With no token, no copy or no match everything answers
+     * [WaniKaniProgress.NOT_ON_WANIKANI], which the screens draw as no mark at all.
+     */
+    fun lookupProgress(requests: List<LookupProgressRequest>): LookupProgressResult {
+        val token = credentials.read()
+        if (token == null || requests.isEmpty()) {
+            return LookupProgressResult(
+                requests.map { LookupProgress(it, null, WaniKaniProgress.NOT_ON_WANIKANI, 0) }, null, 0L
+            )
+        }
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        return LookupProgressResolver.resolve(
+            account, File(account, ASSIGNMENTS), File(account, SUBJECT_INDEX), entitlementLevel(), requests
+        )
+    }
+
+    /**
+     * Brings the local copy that lookups are coloured from up to date: a delta sync of the
+     * assignments (skipped when the copy was synced less than [maxAgeMillis] ago), then the subject
+     * index - the characters of every subject an assignment points at - read a chunk at a time with
+     * `GET /subjects?ids=`, at most [INDEX_FILL_CHUNKS] requests in one call, five to a lock hold so a
+     * kanji page opened meanwhile is not kept waiting behind it. A pass that is cut short (a rate limit,
+     * the network) keeps what it read and says how many subjects wait.
+     *
+     * The token is re-read between the steps: a disconnect (or another account) that happened
+     * meanwhile stops the pass before it writes into files that are no longer this account's.
+     */
+    suspend fun syncLookupProgress(maxAgeMillis: Long): WaniKaniLookupSync {
+        val first = serialized { syncAssignmentsForLookup(maxAgeMillis) }
+        val (token, snapshot, start) = when (first) {
+            is LookupAssignments.Ready -> Triple(first.token, first.snapshot, first.outcome)
+            is LookupAssignments.Stop -> return first.result
+        }
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val indexFile = File(account, SUBJECT_INDEX)
+        val wanted = snapshot.assignments.values.filter { !it.hidden }.map { it.subjectId }.distinct()
+        var used = 0
+        var outcome = start
+        var failure: WaniKaniFailure? = null
+        var retry: Long? = null
+        var remaining = 0
+        while (true) {
+            val step: IndexStep = serialized {
+                if (credentials.read() != token) return@serialized IndexStep.Gone
+                val index = SubjectIndexStore(indexFile).read()
+                val before = index.size
+                when (val fill = fillSubjectIndex(api, token, index, wanted, maxChunks = minOf(CHUNKS_PER_HOLD, INDEX_FILL_CHUNKS - used))) {
+                    is IndexFill.AuthRejected -> IndexStep.Rejected
+                    is IndexFill.Stopped -> {
+                        saveIndex(indexFile, fill.index)
+                        IndexStep.Halted(fill.index.size, fill.failure, fill.retryAfterSeconds)
+                    }
+                    is IndexFill.Done -> {
+                        if (fill.index.size != before) saveIndex(indexFile, fill.index)
+                        IndexStep.Progress(fill.index.size, fill.remaining, (fill.index.size - before + SUBJECT_CHUNK - 1) / SUBJECT_CHUNK)
+                    }
+                }
+            }
+            when (step) {
+                IndexStep.Gone -> return WaniKaniLookupSync(WaniKaniLookupSync.Outcome.NEEDS_TOKEN, 0, 0, null)
+                IndexStep.Rejected -> return WaniKaniLookupSync(WaniKaniLookupSync.Outcome.AUTH_REJECTED, 0, 0, snapshot.syncedAt.takeIf { it > 0 })
+                is IndexStep.Halted -> {
+                    failure = step.failure
+                    retry = step.retryAfter
+                    remaining = SubjectIndexStore(indexFile).read().missing(wanted).size
+                    outcome = WaniKaniLookupSync.Outcome.FAILED
+                    break
+                }
+                is IndexStep.Progress -> {
+                    remaining = step.remaining
+                    if (step.chunksRead > 0) {
+                        outcome = if (outcome == WaniKaniLookupSync.Outcome.UP_TO_DATE) WaniKaniLookupSync.Outcome.SYNCED else outcome
+                    }
+                    used += maxOf(step.chunksRead, 1)
+                    if (remaining == 0 || used >= INDEX_FILL_CHUNKS || step.chunksRead == 0) break
+                }
+            }
+        }
+        if (outcome != WaniKaniLookupSync.Outcome.FAILED && remaining > 0) outcome = WaniKaniLookupSync.Outcome.PARTIAL
+        val indexed = SubjectIndexStore(indexFile).read().size
+        return WaniKaniLookupSync(outcome, indexed, remaining, snapshot.syncedAt.takeIf { it > 0 }, failure, retry)
+    }
+
+    private sealed interface LookupAssignments {
+        data class Ready(val token: String, val snapshot: AssignmentSnapshot, val outcome: WaniKaniLookupSync.Outcome) : LookupAssignments
+        data class Stop(val result: WaniKaniLookupSync) : LookupAssignments
+    }
+
+    private sealed interface IndexStep {
+        data object Gone : IndexStep
+        data object Rejected : IndexStep
+        data class Halted(val indexed: Int, val failure: WaniKaniFailure, val retryAfter: Long?) : IndexStep
+        data class Progress(val indexed: Int, val remaining: Int, val chunksRead: Int) : IndexStep
+    }
+
+    private suspend fun syncAssignmentsForLookup(maxAgeMillis: Long): LookupAssignments {
+        val token = credentials.read() ?: return LookupAssignments.Stop(
+            WaniKaniLookupSync(WaniKaniLookupSync.Outcome.NEEDS_TOKEN, 0, 0, null)
+        )
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val stored = WaniKaniAssignmentStore(File(account, ASSIGNMENTS)).read()
+        if (stored != null && stored.syncedAt > 0 && now() - stored.syncedAt in 0 until maxAgeMillis) {
+            return LookupAssignments.Ready(token, stored, WaniKaniLookupSync.Outcome.UP_TO_DATE)
+        }
+        return when (val sync = syncAssignments(token, account)) {
+            is Sync.Synced -> {
+                LookupProgressResolver.forget()
+                LookupAssignments.Ready(token, sync.snapshot, WaniKaniLookupSync.Outcome.SYNCED)
+            }
+            Sync.AuthRejected -> LookupAssignments.Stop(WaniKaniLookupSync(WaniKaniLookupSync.Outcome.AUTH_REJECTED, 0, 0, null))
+            is Sync.Failed -> sync.stored?.let {
+                // The stored copy still answers and its index can still be filled; the failure is
+                // reported so a caller can say the copy is not fresh.
+                LookupAssignments.Ready(token, it, WaniKaniLookupSync.Outcome.FAILED)
+            } ?: LookupAssignments.Stop(
+                WaniKaniLookupSync(WaniKaniLookupSync.Outcome.FAILED, 0, 0, null, sync.failure, sync.retryAfterSeconds)
+            )
+        }
+    }
+
+    private fun saveIndex(file: File, index: SubjectIndex) {
+        synchronized(WaniKaniFiles.lock) { SubjectIndexStore(file).write(index) }
+        LookupProgressResolver.forget()
+    }
+
     /** The ledger of accepted reviews, with reviews per local day; null when no token is configured. */
     fun reviewLedger(zone: ZoneId = ZoneId.systemDefault()): WaniKaniLedgerSummary? {
         val token = credentials.read() ?: return null
@@ -866,6 +996,10 @@ internal class WaniKaniClient(
         const val ASSIGNMENTS = "assignments.json"
         const val OUTBOX = "outbox.json"
         const val LEDGER = "ledger.jsonl"
+        const val SUBJECT_INDEX = "subject-index.tsv"
+
+        /** Subject chunks read per hold of the client lock, so a kanji page opened meanwhile waits a moment, not a sync. */
+        const val CHUNKS_PER_HOLD = 5
 
         /**
          * How long a "WaniKani has no subject for this" answer is trusted. WaniKani keeps adding
