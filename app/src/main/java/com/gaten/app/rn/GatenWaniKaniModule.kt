@@ -13,6 +13,17 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
 import com.gaten.app.wanikani.MAX_DAILY_LESSONS
+import com.gaten.app.wanikani.NO_LESSON_BUDGET
+import com.gaten.app.wanikani.WaniKaniAudio
+import com.gaten.app.wanikani.WaniKaniAudioPlayer
+import com.gaten.app.wanikani.WaniKaniLessonPreferences
+import com.gaten.app.wanikani.WaniKaniLessonResume
+import com.gaten.app.wanikani.WaniKaniPlayback
+import com.gaten.app.wanikani.WaniKaniSavedLesson
+import com.gaten.app.wanikani.WaniKaniVoice
+import com.gaten.app.wanikani.decodeSavedLesson
+import com.gaten.app.wanikani.isValidApprenticePause
+import com.gaten.app.wanikani.toJson
 import com.gaten.app.wanikani.MIN_DAILY_LESSONS
 import com.gaten.app.wanikani.WaniKaniConnection
 import com.gaten.app.wanikani.WaniKaniDrainResult
@@ -74,6 +85,8 @@ class GatenWaniKaniModule(
     private val scope = bridgeScope()
     private val learningPreferences = WaniKaniLearningPreferences(reactContext)
     private val reviewPreferences = WaniKaniReviewPreferences(reactContext)
+    private val lessonPreferences = WaniKaniLessonPreferences(reactContext)
+    private val audioPlayer by lazy { WaniKaniAudioPlayer(reactContext) }
     private val lessonStartMutex = Mutex()
 
     init {
@@ -84,6 +97,7 @@ class GatenWaniKaniModule(
 
     override fun invalidate() {
         scope.cancel()
+        audioPlayer.stop()
     }
 
     /** True when a token is stored; cheap enough to call while a screen renders. */
@@ -128,6 +142,207 @@ class GatenWaniKaniModule(
         } catch (e: Exception) {
             promise.reject(CODE_REPOSITORY, e.message ?: "Could not save WaniKani preferences", e)
         }
+    }
+
+    /** The lesson and audio settings: Apprentice pause (0 is off), voice, and autoplay. */
+    @ReactMethod
+    fun getLessonPreferences(promise: Promise) {
+        try {
+            promise.resolve(lessonPreferences.read().toJsMap())
+        } catch (e: Exception) {
+            promise.reject(CODE_REPOSITORY, e.message ?: "Could not read WaniKani lesson settings", e)
+        }
+    }
+
+    /** Saves the lesson and audio settings; a pause or voice outside the offered values is refused. */
+    @ReactMethod
+    fun setLessonPreferences(apprenticePause: Double, voice: String, autoplay: Boolean, promise: Promise) {
+        try {
+            require(
+                apprenticePause.isFinite() && apprenticePause % 1.0 == 0.0 &&
+                    isValidApprenticePause(apprenticePause.toInt())
+            ) { "Apprentice pause must be off or 50 to 300 in steps of 25." }
+            require(WaniKaniVoice.entries.any { it.key == voice }) { "Voice must be female, male or alternate." }
+            lessonPreferences.setApprenticePause(apprenticePause.toInt())
+            lessonPreferences.setVoice(WaniKaniVoice.fromKey(voice))
+            promise.resolve(lessonPreferences.setAutoplay(autoplay).toJsMap())
+        } catch (e: IllegalArgumentException) {
+            promise.reject("WK_INVALID_LESSON_PREFERENCES", e.message, e)
+        } catch (e: Exception) {
+            promise.reject(CODE_REPOSITORY, e.message ?: "Could not save WaniKani lesson settings", e)
+        }
+    }
+
+    private fun WaniKaniLessonPreferences.Snapshot.toJsMap(): WritableMap =
+        Arguments.createMap().apply {
+            putInt("apprenticePause", apprenticePause)
+            putString("voice", voice.key)
+            putBoolean("autoplay", autoplay)
+        }
+
+    /**
+     * What the hub's lessons row needs without a request: the Apprentice count in the local assignment
+     * copy against the pause setting, the account's batch size as last read, and the unfinished batch
+     * (its progress only). Resolves null when no token is configured.
+     */
+    @ReactMethod
+    fun lessonOverview(promise: Promise) {
+        try {
+            val overview = WaniKaniRepository.lessonOverview(
+                reactApplicationContext, lessonPreferences.read().apprenticePause
+            )
+            if (overview == null) {
+                promise.resolve(null)
+                return
+            }
+            promise.resolve(
+                Arguments.createMap().apply {
+                    putInt("apprentice", overview.gate.apprentice)
+                    putInt("apprenticeLimit", overview.gate.limit)
+                    putBoolean("paused", overview.gate.paused)
+                    putInt("batchSize", overview.batchSize)
+                    val saved = overview.saved
+                    if (saved == null) putNull("saved") else putMap("saved", saved.toJsMap())
+                }
+            )
+        } catch (e: Exception) {
+            promise.reject(CODE_REPOSITORY, e.message ?: "Could not read the lesson state", e)
+        }
+    }
+
+    private fun WaniKaniSavedLesson.toJsMap(): WritableMap = Arguments.createMap().apply {
+        putArray("subjectIds", Arguments.createArray().apply { subjectIds.forEach { pushInt(it) } })
+        putString("phase", phase)
+        putInt("teachIndex", teachIndex)
+        putInt("teachStep", teachStep)
+        putInt("quizIndex", quizIndex)
+        putString("part", part)
+        putInt("incorrectMeaning", incorrectMeaning)
+        putInt("incorrectReading", incorrectReading)
+        putBoolean("startPending", startPending)
+    }
+
+    /**
+     * Keeps the unfinished lesson batch on the device (ids and place only, never typed text), so it
+     * survives the process being killed. Resolves whether it was written.
+     */
+    @ReactMethod
+    fun saveLessonProgress(
+        subjectIds: ReadableArray, phase: String, teachIndex: Double, teachStep: Double,
+        quizIndex: Double, part: String, incorrectMeaning: Double, incorrectReading: Double,
+        startPending: Boolean, promise: Promise
+    ) {
+        scope.launch {
+            try {
+                val ids = (0 until subjectIds.size()).map { subjectIds.getInt(it) }
+                val saved = decodeSavedLesson(
+                    WaniKaniSavedLesson(
+                        ids, phase, teachIndex.toInt(), teachStep.toInt(), quizIndex.toInt(), part,
+                        incorrectMeaning.toInt(), incorrectReading.toInt(), startPending
+                    ).toJson()
+                )
+                promise.resolve(saved != null && WaniKaniRepository.saveLessonProgress(reactApplicationContext, saved))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "Could not save the lesson", e)
+            }
+        }
+    }
+
+    /** Forgets the unfinished lesson batch. */
+    @ReactMethod
+    fun clearLessonProgress(promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(WaniKaniRepository.clearLessonProgress(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "Could not clear the lesson", e)
+            }
+        }
+    }
+
+    /**
+     * Brings the unfinished batch back, revalidated against the live lesson queue: `{status: "ready",
+     * items, progress, remaining}`, `gone` when nothing of it is still waiting (and it is cleared), or
+     * the queue's own failure statuses with the saved batch kept.
+     */
+    @ReactMethod
+    fun resumeLesson(promise: Promise) {
+        scope.launch {
+            try {
+                when (val resume = WaniKaniRepository.resumeLesson(reactApplicationContext)) {
+                    is WaniKaniLessonResume.Ready -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("status", "ready")
+                            putArray(
+                                "items",
+                                Arguments.createArray().apply {
+                                    resume.resumed.items.forEach { pushMap(it.toJsMap()) }
+                                }
+                            )
+                            putMap("progress", resume.resumed.saved.toJsMap())
+                            putInt("remaining", resume.remaining)
+                            putBoolean("offline", resume.offline)
+                        }
+                    )
+                    WaniKaniLessonResume.Gone -> promise.resolve(status("gone"))
+                    WaniKaniLessonResume.NeedsToken -> promise.resolve(status("needsToken"))
+                    WaniKaniLessonResume.AuthRejected -> promise.resolve(status("authRejected"))
+                    is WaniKaniLessonResume.Unreachable ->
+                        promise.resolve(unreachable(resume.failure, resume.retryAfterSeconds))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
+     * Plays a vocabulary word's recording in the reader's voice. [audios] are the candidates the item
+     * carried (each is checked against the audio allow-list again here), [reading] the reading being
+     * asked so a recording of that reading wins. Resolves `playing`, `noAudio`, or `failed`.
+     */
+    @ReactMethod
+    fun playPronunciation(subjectId: Double, reading: String?, audios: ReadableArray, promise: Promise) {
+        scope.launch {
+            try {
+                val candidates = (0 until audios.size()).mapNotNull { index ->
+                    val entry = audios.getMap(index) ?: return@mapNotNull null
+                    val url = entry.getString("url") ?: return@mapNotNull null
+                    val type = entry.getString("contentType") ?: return@mapNotNull null
+                    WaniKaniAudio(
+                        url, type.lowercase(),
+                        if (entry.hasKey("gender")) entry.getString("gender") else null,
+                        if (entry.hasKey("pronunciation")) entry.getString("pronunciation") else null
+                    )
+                }
+                val result = audioPlayer.play(
+                    candidates, lessonPreferences.read().voice, subjectId.toInt(), reading
+                )
+                promise.resolve(
+                    when (result) {
+                        WaniKaniPlayback.Playing -> status("playing")
+                        WaniKaniPlayback.NoAudio -> status("noAudio")
+                        is WaniKaniPlayback.Failed -> unreachable(result.failure, null)
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "Could not play the recording", e)
+            }
+        }
+    }
+
+    /** Stops a recording that is playing. */
+    @ReactMethod
+    fun stopPronunciation() {
+        audioPlayer.stop()
     }
 
     /** The review session's settings: its size (0 is All) and whether the prompt's font varies. */
@@ -713,10 +928,15 @@ class GatenWaniKaniModule(
      * one after another. Same shape and same states as [reviewQueue], against the lessons filter.
      */
     @ReactMethod
-    fun lessonsQueue(promise: Promise) {
+    fun lessonsQueue(dailyBudget: Double, promise: Promise) {
         scope.launch {
             try {
-                when (val queue = WaniKaniRepository.lessonsQueue(reactApplicationContext)) {
+                val budget = if (dailyBudget.isFinite() && dailyBudget in 0.0..Int.MAX_VALUE.toDouble()) {
+                    dailyBudget.toInt()
+                } else {
+                    NO_LESSON_BUDGET
+                }
+                when (val queue = WaniKaniRepository.lessonsQueue(reactApplicationContext, budget)) {
                     is WaniKaniLessonQueue.Available -> promise.resolve(
                         Arguments.createMap().apply {
                             putString("status", "available")
@@ -727,6 +947,7 @@ class GatenWaniKaniModule(
                                 }
                             )
                             putBoolean("offline", queue.offline)
+                            putInt("batchSize", queue.batchSize)
                         }
                     )
 
@@ -1059,6 +1280,7 @@ class GatenWaniKaniModule(
         putArray("readings", readings.toJsArray())
         putString("primaryReading", primaryReading)
         putString("readingType", readingType)
+        putArray("audios", audios.toJsAudios())
         putArray(
             "otherReadings",
             Arguments.createArray().apply {
@@ -1107,6 +1329,7 @@ class GatenWaniKaniModule(
         putString("primaryReading", primaryReading)
         putString("readingMnemonic", readingMnemonic)
         putString("meaningMnemonic", meaningMnemonic)
+        putArray("audios", audios.toJsAudios())
         putArray(
             "components",
             Arguments.createArray().apply {
@@ -1204,6 +1427,19 @@ class GatenWaniKaniModule(
         putString("primaryMeaning", primaryMeaning)
         putString("meaningMnemonic", meaningMnemonic)
         documentUrl?.let { putString("documentUrl", it) }
+    }
+
+    private fun List<WaniKaniAudio>.toJsAudios() = Arguments.createArray().apply {
+        forEach { audio ->
+            pushMap(
+                Arguments.createMap().apply {
+                    putString("url", audio.url)
+                    putString("contentType", audio.contentType)
+                    audio.gender?.let { putString("gender", it) }
+                    audio.pronunciation?.let { putString("pronunciation", it) }
+                }
+            )
+        }
     }
 
     private fun List<String>.toJsArray() = Arguments.createArray().apply {

@@ -237,6 +237,20 @@ export interface WaniKaniReviewItem {
   readingType?: string | null;
   /** Listed readings WaniKani does not accept, in hiragana: the near misses a nudge can name. */
   otherReadings?: WaniKaniReadingHint[];
+  /** The recordings WaniKani has for a vocabulary word; empty for every other kind. */
+  audios?: WaniKaniAudio[];
+}
+
+/**
+ * One recording of a vocabulary word: where it lives (an allow-listed WaniKani file host, fetched
+ * with no token), what it is encoded as, which voice it is and which reading it says in hiragana.
+ * The native side chooses between them by the reader's voice setting, so JS only passes them back.
+ */
+export interface WaniKaniAudio {
+  url: string;
+  contentType: string;
+  gender?: "female" | "male";
+  pronunciation?: string;
 }
 
 /** A listed reading a review does not accept, and what kind it is. */
@@ -389,11 +403,22 @@ export interface WaniKaniLessonItem {
   /** For a kanji lesson: up to five vocabulary words it appears in, lowest level first; empty otherwise. */
   relatedWords: WaniKaniRelatedWord[];
   documentUrl?: string;
+  /** The recordings WaniKani has for a vocabulary word; empty for every other kind. */
+  audios?: WaniKaniAudio[];
 }
 
 /** What the lesson queue answered: the subjects waiting to be learned, or the one thing missing. */
 export type WaniKaniLessonQueueResult =
-  | { status: "available"; items: WaniKaniLessonItem[] }
+  | {
+      status: "available";
+      items: WaniKaniLessonItem[];
+      /**
+       * How many of `items`, from the front, make up this batch: the account's own lesson batch size
+       * capped by the day's budget. The items are already arranged so those hold a radical or kanji
+       * when the queue has one.
+       */
+      batchSize?: number;
+    }
   | { status: "empty" }
   /** WaniKani has lessons, but every one is above what this account's level or plan grants. */
   | { status: "locked" }
@@ -441,7 +466,90 @@ export interface WaniKaniReviewPreferences {
   varyFont: boolean;
 }
 
+/** The lesson and audio settings; device-local and never sent to WaniKani. */
+export interface WaniKaniLessonPreferences {
+  /** 0 is off; otherwise 50–300 in steps of 25: lessons pause while Apprentice items exceed it. */
+  apprenticePause: number;
+  voice: WaniKaniVoice;
+  /** Play a word's recording after a correct reading answer in a review. */
+  autoplay: boolean;
+}
+
+export type WaniKaniVoice = "female" | "male" | "alternate";
+
+/** A lesson batch left part-way, as the device keeps it: ids and place only, never typed text. */
+export interface WaniKaniSavedLesson {
+  subjectIds: number[];
+  phase: "teaching" | "quizzing";
+  teachIndex: number;
+  teachStep: number;
+  quizIndex: number;
+  part: "meaning" | "reading";
+  incorrectMeaning: number;
+  incorrectReading: number;
+  /** The subject at `quizIndex` passed its quiz but its start was not confirmed. */
+  startPending: boolean;
+}
+
+/** What the lessons row needs from the device alone, with no request. */
+export interface WaniKaniLessonOverview {
+  /** Unhidden Apprentice (stages 1–4) items in the local assignment copy. */
+  apprentice: number;
+  /** The pause setting; 0 when off. */
+  apprenticeLimit: number;
+  paused: boolean;
+  /** The account's lesson batch size as last read, or WaniKani's default of 5. */
+  batchSize: number;
+  saved: WaniKaniSavedLesson | null;
+}
+
+/** What resuming an unfinished batch answered: revalidated against the live lesson queue. */
+export type WaniKaniLessonResumeResult =
+  | {
+      status: "ready";
+      items: WaniKaniLessonItem[];
+      progress: WaniKaniSavedLesson;
+      /** Lessons still waiting beyond the resumed batch. */
+      remaining: number;
+    }
+  | { status: "gone" }
+  | { status: "needsToken" }
+  | { status: "authRejected" }
+  | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
+
+/** What asking to play a recording answered. */
+export type WaniKaniPlaybackResult =
+  | { status: "playing" }
+  | { status: "noAudio" }
+  | { status: "failed"; failure: WaniKaniFailure };
+
 interface GatenWaniKaniNative {
+  getLessonPreferences(): Promise<WaniKaniLessonPreferences>;
+  setLessonPreferences(
+    apprenticePause: number,
+    voice: WaniKaniVoice,
+    autoplay: boolean
+  ): Promise<WaniKaniLessonPreferences>;
+  lessonOverview(): Promise<WaniKaniLessonOverview | null>;
+  saveLessonProgress(
+    subjectIds: number[],
+    phase: string,
+    teachIndex: number,
+    teachStep: number,
+    quizIndex: number,
+    part: string,
+    incorrectMeaning: number,
+    incorrectReading: number,
+    startPending: boolean
+  ): Promise<boolean>;
+  clearLessonProgress(): Promise<boolean>;
+  resumeLesson(): Promise<WaniKaniLessonResumeResult>;
+  playPronunciation(
+    subjectId: number,
+    reading: string | null,
+    audios: WaniKaniAudio[]
+  ): Promise<WaniKaniPlaybackResult>;
+  stopPronunciation(): void;
   isConfigured(): Promise<boolean>;
   getReviewPreferences(): Promise<WaniKaniReviewPreferences>;
   setReviewPreferences(sessionSize: number, varyFont: boolean): Promise<WaniKaniReviewPreferences>;
@@ -455,7 +563,7 @@ interface GatenWaniKaniNative {
   stats(): Promise<WaniKaniStatsResult>;
   refreshStats(): Promise<WaniKaniStatsResult>;
   reviewQueue(): Promise<WaniKaniReviewQueueResult>;
-  lessonsQueue(): Promise<WaniKaniLessonQueueResult>;
+  lessonsQueue(dailyBudget: number): Promise<WaniKaniLessonQueueResult>;
   readingAnswer(text: string): Promise<string>;
   submitReview(
     subjectId: number,
@@ -597,8 +705,60 @@ export function submitReview(
  * The subjects WaniKani has waiting to be learned right now, in WaniKani's own lesson order. Read
  * fresh every time: a queue is live data, and the copy this answered with is not kept anywhere.
  */
-export function lessonsQueue(): Promise<WaniKaniLessonQueueResult> {
-  return GatenWaniKani.lessonsQueue();
+export function lessonsQueue(dailyBudget = Number.MAX_SAFE_INTEGER): Promise<WaniKaniLessonQueueResult> {
+  return GatenWaniKani.lessonsQueue(dailyBudget);
+}
+
+/** The lesson and audio settings: the Apprentice pause, the voice, and autoplay. */
+export function getLessonPreferences(): Promise<WaniKaniLessonPreferences> {
+  return GatenWaniKani.getLessonPreferences();
+}
+
+export function setLessonPreferences(
+  apprenticePause: number,
+  voice: WaniKaniVoice,
+  autoplay: boolean
+): Promise<WaniKaniLessonPreferences> {
+  return GatenWaniKani.setLessonPreferences(apprenticePause, voice, autoplay);
+}
+
+/** The lessons row's state from the device alone; null when no token is configured. */
+export function lessonOverview(): Promise<WaniKaniLessonOverview | null> {
+  return GatenWaniKani.lessonOverview();
+}
+
+/** Keeps a lesson batch left part-way on the device, so it survives the app being killed. */
+export function saveLessonProgress(progress: WaniKaniSavedLesson): Promise<boolean> {
+  return GatenWaniKani.saveLessonProgress(
+    progress.subjectIds, progress.phase, progress.teachIndex, progress.teachStep,
+    progress.quizIndex, progress.part, progress.incorrectMeaning, progress.incorrectReading,
+    progress.startPending
+  );
+}
+
+export function clearLessonProgress(): Promise<boolean> {
+  return GatenWaniKani.clearLessonProgress();
+}
+
+/** The unfinished batch revalidated against the live lesson queue. */
+export function resumeLesson(): Promise<WaniKaniLessonResumeResult> {
+  return GatenWaniKani.resumeLesson();
+}
+
+/**
+ * Plays a vocabulary word's recording in the reader's voice. `audios` are the candidates the item
+ * carried; `reading` is the reading being asked, so a recording of that reading wins.
+ */
+export function playPronunciation(
+  subjectId: number,
+  reading: string | null,
+  audios: WaniKaniAudio[]
+): Promise<WaniKaniPlaybackResult> {
+  return GatenWaniKani.playPronunciation(subjectId, reading, audios);
+}
+
+export function stopPronunciation(): void {
+  GatenWaniKani.stopPronunciation();
 }
 
 /**

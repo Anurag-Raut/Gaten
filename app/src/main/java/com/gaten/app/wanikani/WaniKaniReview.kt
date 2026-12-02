@@ -80,7 +80,9 @@ data class WaniKaniReviewItem(
      * these is a near miss worth a nudge - the kun'yomi of a kanji whose on'yomi is asked for - rather
      * than a plain wrong answer. Never contains an accepted reading.
      */
-    val otherReadings: List<WaniKaniReadingHint> = emptyList()
+    val otherReadings: List<WaniKaniReadingHint> = emptyList(),
+    /** The recordings WaniKani has for a vocabulary word that Gaten can play; empty for every other kind. */
+    val audios: List<WaniKaniAudio> = emptyList()
 )
 
 /** A listed reading WaniKani does not accept for a review, in hiragana, and what kind it is. */

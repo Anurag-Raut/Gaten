@@ -32,7 +32,7 @@ import {
   wrapUpOrder,
 } from "./review-session";
 import {meaningMatches} from "./meaning-match";
-import {teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesson-steps";
+import {lessonStepsOf, teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesson-steps";
 import * as Anki from "../../native/GatenAnki";
 import {noteSupportMoment} from "../support/support-moments";
 import * as WaniKani from "../../native/GatenWaniKani";
@@ -53,6 +53,8 @@ import type {
   WaniKaniFailure,
   WaniKaniLessonItem,
   WaniKaniLearningPreferences,
+  WaniKaniLessonOverview,
+  WaniKaniSavedLesson,
   WaniKaniReviewItem,
   WaniKaniReviewPreferences,
 } from "../../native/GatenWaniKani";
@@ -241,6 +243,11 @@ export interface WaniKaniHubState {
   pausedReview: WaniKaniSession | null;
   reviewFailure: WaniKaniHubIssue | null;
   lessonFailure: WaniKaniHubIssue | null;
+  /**
+   * What the lessons row knows from the device alone: the Apprentice pause, the account's batch size
+   * and the batch left part-way, which survives the app being closed. Null until first read.
+   */
+  lessonOverview?: WaniKaniLessonOverview | null;
   learningPreferences?: WaniKaniLearningPreferences | null;
   learningPreferencesFailed?: boolean;
   sessionFinished?: boolean;
@@ -590,9 +597,8 @@ export function buildWaniKaniPromptOrder(
 }
 
 /**
- * How many lessons one batch teaches before quizzing them: WaniKani's own default lesson batch size.
- * The API lets a client choose, and the account's stored preference is not read here - that would be
- * another request on every queue read, kept as a follow-up rather than paid per batch.
+ * WaniKani's own default lesson batch size: what a batch holds until the account's own
+ * `lessons_batch_size` (read natively from `GET /user`) says otherwise.
  */
 export const LESSON_BATCH_SIZE = 5;
 
@@ -685,6 +691,64 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
   };
 }
 
+/**
+ * The saved place of [session] as the device keeps it: ids and position only. A subject whose quiz
+ * passed but whose start is not confirmed (`starting`, `startFailed`) is saved as quizzing with its
+ * start pending, so coming back offers to send it again rather than asking the quiz twice.
+ */
+export function savedLessonOf(session: WaniKaniLessonSession): WaniKaniSavedLesson {
+  return {
+    subjectIds: session.batch.map((item) => item.subjectId),
+    phase: session.phase === "teaching" ? "teaching" : "quizzing",
+    teachIndex: session.teachIndex,
+    teachStep: session.teachStep,
+    quizIndex: session.quizIndex,
+    part: session.part,
+    incorrectMeaning: session.incorrectMeaning,
+    incorrectReading: session.incorrectReading,
+    startPending: session.phase === "starting" || session.phase === "startFailed",
+  };
+}
+
+/**
+ * A lesson session continued from [progress] over [batch], the subjects still waiting in the order
+ * they were saved. Every position is clamped to what the batch really holds, so a stale record can
+ * never point past it. A subject whose start was pending comes back as `startFailed`, which is the
+ * state that offers to send it again.
+ */
+export function restoreLessonSession(
+  batch: WaniKaniLessonItem[],
+  progress: WaniKaniSavedLesson,
+  remaining: number
+): WaniKaniLessonSession {
+  const base = startWaniKaniLessonSession(batch, remaining);
+  const last = Math.max(0, batch.length - 1);
+  if (progress.phase === "teaching") {
+    const teachIndex = Math.min(Math.max(0, progress.teachIndex), last);
+    const teachStep = Math.min(
+      Math.max(0, progress.teachStep),
+      lessonStepsOf(batch[teachIndex]).length - 1
+    );
+    return {...base, teachIndex, teachStep, doneParts: teachDone(batch, teachIndex, teachStep)};
+  }
+  const quizIndex = Math.min(Math.max(0, progress.quizIndex), last);
+  const item = batch[quizIndex];
+  const part = progress.part === "reading" && item.readings.length > 0 ? "reading" : "meaning";
+  let doneParts = teachPartsOf(batch) + (part === "reading" ? 1 : 0);
+  for (let index = 0; index < quizIndex; index += 1) doneParts += partsOf(batch[index]);
+  return {
+    ...base,
+    phase: progress.startPending ? "startFailed" : "quizzing",
+    teachIndex: last,
+    teachStep: 0,
+    quizIndex,
+    part,
+    incorrectMeaning: Math.max(0, progress.incorrectMeaning),
+    incorrectReading: Math.max(0, progress.incorrectReading),
+    doneParts,
+  };
+}
+
 /** A fresh lesson batch over [batch], at the first teaching card. */
 function startWaniKaniLessonSession(
   batch: WaniKaniLessonItem[],
@@ -729,6 +793,12 @@ class ReviewStore {
    */
   private pausedLesson: WaniKaniLessonSession | null = null;
   private pausedReview: WaniKaniSession | null = null;
+  /** The last on-device read of the lessons row's state: Apprentice pause, batch size, saved batch. */
+  private lessonOverview: WaniKaniLessonOverview | null = null;
+  /** What was last written to the device for the batch in progress, so an unchanged place is not rewritten. */
+  private savedLessonKey: string | null = null;
+  /** The reader's autoplay setting, read when a review begins. */
+  private autoplayAudio = false;
   /** The last read of the on-device outbox; null until one has been made. */
   private outbox: WaniKaniOutboxState | null = null;
   private hubRequest = 0;
@@ -758,7 +828,10 @@ class ReviewStore {
     this.state = { ...this.state, ...patch };
     if (patch.step?.kind === "wkHome") this.lastHub = patch.step;
     if (patch.step?.kind === "wkReview") this.pausedReview = patch.step.session;
-    if (patch.step?.kind === "wkLesson") this.pausedLesson = patch.step.session;
+    if (patch.step?.kind === "wkLesson") {
+      this.pausedLesson = patch.step.session;
+      this.persistLesson(patch.step.session);
+    }
     for (const listener of this.stepListeners) listener(this.state);
   }
 
@@ -887,6 +960,55 @@ class ReviewStore {
     this.set({ step: { kind: "blocked", failure: "PERMISSION" } });
   }
 
+  /**
+   * Keeps the batch's place on the device whenever it moves - not on a keystroke - so the batch
+   * survives the process being killed. Best-effort: a place that could not be kept costs only the
+   * resume offer, never the lesson in front of the reader.
+   */
+  private persistLesson(session: WaniKaniLessonSession) {
+    const saved = savedLessonOf(session);
+    const key = JSON.stringify(saved);
+    if (key === this.savedLessonKey) return;
+    this.savedLessonKey = key;
+    try {
+      void WaniKani.saveLessonProgress(saved).catch(() => {
+        this.savedLessonKey = null;
+      });
+    } catch {
+      this.savedLessonKey = null;
+    }
+  }
+
+  /** The batch is finished or gone: forget it here and on the device. */
+  private clearPausedLesson() {
+    this.pausedLesson = null;
+    this.savedLessonKey = null;
+    if (this.lessonOverview != null) this.lessonOverview = {...this.lessonOverview, saved: null};
+    try {
+      void WaniKani.clearLessonProgress().catch(() => {});
+    } catch {
+      // Nothing more to do: the next resume revalidates against the live queue anyway.
+    }
+  }
+
+  /** A lesson setting changed in Settings: the hub re-reads the lessons row's state the next time it is read. */
+  lessonSettingsChanged() {
+    void this.readLessonOverview(this.hubRequest);
+  }
+
+  /** Reads the lessons row's on-device state and shows it on the hub when it is still the hub. */
+  private async readLessonOverview(request: number): Promise<void> {
+    let overview: WaniKaniLessonOverview | null = null;
+    try {
+      overview = await WaniKani.lessonOverview();
+    } catch {
+      overview = null;
+    }
+    if (request !== this.hubRequest) return;
+    this.lessonOverview = overview;
+    if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
+  }
+
   /** A deck removed in Settings must not resume through an old session retained by the store. */
   studyDeckSelectionChanged(ids: number[] | null) {
     if (ids != null && this.state.deck != null && !ids.includes(this.state.deck.id)) {
@@ -939,6 +1061,8 @@ class ReviewStore {
     this.queueRetryAt = null;
     this.lastHub = null;
     this.pausedLesson = null;
+    this.savedLessonKey = null;
+    this.lessonOverview = null;
     this.pausedReview = null;
     // Reset deliberately retires the configuration gate too; its stale finally is still forbidden
     // from clearing any later action.
@@ -989,6 +1113,7 @@ class ReviewStore {
       pausedReview: this.pausedReview,
       reviewFailure: step?.reviewFailure ?? null,
       lessonFailure: step?.lessonFailure ?? null,
+      lessonOverview: this.lessonOverview,
       learningPreferences: step?.learningPreferences ?? null,
       learningPreferencesFailed: step?.learningPreferencesFailed ?? false,
       sessionFinished: step?.sessionFinished ?? false,
@@ -1018,6 +1143,7 @@ class ReviewStore {
     }
     const request = ++this.hubRequest;
     void this.syncOutbox(false);
+    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true, failed: false, failure: null,
       ...(options.sessionFinished ? {sessionFinished: true} : {})})});
     const learning = WaniKani.getLearningPreferences().then(
@@ -1050,6 +1176,7 @@ class ReviewStore {
   private async refreshWaniKaniHub(): Promise<void> {
     const request = this.hubRequest;
     void this.syncOutbox(false);
+    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true})});
     const learning = WaniKani.getLearningPreferences().then(
       (preferences) => ({preferences, failed: false}),
@@ -1230,7 +1357,16 @@ class ReviewStore {
         }
         if (request !== this.hubRequest) return;
         const taken = takeSessionItems(queue.items, preferences?.sessionSize ?? 0);
-        const synonyms = await this.readSynonyms(taken.map((item) => item.subjectId));
+        const [synonyms] = await Promise.all([
+          this.readSynonyms(taken.map((item) => item.subjectId)),
+          (async () => {
+            try {
+              this.autoplayAudio = (await WaniKani.getLessonPreferences()).autoplay === true;
+            } catch {
+              this.autoplayAudio = false;
+            }
+          })(),
+        ]);
         if (request !== this.hubRequest) return;
         this.pausedReview = startWaniKaniSession(taken, preferences?.varyFont === true, synonyms);
         this.set({ step: { kind: "wkReview", session: this.pausedReview } });
@@ -1277,6 +1413,10 @@ class ReviewStore {
         // queue rate-limit is active and can still prevent an unnecessary queue request.
         const preferences = await WaniKani.getLearningPreferences();
         if (request !== this.hubRequest) return;
+        // The on-device lessons state the hub last read (the Apprentice pause, the batch left
+        // part-way): local, kept fresh by every hub read and by a change in Settings, so tapping
+        // the row costs no extra wait.
+        const overview = this.lessonOverview;
         this.set({step: this.hubStep({learningPreferences: preferences,
           learningPreferencesFailed: false, lessonFailure: null})});
         // The goal always exists; what the day already had is what the batch cannot spend.
@@ -1286,6 +1426,16 @@ class ReviewStore {
           this.set({step: {kind: "wkLesson", session: this.pausedLesson}});
           return;
         }
+        // A batch left part-way before the app was closed comes back first, revalidated against the
+        // live queue; one with nothing left waiting falls through to a fresh batch.
+        if (overview?.saved != null && await this.resumeSavedLesson(request)) return;
+        if (request !== this.hubRequest) return;
+        // The Apprentice pause is the reader's own rule, read from the device: no request is spent
+        // finding out that lessons are paused.
+        if (overview?.paused === true) {
+          this.set({step: this.hubStep({lessonFailure: null})});
+          return;
+        }
         const wait = this.rateLimitWaitSeconds();
         if (wait != null) {
           this.set({step: this.hubStep({lessonFailure: {
@@ -1293,7 +1443,7 @@ class ReviewStore {
           }})});
           return;
         }
-        await this.enterWaniKaniLessons(Math.min(LESSON_BATCH_SIZE, budget));
+        await this.enterWaniKaniLessons(budget);
       } catch (error) {
         if (request !== this.hubRequest) return;
         this.set({step: this.hubStep({lessonFailure: {
@@ -1306,12 +1456,51 @@ class ReviewStore {
   }
 
   /**
-   * Reads the lesson queue and enters a batch of it. The batch is [LESSON_BATCH_SIZE] of what is
-   * waiting - WaniKani's own default lesson batch - and the rest stay queued for the next one.
+   * Continues the batch left part-way: the saved subjects revalidated against the live lesson queue.
+   * True when this call settled the tap (the batch is on screen, or a failure is shown); false when
+   * nothing of it is still waiting, so the caller starts a fresh batch instead.
    */
-  private async enterWaniKaniLessons(batchSize = LESSON_BATCH_SIZE): Promise<void> {
+  private async resumeSavedLesson(request: number): Promise<boolean> {
+    const result = await WaniKani.resumeLesson();
+    if (request !== this.hubRequest) return true;
+    switch (result.status) {
+      case "ready": {
+        const session = restoreLessonSession(result.items, result.progress, result.remaining);
+        this.pausedLesson = session;
+        this.savedLessonKey = JSON.stringify(savedLessonOf(session));
+        // Persist the revalidated place, which may differ from what was saved.
+        void WaniKani.saveLessonProgress(savedLessonOf(session)).catch(() => {
+          this.savedLessonKey = null;
+        });
+        this.set({step: {kind: "wkLesson", session}});
+        return true;
+      }
+      case "gone":
+        this.clearPausedLesson();
+        return false;
+      case "needsToken":
+        this.accountUnavailableInSession("disconnected");
+        return true;
+      case "authRejected":
+        this.accountUnavailableInSession("expired");
+        return true;
+      case "failed":
+        if (result.failure === "RATE_LIMITED") this.rememberQueueRateLimit(result.retryAfterSeconds);
+        this.set({step: this.hubStep({lessonFailure: {
+          failure: result.failure, retryAfterSeconds: result.retryAfterSeconds ?? null,
+        }})});
+        return true;
+    }
+  }
+
+  /**
+   * Reads the lesson queue and enters a batch of it. The batch is the account's own lesson batch size
+   * (the native side reads it from WaniKani and arranges the queue so it is not all vocabulary),
+   * still capped by [budget], what is left of the day's goal; the rest stay queued for the next one.
+   */
+  private async enterWaniKaniLessons(budget = LESSON_BATCH_SIZE): Promise<void> {
     const request = this.hubRequest;
-    const queue = await WaniKani.lessonsQueue();
+    const queue = await WaniKani.lessonsQueue(budget);
     if (request !== this.hubRequest) return;
     if (queue.status === "available" || queue.status === "empty") {
       this.lastHub = this.hubStep({lessonFailure: null, lessonsLocked: false});
@@ -1323,6 +1512,7 @@ class ReviewStore {
           await this.enterWaniKaniHome({force: true});
           return;
         }
+        const batchSize = Math.max(1, Math.min(queue.batchSize ?? LESSON_BATCH_SIZE, budget));
         const batch = queue.items.slice(0, batchSize);
         const session = startWaniKaniLessonSession(batch, queue.items.length - batch.length);
         // Held from the first moment, so leaving the page mid-batch keeps the reader's place.
@@ -1331,7 +1521,7 @@ class ReviewStore {
         return;
       }
       case "empty":
-        this.pausedLesson = null;
+        this.clearPausedLesson();
         await this.enterWaniKaniHome({force: true});
         return;
       case "locked": {
@@ -1547,9 +1737,11 @@ class ReviewStore {
       try {
         let correct: boolean;
         let nudge: string | null = null;
+        let heard: string | null = null;
         if (kana != null) {
           const judged = await WaniKani.readingAnswer(kana);
           correct = item.readings.includes(judged);
+          heard = judged;
           // The kun'yomi where the on'yomi is wanted (or the reverse) is another reading of the
           // same kanji: said again, not counted against the reader.
           if (!correct) nudge = readingTypeNudge(judged, item);
@@ -1590,6 +1782,15 @@ class ReviewStore {
             },
           });
           return;
+        }
+        // The optional autoplay: a correct reading of a vocabulary word says the word, in the reader's
+        // voice and with the recording of the reading just given. Never a reason to hold the answer.
+        if (heard != null && this.autoplayAudio && (item.audios?.length ?? 0) > 0) {
+          try {
+            void WaniKani.playPronunciation(item.subjectId, heard, item.audios ?? []).catch(() => {});
+          } catch {
+            // A recording that cannot play is a recording that is not played.
+          }
         }
         // A right answer stops on its own card with the answer left in the field, so the keyboard
         // stays up and Enter can continue. The next prompt is not asked until the reader continues.
@@ -2014,6 +2215,7 @@ class ReviewStore {
         if (result.status === "dailyLimitReached") {
           const paused = {...pending, phase: "quizzing" as const};
           this.pausedLesson = paused;
+          this.persistLesson(paused);
           const current = this.state.step;
           if (
             (current.kind === "wkLesson" && current.session === pending) ||
@@ -2064,7 +2266,7 @@ class ReviewStore {
     if (next >= session.batch.length) {
       const visible =
         this.state.step.kind === "wkLesson" && this.state.step.session === session;
-      this.pausedLesson = null;
+      this.clearPausedLesson();
       if (visible) {
         void this.enterWaniKaniHome({force: true, sessionFinished: true});
       } else if (this.state.step.kind === "wkHome") {

@@ -83,6 +83,13 @@ internal sealed interface WaniKaniFetchWithMeta {
     ) : WaniKaniFetchWithMeta
 }
 
+/** What fetching one pronunciation audio answered. */
+internal sealed interface WaniKaniAudioFetch {
+    /** The audio file, bounded, with the media type the server gave it. */
+    class Bytes(val bytes: ByteArray, val contentType: String) : WaniKaniAudioFetch
+    data class Failed(val failure: WaniKaniFailure) : WaniKaniAudioFetch
+}
+
 /** What one `POST /reviews` answered, with the reason a refusal came with. */
 internal sealed interface WaniKaniReviewWrite {
 
@@ -160,6 +167,79 @@ internal open class WaniKaniApi {
         return withContext(Dispatchers.IO) {
             fetch(image, null, MAX_IMAGE_BYTES) { text ->
                 if (looksLikeSvg(text)) WaniKaniFetch.Body(text) else WaniKaniFetch.Failed(WaniKaniFailure.MALFORMED)
+            }
+        }
+    }
+
+    /**
+     * `GET <url>`, one pronunciation audio, with no credentials on it and no redirect followed.
+     *
+     * Held to [WaniKaniPolicy.isAllowedAudio] before a socket is touched, bounded to [MAX_AUDIO_BYTES]
+     * by declared length and while reading, and refused unless the server calls it audio (or an
+     * opaque binary, which an S3 object without a type is): text that happens to answer is never
+     * handed to a media player.
+     */
+    open suspend fun getAudio(url: String): WaniKaniAudioFetch {
+        val target = try {
+            URI(url)
+        } catch (e: URISyntaxException) {
+            return WaniKaniAudioFetch.Failed(WaniKaniFailure.MALFORMED)
+        }
+        if (!WaniKaniPolicy.isAllowedAudio(target)) return WaniKaniAudioFetch.Failed(WaniKaniFailure.MALFORMED)
+        return withContext(Dispatchers.IO) {
+            val connection = try {
+                target.toURL().openConnection() as HttpURLConnection
+            } catch (e: IOException) {
+                return@withContext WaniKaniAudioFetch.Failed(WaniKaniFailure.OFFLINE)
+            }
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.setRequestProperty("Accept", "audio/mpeg, audio/ogg, audio/*")
+            try {
+                val code = connection.responseCode
+                when {
+                    code in 200..299 -> {
+                        val type = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
+                        val declared = connection.contentLengthLong
+                        when {
+                            type == null || !(type.startsWith("audio/") || type.endsWith("octet-stream")) ->
+                                WaniKaniAudioFetch.Failed(WaniKaniFailure.MALFORMED)
+                            declared > MAX_AUDIO_BYTES -> WaniKaniAudioFetch.Failed(WaniKaniFailure.TOO_LARGE)
+                            else -> {
+                                val out = ByteArrayOutputStream()
+                                val buffer = ByteArray(CHUNK_BYTES)
+                                var total = 0
+                                connection.inputStream.use { input ->
+                                    while (true) {
+                                        coroutineContext.ensureActive()
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        total += read
+                                        if (total > MAX_AUDIO_BYTES) {
+                                            return@withContext WaniKaniAudioFetch.Failed(WaniKaniFailure.TOO_LARGE)
+                                        }
+                                        out.write(buffer, 0, read)
+                                    }
+                                }
+                                if (total == 0) WaniKaniAudioFetch.Failed(WaniKaniFailure.MALFORMED)
+                                else WaniKaniAudioFetch.Bytes(out.toByteArray(), type)
+                            }
+                        }
+                    }
+                    code == HttpURLConnection.HTTP_NOT_FOUND -> WaniKaniAudioFetch.Failed(WaniKaniFailure.SERVER)
+                    code == HTTP_TOO_MANY_REQUESTS -> WaniKaniAudioFetch.Failed(WaniKaniFailure.RATE_LIMITED)
+                    else -> WaniKaniAudioFetch.Failed(WaniKaniFailure.SERVER)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SocketTimeoutException) {
+                WaniKaniAudioFetch.Failed(WaniKaniFailure.TIMEOUT)
+            } catch (e: IOException) {
+                WaniKaniAudioFetch.Failed(WaniKaniFailure.OFFLINE)
+            } finally {
+                connection.disconnect()
             }
         }
     }
@@ -499,6 +579,7 @@ internal open class WaniKaniApi {
         const val CHUNK_BYTES = 16 * 1024
         const val MAX_JSON_BYTES = 1 shl 20
         const val MAX_IMAGE_BYTES = 512 shl 10
+        const val MAX_AUDIO_BYTES = 2 shl 20
         const val MAX_REJECTION_BYTES = 8 * 1024
     }
 }
@@ -517,6 +598,14 @@ internal object WaniKaniPolicy {
     private val ALLOWED_HOSTS = setOf(API_HOST, "cdn.wanikani.com")
 
     private val ALLOWED_DOCUMENT_HOSTS = setOf("wanikani.com", "www.wanikani.com")
+
+    /**
+     * Where a subject's `pronunciation_audios` live: `files.wanikani.com`, a plain S3-backed file
+     * host that answers the file directly (no redirect), and the older `cdn.wanikani.com`. Held apart
+     * from [ALLOWED_HOSTS] so the audio host is only ever reachable through [isAllowedAudio] - a
+     * request that carries no token, ever.
+     */
+    private val ALLOWED_AUDIO_HOSTS = setOf("files.wanikani.com", "cdn.wanikani.com")
 
     /** True when [url] may be contacted. */
     fun isAllowed(url: URI): Boolean {
@@ -538,6 +627,30 @@ internal object WaniKaniPolicy {
         if (url.port != -1 && url.port != HTTPS_PORT) return false
         if (url.fragment != null) return false
         return url.path?.startsWith("/v2/") == true
+    }
+
+    /**
+     * True when [url] is a pronunciation audio Gaten may download: https on the default port, on one
+     * of [ALLOWED_AUDIO_HOSTS], with no credentials, query or fragment. Audio urls arrive as text in
+     * a subject payload, and a cached or relayed one is text on the device that no one re-signs, so it
+     * is checked here before a socket is touched.
+     */
+    fun isAllowedAudio(url: URI): Boolean {
+        if (!url.scheme.equals("https", ignoreCase = true)) return false
+        if (url.userInfo != null || url.fragment != null || url.query != null) return false
+        if (url.port != -1 && url.port != HTTPS_PORT) return false
+        val host = url.host?.lowercase() ?: return false
+        return host in ALLOWED_AUDIO_HOSTS && !url.path.isNullOrEmpty() && url.path != "/"
+    }
+
+    /** [isAllowedAudio] for text; false for anything that is not a URI at all. */
+    fun isAllowedAudio(url: String?): Boolean {
+        if (url.isNullOrEmpty()) return false
+        return try {
+            isAllowedAudio(URI(url))
+        } catch (e: URISyntaxException) {
+            false
+        }
     }
 
     /**

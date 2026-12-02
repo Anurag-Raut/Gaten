@@ -34,6 +34,11 @@ function loadReviewStore(wk = {}) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
       // The on-device review outbox: an answer is queued, then drained in the background.
+      if (name === 'lessonOverview') return async () => null;
+      if (name === 'saveLessonProgress') return async () => true;
+      if (name === 'clearLessonProgress') return async () => true;
+      if (name === 'getLessonPreferences') return async () => ({apprenticePause: 0, voice: 'female', autoplay: false});
+      if (name === 'playPronunciation') return async () => ({status: 'playing'});
       if (name === 'queueReview') return async () => ({status: 'queued'});
       if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
       if (name === 'reviewOutbox') return async () => ({pending: 0, authRejected: false, lastError: null, rejected: []});

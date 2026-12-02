@@ -148,7 +148,8 @@ private fun decodeReviewSubject(resource: JSONObject): WaniKaniReviewItem? {
         readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
         contextSentences = decodeContextSentences(data.optJSONArray("context_sentences")),
         readingType = decodePrimaryReadingType(data.optJSONArray("readings")),
-        otherReadings = decodeOtherReadings(data.optJSONArray("readings"))
+        otherReadings = decodeOtherReadings(data.optJSONArray("readings")),
+        audios = decodeAudiosFor(type, data)
     )
 }
 
@@ -359,9 +360,18 @@ internal fun decodeLessonSubject(resource: JSONObject, assignmentId: Int): WaniK
             decodeIds(data.optJSONArray("amalgamation_subject_ids")).take(30)
         } else {
             emptyList()
-        }
+        },
+        audios = decodeAudiosFor(type, data)
     )
 }
+
+/** The playable `pronunciation_audios` of a vocabulary subject; none for the kinds that have no recording. */
+private fun decodeAudiosFor(type: String, data: JSONObject): List<WaniKaniAudio> =
+    if (type == "vocabulary" || type == "kana_vocabulary") {
+        decodePronunciationAudios(data.optJSONArray("pronunciation_audios"))
+    } else {
+        emptyList()
+    }
 
 /** The `ja`/`en` pairs of a subject's `context_sentences`, dropping any entry missing either half. */
 private fun decodeContextSentences(array: JSONArray?): List<WaniKaniContextSentence> {
@@ -419,7 +429,10 @@ internal fun decodeEntitlement(text: String): WaniKaniEntitlement? {
     return WaniKaniEntitlement(
         maxLevelGranted = subscription.optInt("max_level_granted", WaniKaniEntitlement.FREE_LEVEL),
         type = type,
-        periodEndsAt = periodEndsAt
+        periodEndsAt = periodEndsAt,
+        lessonsBatchSize = decodeLessonsBatchSize(
+            resource.optJSONObject("data")?.optJSONObject("preferences")
+        )
     )
 }
 
@@ -437,7 +450,14 @@ internal fun decodeCachedEntitlement(text: String): WaniKaniEntitlement? {
         else -> WaniKaniEntitlement.Type.UNKNOWN
     }
     val periodEndsAt = if (cached.isNull("period_ends_at")) null else cached.optLong("period_ends_at", 0L)
-    return WaniKaniEntitlement(granted, type, periodEndsAt)
+    val batch = if (cached.isNull("lessons_batch_size")) null else cached.optInt("lessons_batch_size", 0)
+    return WaniKaniEntitlement(granted, type, periodEndsAt, batch?.takeIf { it > 0 })
+}
+
+/** `preferences.lessons_batch_size` when it is a whole number WaniKani could have sent, else null. */
+private fun decodeLessonsBatchSize(preferences: JSONObject?): Int? {
+    if (preferences == null || preferences.isNull("lessons_batch_size")) return null
+    return preferences.optInt("lessons_batch_size", 0).takeIf { it in 1..MAX_ACCOUNT_LESSON_BATCH }
 }
 
 /**

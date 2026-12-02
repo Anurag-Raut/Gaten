@@ -60,6 +60,7 @@ import {reviewFontFor} from "./review-session";
 import {reviewCue} from "./wanikani-cue";
 import {MnemonicText} from "../reference/ReferenceText";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {PronunciationButton} from "./PronunciationButton";
 import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
 import {synonymsFor, type WaniKaniSession} from "./review-store";
 import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-detail-tabs";
@@ -75,7 +76,14 @@ function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) 
     return (
       <View style={styles.detailBlock}>
         <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary reading</Text>
-        <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
+        <View style={styles.readingRow}>
+          <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
+          <PronunciationButton
+            subjectId={item.subjectId}
+            reading={item.primaryReading}
+            audios={item.audios}
+          />
+        </View>
         {item.readingMnemonic !== "" && (
           <>
             <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
@@ -554,6 +562,7 @@ const styles = StyleSheet.create({
   detailLabelSpaced: {marginTop: spacing.l},
   detailText: {...typeScale.bodyMedium, marginTop: spacing.xs},
   detailJapanese: {...typeScale.glyphMedium, marginTop: spacing.xs, ...HERO_LETTERING},
+  readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   contextSpaced: {marginTop: spacing.l},
   contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
   synonymRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44},

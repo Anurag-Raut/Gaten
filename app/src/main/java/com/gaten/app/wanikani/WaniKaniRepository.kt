@@ -86,7 +86,25 @@ object WaniKaniRepository {
      * The subjects waiting to be learned right now, freshly asked of WaniKani and kept nowhere. The
      * lesson half of the queue read: the same two requests, against the lessons filter.
      */
-    suspend fun lessonsQueue(context: Context): WaniKaniLessonQueue = client(context).lessonsQueue()
+    suspend fun lessonsQueue(context: Context, dailyBudget: Int = NO_LESSON_BUDGET): WaniKaniLessonQueue =
+        client(context).lessonsQueue(dailyBudget)
+
+    /** The unfinished lesson batch revalidated against the live queue; see [WaniKaniClient.resumeLesson]. */
+    suspend fun resumeLesson(context: Context): WaniKaniLessonResume = client(context).resumeLesson()
+
+    /** Keeps the account's unfinished lesson batch on the device. */
+    fun saveLessonProgress(context: Context, saved: WaniKaniSavedLesson): Boolean =
+        client(context).saveLessonProgress(saved)
+
+    /** Forgets the account's unfinished lesson batch. */
+    fun clearLessonProgress(context: Context): Boolean = client(context).clearLessonProgress()
+
+    /** The lessons row's state from the device alone: Apprentice gate, batch size, unfinished batch. */
+    fun lessonOverview(context: Context, apprenticeLimit: Int): WaniKaniLessonOverview? =
+        client(context).lessonOverview(apprenticeLimit)
+
+    /** The folder the pronunciation audio is cached in: inside the cache, so a disconnect clears it. */
+    fun audioDir(context: Context): File = File(File(context.applicationContext.noBackupFilesDir, CACHE), "audio")
 
     /**
      * Starts one lesson with `PUT /assignments/<id>/start` - the only documented way to finish one,
