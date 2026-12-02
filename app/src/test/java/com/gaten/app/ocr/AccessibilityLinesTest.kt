@@ -208,4 +208,80 @@ class AccessibilityLinesTest {
 
     private fun ocrLine(text: String, bounds: Box) =
         ScreenLine(text, bounds, false, interpolateCharBoxes(text, bounds, false))
+
+    private fun ocrLine(text: String, left: Int, top: Int) =
+        ScreenLine(text, Box(left, top, left + 40 * text.length, top + 60), false, row(text.length, left, top))
+
+    private fun exactLine(text: String, left: Int, top: Int) =
+        ScreenLine(text, Box(left, top, left + 40 * text.length, top + 60), false, row(text.length, left, top),
+            source = LineSource.ACCESSIBILITY)
+
+    @Test
+    fun appTextThatOcrMisreadInPlaceIsKept() {
+        // ML Kit's 残 for 躾: one character in twenty is wrong, the line is plainly the same one.
+        val ocr = ScreenText(listOf(ocrLine("子供の頃から残けられてないとこうはならな", 40, 600)), 1080, 2400)
+        val app = exactLine("子供の頃から躾けられてないとこうはならな", 40, 600)
+        assertEquals(listOf(app), AccessibilityLines.matchingFrame(listOf(app), ocr))
+    }
+
+    @Test
+    fun appTextThatMovedAfterTheScreenshotIsDropped() {
+        // The page scrolled between the screenshot and the walk: the tree's line now sits where the
+        // frozen frame shows a different line.
+        val ocr = ScreenText(listOf(ocrLine("今日はいい天気ですね", 40, 600), ocrLine("明日は雨が降ります", 40, 700)), 1080, 2400)
+        val moved = exactLine("子供の頃から躾けられて", 40, 600)
+        val stillThere = exactLine("明日は雨が降ります", 40, 700)
+        assertEquals(listOf(stillThere), AccessibilityLines.matchingFrame(listOf(moved, stillThere), ocr))
+    }
+
+    @Test
+    fun appTextWhereTheFrameShowsNoTextIsDropped() {
+        val ocr = ScreenText(listOf(ocrLine("明日は雨が降ります", 40, 700)), 1080, 2400)
+        assertEquals(emptyList<ScreenLine>(), AccessibilityLines.matchingFrame(listOf(exactLine("消えた字幕", 40, 1500)), ocr))
+    }
+
+    @Test
+    fun aShortLinkInsideALongerOcrLineIsKept() {
+        // Chrome exposes a link as its own node in the middle of a sentence OCR reads as one line.
+        val ocr = ScreenText(listOf(ocrLine("とは、人間社会・集団の規範", 40, 600)), 1080, 2400)
+        val link = exactLine("集団", 40 + 40 * 7, 600)
+        assertEquals(listOf(link), AccessibilityLines.matchingFrame(listOf(link), ocr))
+    }
+
+    @Test
+    fun fullAndHalfWidthFormsAgree() {
+        val ocr = ScreenText(listOf(ocrLine("本当?ABC", 40, 600)), 1080, 2400)
+        val app = exactLine("本当？ＡＢＣ", 40, 600)
+        assertEquals(1.0, AccessibilityLines.frameAgreement(app, ocr), 1e-9)
+    }
+
+    @Test
+    fun withoutAnOcrIndexTheAppTextStands() {
+        val app = exactLine("躾ける", 40, 600)
+        assertEquals(listOf(app), AccessibilityLines.matchingFrame(listOf(app), null))
+    }
+
+    @Test
+    fun aLoneMisreadKanjiNodeIsKeptByTheSentenceAroundIt() {
+        // Chrome: しつけ（ | 躾 | ・仕付けまたは仕付）とは — the bold 躾 is its own node, and OCR read it as 残.
+        val ocr = ScreenText(listOf(ocrLine("しつけ（残・仕付けまたは仕付）とは", 40, 600)), 1080, 2400)
+        val before = exactLine("しつけ（", 40, 600)
+        val kanji = exactLine("躾", 40 + 40 * 4, 600)
+        val after = exactLine("・仕付けまたは仕付）とは", 40 + 40 * 5, 600)
+        assertEquals(0.0, AccessibilityLines.frameAgreement(kanji, ocr), 1e-9)
+        assertEquals(listOf(before, kanji, after), AccessibilityLines.matchingFrame(listOf(before, kanji, after), ocr))
+    }
+
+    @Test
+    fun aLoneMisreadNodeWithNothingAroundItFallsBackToOcr() {
+        val ocr = ScreenText(listOf(ocrLine("残", 40, 600)), 1080, 2400)
+        assertEquals(emptyList<ScreenLine>(), AccessibilityLines.matchingFrame(listOf(exactLine("躾", 40, 600)), ocr))
+    }
+
+    @Test
+    fun aStaleNodeIsNotRescuedByARowItDoesNotMatch() {
+        val ocr = ScreenText(listOf(ocrLine("今日はいい天気ですね", 40, 600)), 1080, 2400)
+        val stale = listOf(exactLine("子供の", 40, 600), exactLine("頃から", 160, 600))
+        assertEquals(emptyList<ScreenLine>(), AccessibilityLines.matchingFrame(stale, ocr))
+    }
 }

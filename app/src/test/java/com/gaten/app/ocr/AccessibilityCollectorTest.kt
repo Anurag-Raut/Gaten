@@ -42,11 +42,10 @@ class AccessibilityCollectorTest {
 
     private fun make(
         clock: Clock = Clock(),
-        traversal: Long = 100,
-        rect: Long = 80,
         maxChars: Int = 2000,
-        maxNodes: Int = 4000
-    ) = AccessibilityCollector("com.gaten", 1080, 2400, { clock.now }, traversal, rect, maxChars, maxNodes)
+        maxNodes: Int = 4000,
+        isCancelled: () -> Boolean = { false }
+    ) = AccessibilityCollector("com.gaten", 1080, 2400, { clock.now }, maxChars, maxNodes, isCancelled)
 
     @Test
     fun keepsVisibleJapaneseTextInTreeOrder() {
@@ -124,30 +123,47 @@ class AccessibilityCollectorTest {
     }
 
     @Test
-    fun theRectangleBudgetStopsAskingAndKeepsTheTextExact() {
-        val clock = Clock()
-        val nodes = List(5) {
-            Fake(text = "犬猫の", hasCharacterLocations = true, clock = clock, rectCostMs = 40,
-                rects = { _, l -> List(l) { Box(0, 0, 10, 10) } })
-        }
-        val result = make(clock, rect = 80).collect(listOf(Fake(children = nodes)))!!
-        assertTrue(result.rectsTruncated)
-        assertEquals(5, result.nodes.size)
-        assertEquals(3, result.nodes.count { it.charRects != null })
-        assertEquals(2, nodes.count { it.rectCalls == 0 })
-    }
-
-    @Test
-    fun runningOutOfTraversalBudgetDiscardsTheWholePass() {
+    fun aSlowTreeIsReadToTheEndWithNoTimeLimit() {
         val clock = Clock()
         val tree = object : A11yNodeView by Fake(text = "犬猫", children = emptyList()) {
             override val childCount = 3
             override fun child(index: Int): A11yNodeView {
-                clock.now += 60 // each child costs more than the budget allows for three
+                clock.now += 5_000 // far slower than any phone: still read, because no clock decides
+                return Fake(text = "子供の頃から躾けられて", clock = clock, hasCharacterLocations = true,
+                    rectCostMs = 5_000, rects = { _, l -> List(l) { Box(0, 0, 10, 10) } })
+            }
+        }
+        val result = make(clock).collect(listOf(tree))!!
+        assertEquals(4, result.nodes.size)
+        assertEquals(3, result.withCharRects)
+    }
+
+    @Test
+    fun cancellingMidWalkStopsAtTheNextNodeAndFallsBack() {
+        var asked = 0
+        val tree = object : A11yNodeView by Fake(text = "犬猫", children = emptyList()) {
+            override val childCount = 3
+            override fun child(index: Int): A11yNodeView {
+                asked++
                 return Fake(text = "犬猫")
             }
         }
-        assertNull(make(clock, traversal = 100).collect(listOf(tree)))
+        var cancelled = false
+        val collector = make(isCancelled = { cancelled.also { cancelled = true } })
+        // The first check passes and the root is read; the second check sees the cancellation.
+        assertNull(collector.collect(listOf(tree)))
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun cancellingDuringTheCharacterPhaseStopsAskingForRectangles() {
+        var cancelled = false
+        val nodes = List(3) {
+            Fake(text = "犬猫の", hasCharacterLocations = true,
+                rects = { _, l -> cancelled = true; List(l) { Box(0, 0, 10, 10) } })
+        }
+        assertNull(make(isCancelled = { cancelled }).collect(listOf(Fake(children = nodes))))
+        assertEquals(1, nodes.sumOf { it.rectCalls })
     }
 
     @Test

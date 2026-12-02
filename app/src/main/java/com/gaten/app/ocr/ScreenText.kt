@@ -52,7 +52,11 @@ data class ScreenText(val lines: List<ScreenLine>, val width: Int, val height: I
 /** Where the full-screen pass stands, as the overlay has to present it. */
 sealed interface ScanState {
     data object Scanning : ScanState
-    data class Ready(val screen: ScreenText) : ScanState
+    /**
+     * [screen] is usable. [refining] while the app's own text (the accessibility pass) is still to
+     * be merged in: the index is drawn, but a tap or lasso waits for the exact one.
+     */
+    data class Ready(val screen: ScreenText, val refining: Boolean = false) : ScanState
     data object Unavailable : ScanState
 }
 

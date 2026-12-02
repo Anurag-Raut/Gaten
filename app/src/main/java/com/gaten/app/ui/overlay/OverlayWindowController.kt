@@ -58,7 +58,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withTimeoutOrNull
 import com.gaten.app.ocr.A11yCollection
 import com.gaten.app.ocr.AccessibilityLines
 
@@ -69,9 +68,6 @@ private const val PauseAfterFreezeMs = 100L
 
 /** Longest the overlay waits for its frozen first frame to reach the display. */
 private const val FreezeTimeoutMs = 250L
-
-/** Longest the index waits for the accessibility pass once OCR is done; it started with the capture. */
-private const val AccessibilityWaitMs = 300L
 
 /** How long a lost window focus has to stay away before the overlay treats it as the user leaving. */
 private const val FocusBounceMs = 200L
@@ -119,6 +115,8 @@ class OverlayWindowController(
 
     /** The accepted capture's detector pass starts before the frozen-frame/UI transition. */
     private var pendingScan: Deferred<ScreenText?>? = null
+    private var pendingExactScan: Deferred<ScreenText?>? = null
+    private var pendingAccessibility: Deferred<A11yCollection?>? = null
 
     /**
      * Puts [bitmap]'s capture on screen, replacing any overlay already up, and pauses the media
@@ -142,8 +140,8 @@ class OverlayWindowController(
         showCloseButton: Boolean = true,
         /**
          * The accessibility pass started with the capture (see the service), or null when none ran.
-         * Its text replaces the OCR reading of the same screen areas; anything it does not deliver
-         * in time leaves the index exactly what OCR alone would have made.
+         * Its text replaces the OCR reading of the same screen areas once it finishes, however long
+         * that takes; closing the overlay cancels it.
          */
         accessibility: Deferred<A11yCollection?>? = null,
         admission: () -> Boolean
@@ -151,6 +149,7 @@ class OverlayWindowController(
         hide()
         if (!admission()) {
             Log.d(TAG, "Screen off or locked - not showing the captured overlay")
+            accessibility?.cancel()
             return false
         }
 
@@ -161,12 +160,18 @@ class OverlayWindowController(
             Log.d(TAG, "Early screen scan submitted" +
                 " (+${GatenAccessibilityService.elapsedSinceTrigger()} ms since the trigger)")
             val ocr = ScreenTextScanner.scan(context, bitmap)
-            val result = mergeAccessibilityText(ocr, bitmap, accessibility)
-            Log.d(TAG, "Early screen scan ${if (result == null) "unavailable" else "ready"}" +
+            Log.d(TAG, "Early screen scan ${if (ocr == null) "unavailable" else "ready"}" +
                 " in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms")
-            result
+            ocr
         }
         pendingScan = scan
+        // No timer: the exact index is ready when both readings are, whichever finishes last. The
+        // overlay shows the OCR index meanwhile and holds taps until this lands.
+        val exactScan = accessibility?.let { pass ->
+            scanScope.async { mergeAccessibilityText(scan.await(), bitmap, pass) }
+        }
+        pendingExactScan = exactScan
+        pendingAccessibility = accessibility
 
         val host = OverlayHost()
         val root = OverlayRoot(
@@ -229,10 +234,14 @@ class OverlayWindowController(
             host.onDestroy()
             scan.cancel()
             pendingScan = null
+            exactScan?.cancel()
+            pendingExactScan = null
+            accessibility?.cancel()
+            pendingAccessibility = null
             return false
         }
         host.onResume()
-        val current = Showing(root, host, token, scan)
+        val current = Showing(root, host, token, scan, exactScan)
         showing = current
         Log.d(TAG, "Overlay window added for a ${bitmap.width}x${bitmap.height} capture" +
             " (+${GatenAccessibilityService.elapsedSinceTrigger()} ms since the trigger)")
@@ -287,7 +296,7 @@ class OverlayWindowController(
             // Scheduled first: composing the lookup UI below blocks this thread for a while.
             mediaPauser.pause(PauseAfterFreezeMs)
             root.addView(
-                lookupView(bitmap, mapping, current.scan, showCloseButton),
+                lookupView(bitmap, mapping, current.scan, current.exactScan, showCloseButton),
                 FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
             )
         }
@@ -302,8 +311,9 @@ class OverlayWindowController(
 
     /**
      * [ocr] with the accessibility text in it: the app's own strings for every screen area that has
-     * them, OCR for the rest. [ocr] itself when the pass delivered nothing in time, nothing usable, or
-     * failed — the lookup then behaves exactly as it did before accessibility text existed.
+     * them and that the frozen frame agrees with ([AccessibilityLines.matchingFrame]), OCR for the
+     * rest. [ocr] itself when the pass delivered nothing usable or failed — the lookup then behaves
+     * exactly as it did before accessibility text existed. Waits for the pass to finish.
      */
     private suspend fun mergeAccessibilityText(
         ocr: ScreenText?,
@@ -312,11 +322,12 @@ class OverlayWindowController(
     ): ScreenText? {
         if (accessibility == null) return ocr
         return try {
-            val collection = withTimeoutOrNull(AccessibilityWaitMs) { accessibility.await() } ?: return ocr
+            val collection = accessibility.await() ?: return ocr
             val lines = AccessibilityLines.linesFor(collection.nodes) { ScreenTextScanner.tightenedLine(bitmap, it) }
-            val merged = AccessibilityLines.merge(ocr, lines, bitmap.width, bitmap.height)
+            val shown = AccessibilityLines.matchingFrame(lines, ocr)
+            val merged = AccessibilityLines.merge(ocr, shown, bitmap.width, bitmap.height)
             val kept = merged?.lines?.count { it.isExact } ?: 0
-            Log.d(TAG, "Accessibility text: $kept exact lines," +
+            Log.d(TAG, "Accessibility text: $kept exact lines, ${lines.size - shown.size} not on the frozen frame," +
                 " ${(ocr?.lines?.size ?: 0) - ((merged?.lines?.size ?: 0) - kept)} OCR lines dropped as covered")
             merged
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -332,6 +343,7 @@ class OverlayWindowController(
         bitmap: Bitmap,
         mapping: ViewMapping,
         scan: Deferred<ScreenText?>,
+        exactScan: Deferred<ScreenText?>?,
         showCloseButton: Boolean
     ) = ComposeView(context).apply {
         setContent {
@@ -348,6 +360,7 @@ class OverlayWindowController(
                         screenshot = bitmap,
                         mapping = mapping,
                         earlyScan = scan,
+                        exactScan = exactScan,
                         onTextEntryActive = ::setTextEntryActive,
                         showCloseButton = showCloseButton,
                         onDismiss = ::hide
@@ -456,6 +469,11 @@ class OverlayWindowController(
         showing = null
         pendingScan?.cancel()
         pendingScan = null
+        pendingExactScan?.cancel()
+        pendingExactScan = null
+        // Stops the tree walk at its next node if it is still running.
+        pendingAccessibility?.cancel()
+        pendingAccessibility = null
         if (current != null) {
             try {
                 // The lifecycle goes even if the window refuses to leave, the way the floating
@@ -517,7 +535,8 @@ class OverlayWindowController(
         val view: View,
         val host: OverlayHost,
         val token: Long,
-        val scan: Deferred<ScreenText?>
+        val scan: Deferred<ScreenText?>,
+        val exactScan: Deferred<ScreenText?>?
     )
 }
 

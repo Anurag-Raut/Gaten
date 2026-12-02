@@ -45,35 +45,33 @@ data class A11yCollection(
     val nodes: List<A11yTextNode>,
     val visited: Int,
     val withCharRects: Int,
-    val elapsedMs: Long,
-    /** True when the character-rectangle phase ran out of budget and later nodes use their node box. */
-    val rectsTruncated: Boolean
+    val elapsedMs: Long
 )
 
 /**
- * Walks accessibility trees for the text the screen shows, within a time budget.
+ * Walks accessibility trees for the text the screen shows.
  *
  * Phase one is the traversal: every node with non-blank [A11yNodeView.text] that is visible, not
  * sensitive, not Gaten's own, not mostly under a window above it ([A11yNodeView.bounds] against
- * [occluders]), on the display and holding Japanese is kept. It has [traversalBudgetMs]; running out
- * discards the whole pass (null), because a half-walked tree says nothing about what is missing and
- * the caller falls back to OCR exactly as if there were no accessibility text at all.
+ * [occluders]), on the display and holding Japanese is kept. Phase two asks the kept nodes that can
+ * for per-character rectangles, [maxCharsPerNode] characters at most each; a node whose answer is
+ * missing or malformed keeps its box and gets the fallback geometry — the text is exact either way.
  *
- * Phase two asks the kept nodes that can for per-character rectangles, [maxCharsPerNode] characters
- * at most each, within [rectBudgetMs]. A node the budget does not reach, or whose answer is missing or
- * malformed, keeps its box and gets the fallback geometry — the text is exact either way.
- *
- * Time comes from [clock] (milliseconds, monotonic), so the budget logic is deterministic in tests.
+ * No clock decides the result. Every node is a binder call into the app, and how long that takes
+ * depends on the phone and the page, so the pass runs until it is done and the caller waits for it
+ * to finish. It stops early only when [isCancelled] says nobody wants it any more (the overlay
+ * closed, a new capture started) or the tree passes [maxNodes], a size no screen of text reaches;
+ * both mean null, and the caller uses OCR alone. [clock] only measures the pass for the log.
  */
 class AccessibilityCollector(
     private val ownPackage: String,
     private val width: Int,
     private val height: Int,
     private val clock: () -> Long,
-    private val traversalBudgetMs: Long = TRAVERSAL_BUDGET_MS,
-    private val rectBudgetMs: Long = RECT_BUDGET_MS,
     private val maxCharsPerNode: Int = MAX_CHARS_PER_NODE,
     private val maxNodes: Int = MAX_NODES,
+    /** True once the capture this pass belongs to is gone; checked before every binder call. */
+    private val isCancelled: () -> Boolean = { false },
     /** Told why a pass gave nothing back, for the log. */
     private val report: (String) -> Unit = {}
 ) {
@@ -83,7 +81,7 @@ class AccessibilityCollector(
     /**
      * Collects from [roots] (the top window's first). [occludersFor] gives, for the root at an
      * index, the boxes of windows drawn above it. Returns null when nothing usable came back, the
-     * pass overran its traversal budget, or anything threw — all of which mean "use OCR".
+     * pass was cancelled, the tree passed [maxNodes], or anything threw — all of which mean "use OCR".
      */
     fun collect(
         roots: List<A11yNodeView>,
@@ -94,7 +92,7 @@ class AccessibilityCollector(
         // Every node handed out is released once, whatever way the pass ends.
         val handedOut = ArrayList<A11yNodeView>()
         var visited = 0
-        var overBudget = false
+        var stopped: String? = null
         try {
             for ((rootIndex, root) in roots.withIndex()) {
                 if (isOwn(root.packageName)) continue
@@ -103,8 +101,12 @@ class AccessibilityCollector(
                 stack.add(root)
                 handedOut.add(root)
                 while (stack.isNotEmpty()) {
-                    if (clock() - started > traversalBudgetMs || visited >= maxNodes) {
-                        overBudget = true
+                    if (isCancelled()) {
+                        stopped = "cancelled"
+                        break
+                    }
+                    if (visited >= maxNodes) {
+                        stopped = "tree passed $maxNodes nodes"
                         break
                     }
                     val node = stack.removeAt(stack.size - 1)
@@ -119,37 +121,37 @@ class AccessibilityCollector(
                         }
                     }
                 }
-                if (overBudget) break
-            }
-            if (overBudget) {
-                report("traversal stopped after $visited nodes in ${clock() - started} ms (budget ${traversalBudgetMs} ms, cap $maxNodes)")
-                return null
+                if (stopped != null) break
             }
             val nodes = ArrayList<A11yTextNode>(candidates.size)
             var withRects = 0
-            var rectsTruncated = false
-            val rectDeadline = clock() + rectBudgetMs
-            for (candidate in candidates) {
-                var rects: List<Box?>? = null
-                val view = candidate.view
-                val text = candidate.text
-                if (view.hasCharacterLocations && text.length <= maxCharsPerNode) {
-                    if (clock() > rectDeadline) {
-                        rectsTruncated = true
-                    } else {
+            if (stopped == null) {
+                for (candidate in candidates) {
+                    if (isCancelled()) {
+                        stopped = "cancelled"
+                        break
+                    }
+                    var rects: List<Box?>? = null
+                    val view = candidate.view
+                    val text = candidate.text
+                    if (view.hasCharacterLocations && text.length <= maxCharsPerNode) {
                         rects = view.characterRects(0, text.length)
                             ?.takeIf { it.size == text.length }
                             ?.map { rect -> rect?.let { AccessibilityLines.clip(it, width, height) } }
                         if (rects != null) withRects++
                     }
+                    nodes.add(A11yTextNode(text, candidate.bounds, rects))
                 }
-                nodes.add(A11yTextNode(text, candidate.bounds, rects))
+            }
+            if (stopped != null) {
+                report("stopped after $visited nodes in ${clock() - started} ms: $stopped")
+                return null
             }
             if (nodes.isEmpty()) {
                 report("no visible Japanese text among $visited nodes")
                 return null
             }
-            return A11yCollection(nodes, visited, withRects, clock() - started, rectsTruncated)
+            return A11yCollection(nodes, visited, withRects, clock() - started)
         } catch (e: Exception) {
             report("traversal threw ${e.javaClass.simpleName} after $visited nodes")
             return null
@@ -178,15 +180,5 @@ class AccessibilityCollector(
 
         /** Nodes looked at per pass: a tree this large is not a screen of text. */
         const val MAX_NODES = 4_000
-
-        /**
-         * Time to walk the trees before the pass gives up and OCR takes over. Every node is a binder
-         * call into the app (about 2 ms each for a Chrome page, ~200 nodes); the pass runs beside the
-         * screenshot and OCR, which take longer than this, so the budget costs no wait.
-         */
-        const val TRAVERSAL_BUDGET_MS = 600L
-
-        /** Time to spend asking nodes for character rectangles. */
-        const val RECT_BUDGET_MS = 200L
     }
 }

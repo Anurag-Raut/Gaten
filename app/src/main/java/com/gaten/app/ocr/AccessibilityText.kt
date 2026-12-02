@@ -29,17 +29,26 @@ import android.view.accessibility.AccessibilityWindowInfo
  * rather than show text — and password fields, nodes Gaten itself owns and nodes under a window
  * drawn above them are skipped. Everything is wrapped so that any failure means `null`, which the
  * caller treats as "no accessibility text": the lookup then runs on OCR alone, as it always did.
+ *
+ * The pass has no time limit: it ends when the tree is read or the capture is cancelled. Whether
+ * what it read still matches the frozen screenshot is checked afterwards against the frame itself
+ * ([AccessibilityLines.matchingFrame]), not guessed from how long the walk took.
  */
 object AccessibilityText {
     private const val TAG = "GatenA11y"
 
     /**
-     * What the screen's accessibility tree holds right now, or null when it holds nothing usable, the
-     * pass ran over budget, or retrieving content is unavailable. [width] and [height] are the
-     * capture's size (the display's), which is what boxes are clipped to. Blocking: call it off the
-     * main thread. Never throws.
+     * What the screen's accessibility tree holds right now, or null when it holds nothing usable, it
+     * was [isCancelled] before it finished, or retrieving content is unavailable. [width] and
+     * [height] are the capture's size (the display's), which is what boxes are clipped to. Blocking:
+     * call it off the main thread. Never throws.
      */
-    fun collect(service: AccessibilityService, width: Int, height: Int): A11yCollection? {
+    fun collect(
+        service: AccessibilityService,
+        width: Int,
+        height: Int,
+        isCancelled: () -> Boolean = { false }
+    ): A11yCollection? {
         val started = SystemClock.elapsedRealtime()
         return try {
             val roots = ArrayList<A11yNodeView>()
@@ -66,6 +75,7 @@ object AccessibilityText {
             }
             val collector = AccessibilityCollector(
                 service.packageName, width, height, SystemClock::elapsedRealtime,
+                isCancelled = isCancelled,
                 report = { Log.d(TAG, "Accessibility pass: $it") }
             )
             // `getWindows()` lists the topmost window first: every earlier opaque window can hide this one.
@@ -85,9 +95,7 @@ object AccessibilityText {
                 Log.d(
                     TAG,
                     "Accessibility pass: ${result.nodes.size} text nodes of ${result.visited} visited," +
-                        " ${result.withCharRects} with character boxes" +
-                        (if (result.rectsTruncated) " (rect budget hit)" else "") +
-                        " in $elapsed ms"
+                        " ${result.withCharRects} with character boxes in $elapsed ms"
                 )
             }
             result

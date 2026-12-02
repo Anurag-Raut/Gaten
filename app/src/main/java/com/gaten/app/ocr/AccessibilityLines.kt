@@ -258,6 +258,119 @@ object AccessibilityLines {
         return ScreenText(a11y + remaining, ocr.width, ocr.height)
     }
 
+    /**
+     * Share of an accessibility line's characters that OCR must have read in the same place for the
+     * line to count as what the frozen frame shows. Low on purpose: OCR misreading rare kanji is the
+     * reason accessibility text exists, while a line that moved or changed shares almost nothing
+     * with the pixels now under its box.
+     */
+    const val FRAME_AGREEMENT = 0.5
+
+    /**
+     * The lines of [a11y] that the frozen screenshot really shows, checked against the frame itself.
+     *
+     * The tree is read live, after the screenshot: a page that scrolled, a subtitle that changed or a
+     * chat that moved on between the two leaves the tree describing a screen the user no longer
+     * sees. No timer can say whether that happened, so the frame is asked instead: the OCR reading
+     * of the same screenshot ([ocr]) must agree with the app's text in the same place — at least
+     * [FRAME_AGREEMENT] of its characters, in order.
+     *
+     * A line passes on its own ([frameAgreement]) or together with the other app lines that sit on
+     * the same OCR line ([rowAgreement]). The second matters because apps split a sentence into
+     * nodes — a link, a bold word, a lone 躾 — and a one-character node whose one character OCR
+     * misread agrees with nothing by itself, while the sentence it sits in plainly does.
+     *
+     * A line with no agreeing OCR text under it is not shown by the frame as far as anything can
+     * tell (an icon's hidden label, text that moved) and goes; OCR is then what the index has there,
+     * exactly as without accessibility text. With no OCR index (the recogniser failed) there is
+     * nothing to check against and [a11y] is returned as it is.
+     */
+    fun matchingFrame(a11y: List<ScreenLine>, ocr: ScreenText?): List<ScreenLine> {
+        if (ocr == null) return a11y
+        val confirmed = HashSet<Int>()
+        a11y.forEachIndexed { index, line -> if (frameAgreement(line, ocr) >= FRAME_AGREEMENT) confirmed.add(index) }
+        for (ocrLine in ocr.lines) {
+            if (ocrLine.isExact) continue
+            val members = a11y.indices.filter { it !in confirmed && sitsOn(a11y[it], ocrLine) }
+            if (members.isEmpty()) continue
+            val row = a11y.indices.filter { sitsOn(a11y[it], ocrLine) }
+            if (rowAgreement(row.map { a11y[it] }, ocrLine) >= FRAME_AGREEMENT) confirmed.addAll(members)
+        }
+        return a11y.filterIndexed { index, _ -> index in confirmed }
+    }
+
+    /** Whether [line]'s centre lies on [ocrLine], with half a character cell of slack. */
+    private fun sitsOn(line: ScreenLine, ocrLine: ScreenLine): Boolean {
+        val b = ocrLine.bounds
+        val slack = minOf(b.width, b.height) / 2
+        val x = line.bounds.centreX
+        val y = line.bounds.centreY
+        return x >= b.left - slack && x <= b.right + slack && y >= b.top - slack && y <= b.bottom + slack
+    }
+
+    /**
+     * How well the app lines [row] — all sitting on [ocrLine] — spell, in reading order, what OCR read
+     * there: the longest common subsequence over the app text's length.
+     */
+    fun rowAgreement(row: List<ScreenLine>, ocrLine: ScreenLine): Double {
+        val ordered = if (ocrLine.vertical) row.sortedBy { it.bounds.top } else row.sortedBy { it.bounds.left }
+        val expected = fold(ordered.joinToString("") { it.text })
+        val read = fold(ocrLine.text)
+        if (expected.isEmpty() || read.isEmpty()) return 0.0
+        return commonSubsequence(expected, read).toDouble() / expected.length
+    }
+
+    /**
+     * The fraction of [line]'s characters (whitespace aside, width-folded) that the OCR characters
+     * whose cells' centres lie in [line]'s box spell, in order: their longest common subsequence
+     * over the line's length. 0 when OCR read nothing there.
+     */
+    fun frameAgreement(line: ScreenLine, ocr: ScreenText): Double {
+        val expected = fold(line.text)
+        if (expected.isEmpty()) return 0.0
+        // Half a character cell of slack: OCR boxes and the app's boxes need not agree to the pixel.
+        val slack = minOf(line.bounds.width, line.bounds.height) / 2
+        val area = Box(
+            line.bounds.left - slack, line.bounds.top - slack,
+            line.bounds.right + slack, line.bounds.bottom + slack
+        )
+        val seen = StringBuilder()
+        for (ocrLine in ocr.lines) {
+            if (ocrLine.isExact) continue
+            val count = minOf(ocrLine.text.length, ocrLine.charBoxes.size)
+            for (i in 0 until count) {
+                val cell = ocrLine.charBoxes[i]
+                if (cell.centreX >= area.left && cell.centreX <= area.right &&
+                    cell.centreY >= area.top && cell.centreY <= area.bottom
+                ) {
+                    seen.append(ocrLine.text[i])
+                }
+            }
+        }
+        val read = fold(seen.toString())
+        if (read.isEmpty()) return 0.0
+        return commonSubsequence(expected, read).toDouble() / expected.length
+    }
+
+    /** [text] without whitespace and with full-width forms folded, so OCR's ASCII `?` meets `？`. */
+    private fun fold(text: String): String =
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC).filterNot { it.isWhitespace() }
+
+    /** Length of the longest common subsequence of [a] and [b], in O(|a|·|b|) time and O(|b|) space. */
+    private fun commonSubsequence(a: String, b: String): Int {
+        var previous = IntArray(b.length + 1)
+        var current = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            for (j in 1..b.length) {
+                current[j] = if (a[i - 1] == b[j - 1]) previous[j - 1] + 1 else maxOf(previous[j], current[j - 1])
+            }
+            val swap = previous
+            previous = current
+            current = swap
+        }
+        return previous[b.length]
+    }
+
     /** True when [bounds] lies mostly under a window drawn above it, so its text is not what the user sees. */
     fun isOccluded(bounds: Box, occluders: List<Box>): Boolean = isCovered(bounds, occluders)
 }
