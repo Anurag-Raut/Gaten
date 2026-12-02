@@ -588,3 +588,204 @@ export function daysOnLevelLabel(days: number | null): string | null {
   }
   return `${whole} ${whole === 1 ? "day" : "days"} on this level`;
 }
+
+// --- Next 24 hours --------------------------------------------------------------------------------
+
+/** One hour of the forecast bucket list, as the column chart draws it. */
+export interface ForecastHour {
+  /** Epoch milliseconds of the top of the hour (WaniKani's own bucket boundary). */
+  at: number;
+  /** Reviews that become available in that hour; null when the snapshot does not cover it. */
+  count: number | null;
+  /** The reader's local clock for the hour (`3 pm`), or `Now` for the first. */
+  label: string;
+  /** The same hour for a screen reader (`3 pm`, never `Now`). */
+  clock: string;
+  /** True for the first column: the hour the reader is in, which carries everything available now. */
+  current: boolean;
+}
+
+/** The forecast as the page draws and states it. */
+export interface Forecast {
+  /** `FORECAST_HOURS` columns, the current hour first. */
+  hours: ForecastHour[];
+  /** Sum of the hours the snapshot covers: reviews due now and in the next 24 hours. */
+  total: number;
+  /** True when some hour is not covered, so `total` is "at least" and those columns are unknown. */
+  partial: boolean;
+  /** The busiest known hour with reviews in it, or null when none has any. */
+  peak: {count: number; clock: string} | null;
+  /** True when no hour at all is known. */
+  unknown: boolean;
+}
+
+/**
+ * The hour columns WaniKani's summary answers: the current hour and the 24 after it. Home's
+ * "due in 24 hours" is the sum of the same 25 buckets, so the two figures agree.
+ */
+export const FORECAST_HOURS = 25;
+
+const HOUR_MS = 3_600_000;
+
+/** `3 pm`, or `3:30 pm` for a zone whose clock does not sit on the UTC hour. */
+export function clockLabel(at: number): string {
+  const when = new Date(at);
+  const hours = when.getHours();
+  const minutes = when.getMinutes();
+  const suffix = hours >= 12 ? "pm" : "am";
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  return minutes === 0 ? `${hour12} ${suffix}` : `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * The next 24 hours, from the snapshot's hourly buckets, laid out from the reader's current hour.
+ *
+ * WaniKani's first bucket accumulates everything that is already available, so every bucket at or
+ * before the current hour is folded into the first column — which is what a snapshot that has aged
+ * past a few hours still honestly says: that much was due and is now. A column the snapshot does not
+ * cover (it was read hours ago and never reached this far, or the list is empty) has no count: it is
+ * unknown, never zero, and the total says "at least" rather than pretending to a full sum. A bucket
+ * WaniKani answered with no subjects is a real zero. Null when no bucket exists at all.
+ */
+export function forecastHours(
+  buckets: {availableAt: number; count: number}[] | null | undefined,
+  now: number
+): Forecast | null {
+  if (buckets == null || buckets.length === 0) {
+    return null;
+  }
+  const start = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const byHour = new Map<number, number>();
+  let folded: number | null = null;
+  for (const bucket of buckets) {
+    if (!Number.isFinite(bucket.availableAt) || !Number.isFinite(bucket.count) || bucket.count < 0) {
+      continue;
+    }
+    const hour = Math.floor(bucket.availableAt / HOUR_MS) * HOUR_MS;
+    if (hour <= start) {
+      folded = (folded ?? 0) + bucket.count;
+    } else {
+      byHour.set(hour, (byHour.get(hour) ?? 0) + bucket.count);
+    }
+  }
+  const hours: ForecastHour[] = [];
+  let total = 0;
+  let known = 0;
+  let peak: Forecast["peak"] = null;
+  for (let index = 0; index < FORECAST_HOURS; index += 1) {
+    const at = start + index * HOUR_MS;
+    const count = index === 0 ? folded : byHour.get(at) ?? null;
+    const clock = clockLabel(at);
+    hours.push({at, count, label: index === 0 ? "Now" : clock, clock, current: index === 0});
+    if (count != null) {
+      known += 1;
+      total += count;
+      if (count > 0 && (peak == null || count > peak.count)) {
+        peak = {count, clock: index === 0 ? "now" : clock};
+      }
+    }
+  }
+  return {hours, total, partial: known > 0 && known < FORECAST_HOURS, peak, unknown: known === 0};
+}
+
+/** The column height share, 0 through 1, against the busiest known hour; null for an unknown hour. */
+export function forecastShare(hour: ForecastHour, peak: number): number | null {
+  if (hour.count == null) {
+    return null;
+  }
+  return peak > 0 ? Math.min(1, hour.count / peak) : 0;
+}
+
+/** The header figure for the section: `128 reviews`, `at least 40 reviews`, or null when unknown. */
+export function forecastTotalLabel(forecast: Forecast | null): string | null {
+  if (forecast == null || forecast.unknown) {
+    return null;
+  }
+  const noun = forecast.total === 1 ? "review" : "reviews";
+  const figure = formatCount(forecast.total);
+  return forecast.partial ? `at least ${figure} ${noun}` : `${figure} ${noun}`;
+}
+
+// --- Leeches --------------------------------------------------------------------------------------
+
+/** The leech list as the native snapshot carries it. */
+export interface LeechInput {
+  subjectId: number;
+  type: string;
+  characters: string | null;
+  meaning: string | null;
+  score: number;
+  weakest: "meaning" | "reading";
+  accuracy: number;
+  attempts: number;
+}
+
+/** One row of the leech list. */
+export interface LeechRow {
+  key: string;
+  subjectId: number;
+  kind: "radical" | "kanji" | "vocabulary";
+  kindLabel: string;
+  /** The text WaniKani shows for the subject; null for a radical that is only a drawing. */
+  characters: string | null;
+  /** True when the row has no text and is a radical: the page draws its image. */
+  drawn: boolean;
+  meaning: string;
+  side: "meaning" | "reading";
+  sideLabel: "Meaning" | "Reading";
+  /** `62%`: how often the weakest side was answered correctly. */
+  accuracy: string;
+  spoken: string;
+}
+
+/** What the leech section can say: unread, read-and-none, or the rows. */
+export type LeechList =
+  | {state: "unknown"}
+  | {state: "empty"}
+  | {state: "rows"; rows: LeechRow[]};
+
+const LEECH_KINDS: Record<string, {kind: LeechRow["kind"]; label: string}> = {
+  radical: {kind: "radical", label: "Radical"},
+  kanji: {kind: "kanji", label: "Kanji"},
+  vocabulary: {kind: "vocabulary", label: "Vocabulary"},
+  kana_vocabulary: {kind: "vocabulary", label: "Vocabulary"},
+};
+
+/**
+ * The leech section's rows. `unknown` means the list could not be read — no recall section, or a
+ * snapshot from before the list existed — and says nothing about the account; only a list the read
+ * made and found empty is `empty`, the one case "No leeches yet" is true of.
+ */
+export function leechList(
+  recall: {leeches?: LeechInput[] | null} | null | undefined
+): LeechList {
+  const leeches = recall?.leeches;
+  if (leeches == null) {
+    return {state: "unknown"};
+  }
+  if (leeches.length === 0) {
+    return {state: "empty"};
+  }
+  const rows = leeches.map((leech): LeechRow => {
+    const kind = LEECH_KINDS[leech.type] ?? {kind: "vocabulary" as const, label: "Subject"};
+    const side = leech.weakest === "reading" ? "reading" : "meaning";
+    const sideLabel = side === "reading" ? "Reading" : "Meaning";
+    const accuracy = `${Math.max(0, Math.min(100, Math.round(leech.accuracy)))}%`;
+    const meaning = leech.meaning != null && leech.meaning !== "" ? leech.meaning : BLANK;
+    const named = leech.characters ?? (kind.kind === "radical" ? "radical drawing" : "unnamed subject");
+    return {
+      key: String(leech.subjectId),
+      subjectId: leech.subjectId,
+      kind: kind.kind,
+      kindLabel: kind.label,
+      characters: leech.characters,
+      drawn: leech.characters == null && kind.kind === "radical",
+      meaning,
+      side,
+      sideLabel,
+      accuracy,
+      spoken: `${kind.label} ${named}, ${meaning}. Weakest side ${side}, ${accuracy} correct over ${leech.attempts} answers.`,
+    };
+  });
+  return {state: "rows", rows};
+}

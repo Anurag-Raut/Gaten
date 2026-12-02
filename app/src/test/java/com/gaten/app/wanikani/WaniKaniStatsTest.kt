@@ -62,11 +62,13 @@ class WaniKaniStatsTest {
                     "assignments?srs_stages=7&hidden=false",
                     "assignments?srs_stages=8&hidden=false",
                     "assignments?srs_stages=9&hidden=false",
-                    // The level history, then the recall pages, then the worst three's characters in
-                    // the order the ranking put them — one request each, not one per subject.
+                    // The level history, then the recall pages, then — for the one leech the default
+                    // records contain — its assignment's stage and its name: one request each, not
+                    // one per subject.
                     "level_progressions",
                     "review_statistics?hidden=false",
-                    "subjects?ids=11,12,10"
+                    "assignments?subject_ids=11&hidden=false",
+                    "subjects?ids=11"
                 ),
                 api.requests
             )
@@ -288,6 +290,9 @@ class WaniKaniStatsTest {
      */
     private suspend fun freshSnapshot(api: WaniKaniApi): WaniKaniStatsSnapshot {
         now += WaniKaniStats.STATS_TTL_MS + 1
+        // The local copy of the review statistics is what a delta would be merged into; a fixture that
+        // is a different account's whole answer must not be.
+        File(dir, "review-statistics").deleteRecursively()
         return (stats(api).read() as WaniKaniStatsResult.Available).snapshot
     }
 
@@ -302,7 +307,7 @@ class WaniKaniStatsTest {
 
         // Eight account reads, one level history and one recall page, plus the worst three's
         // characters: one run, and no second one for the cached read.
-        assertEquals(11, api.requests.size)
+        assertEquals(12, api.requests.size)
         assertTrue(second.cached)
         assertFalse(second.stale)
         assertEquals(first.snapshot.fetchedAt, second.snapshot.fetchedAt)
@@ -316,13 +321,13 @@ class WaniKaniStatsTest {
 
         now += WaniKaniStats.STATS_TTL_MS + 1
         val refreshed = client.refresh() as WaniKaniStatsResult.Available
-        assertEquals(22, api.requests.size)
+        assertEquals(24, api.requests.size)
         assertFalse(refreshed.cached)
         assertEquals(now, refreshed.snapshot.fetchedAt)
 
         // A second tap straight after the first run answers from it instead of spending another.
         val again = client.refresh() as WaniKaniStatsResult.Available
-        assertEquals(22, api.requests.size)
+        assertEquals(24, api.requests.size)
         assertTrue(again.cached)
         assertEquals(now, again.snapshot.fetchedAt)
     }
@@ -332,20 +337,20 @@ class WaniKaniStatsTest {
         val api = StatsApi()
         val client = stats(api)
         client.read()
-        assertEquals(11, api.requests.size)
+        assertEquals(12, api.requests.size)
 
         // A review WaniKani accepted a moment after the snapshot was read: the cached one predates it.
         client.markDirty(fingerprint(TOKEN))
         val after = client.read() as WaniKaniStatsResult.Available
 
-        assertEquals(22, api.requests.size)
+        assertEquals(24, api.requests.size)
         assertFalse(after.cached)
         assertEquals(now, after.snapshot.fetchedAt)
 
         // The run that answered was read after the mutation, so the cache is worth having again: the
         // read that follows, with nothing new behind it, is answered from it rather than by asking.
         val cachedAgain = client.read() as WaniKaniStatsResult.Available
-        assertEquals(22, api.requests.size)
+        assertEquals(24, api.requests.size)
         assertTrue(cachedAgain.cached)
     }
 
@@ -357,15 +362,15 @@ class WaniKaniStatsTest {
             client.read()
             now += WaniKaniStats.STATS_TTL_MS + 1
             client.refresh()
-            assertEquals(22, api.requests.size)
+            assertEquals(24, api.requests.size)
 
             client.refresh()
-            assertEquals(22, api.requests.size)
+            assertEquals(24, api.requests.size)
 
             // A lesson started in between is exactly what the coalesced answer would be missing.
             client.markDirty(fingerprint(TOKEN))
             val refreshed = client.refresh() as WaniKaniStatsResult.Available
-            assertEquals(33, api.requests.size)
+            assertEquals(36, api.requests.size)
             assertFalse(refreshed.cached)
         }
 
@@ -412,7 +417,7 @@ class WaniKaniStatsTest {
         val credentials = StatsCredentials(TOKEN)
         val client = stats(api, credentials)
         client.read()
-        assertEquals(11, api.requests.size)
+        assertEquals(12, api.requests.size)
 
         // A review WaniKani accepted for the first account, and the reader then connects a second:
         // the second account's first read is a run of its own, and it is not the first account's
@@ -430,7 +435,7 @@ class WaniKaniStatsTest {
         val back = client.read() as WaniKaniStatsResult.Available
 
         assertFalse(back.cached)
-        assertEquals(before + 11, api.requests.size)
+        assertEquals(before + 12, api.requests.size)
     }
 
     @Test
@@ -458,7 +463,7 @@ class WaniKaniStatsTest {
         val api = StatsApi()
         val client = stats(api)
         client.read()
-        assertEquals(11, api.requests.size)
+        assertEquals(12, api.requests.size)
 
         // A stats directory that will not take a write. The run's own snapshot stays in memory only,
         // so the older file must not be served as if it were the one that run read.
@@ -468,12 +473,12 @@ class WaniKaniStatsTest {
             client.markDirty(fingerprint(TOKEN))
             val unsaved = client.read() as WaniKaniStatsResult.Available
             assertEquals(WaniKaniFailure.STORAGE, unsaved.cacheFailure)
-            assertEquals(22, api.requests.size)
+            assertEquals(24, api.requests.size)
 
             // The mutation is still outstanding: the next read asks WaniKani rather than answering
             // from the snapshot that was never written.
             client.read()
-            assertEquals(33, api.requests.size)
+            assertEquals(36, api.requests.size)
         } finally {
             statsDir.setWritable(true)
         }
@@ -628,7 +633,7 @@ class WaniKaniStatsTest {
         MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
 
     @Test
-    fun `the recall section sums the answers and names the three worst with a sample`() = runBlocking {
+    fun `the recall section sums the answers and ranks the leeches`() = runBlocking {
         val api = StatsApi()
         val snapshot = (stats(api).read() as WaniKaniStatsResult.Available).snapshot
 
@@ -638,16 +643,23 @@ class WaniKaniStatsTest {
         assertEquals(WaniKaniRecallSide(correct = 12, total = 23), recall.reading)
         assertEquals(WaniKaniRecallSide(correct = 19, total = 27), recall.meaning)
 
-        // The worst three of the subjects with five answers or more, weakest first: the subject
-        // with two answers is left out of the ranking, though its answers are in the totals above.
-        // The radical among them has no characters, so its row keeps the id and nothing else.
+        // Subject 11 is the one leech among the four records: eight wrong readings against a streak
+        // of four is 8 / 4^1.5 = 1.0, the bar. The others fall under it, and the subject with two
+        // answers is never ranked, though its answers are in the totals above.
         assertEquals(
             listOf(
-                WaniKaniDifficultSubject(subjectId = 11, characters = "一", percentage = 50, attempts = 20),
-                WaniKaniDifficultSubject(subjectId = 12, characters = null, percentage = 83, attempts = 8),
-                WaniKaniDifficultSubject(subjectId = 10, characters = "二", percentage = 90, attempts = 20)
+                WaniKaniLeech(
+                    subjectId = 11,
+                    type = "kanji",
+                    characters = "字11",
+                    meaning = "Meaning 11",
+                    score = 1.0,
+                    weakest = "reading",
+                    accuracy = 20,
+                    attempts = 10
+                )
             ),
-            recall.difficult
+            recall.leeches
         )
     }
 
@@ -662,7 +674,8 @@ class WaniKaniStatsTest {
                 readingIncorrect = 0,
                 meaningCorrect = 1,
                 meaningIncorrect = 4,
-                percentage = 20
+                percentage = 20,
+                meaningStreak = 1
             )
         )
         val snapshot = (stats(api).read() as WaniKaniStatsResult.Available).snapshot
@@ -670,11 +683,16 @@ class WaniKaniStatsTest {
         val recall = snapshot.recall!!
         assertNull(recall.reading)
         assertEquals(WaniKaniRecallSide(correct = 1, total = 5), recall.meaning)
-        // Five answers at 20% is a sample, so the subject is the ranking's only entry — and the
-        // subjects answer carries no characters for it, which is a null rather than a blank.
+        // Five answers is a sample and a streak of one makes four wrong meanings a score of 4: the
+        // subject is the ranking's only entry, named by the subjects answer.
         assertEquals(
-            listOf(WaniKaniDifficultSubject(subjectId = 20, characters = null, percentage = 20, attempts = 5)),
-            recall.difficult
+            listOf(
+                WaniKaniLeech(
+                    subjectId = 20, type = "kanji", characters = "字20", meaning = "Meaning 20",
+                    score = 4.0, weakest = "meaning", accuracy = 20, attempts = 5
+                )
+            ),
+            recall.leeches
         )
     }
 
@@ -831,7 +849,7 @@ class WaniKaniStatsTest {
         }
 
     @Test
-    fun `a record without a percentage is in the totals but out of the ranking`() = runBlocking {
+    fun `a record without a percentage is counted and ranked all the same`() = runBlocking {
         val api = StatsApi()
         api.reviewRecords = listOf(
             reviewStatistic(10, 2, 8, 5, 5, percentage = 50),
@@ -840,12 +858,11 @@ class WaniKaniStatsTest {
         )
         val recall = freshSnapshot(api).recall!!
 
-        // The percentage is only what the ranking needs, so both records are still counted: 3 of 12
-        // readings, 6 of 12 meanings.
+        // The percentage is not what anything here is built from: both records are counted, 3 of 12
+        // readings and 6 of 12 meanings, and the ranking comes from the counters and streaks.
         assertEquals(WaniKaniRecallSide(correct = 3, total = 12), recall.reading)
         assertEquals(WaniKaniRecallSide(correct = 6, total = 12), recall.meaning)
-        // And only the record that carried one can be named as weak; the other is not guessed at.
-        assertEquals(listOf(10), recall.difficult.map { it.subjectId })
+        assertEquals(listOf(10), recall.leeches!!.map { it.subjectId })
     }
 
     @Test
@@ -879,7 +896,7 @@ class WaniKaniStatsTest {
         val result = second.read() as WaniKaniStatsResult.Available
 
         assertFalse(result.cached)
-        assertEquals(11, other.requests.size)
+        assertEquals(12, other.requests.size)
     }
 
     @Test
@@ -899,7 +916,7 @@ class WaniKaniStatsTest {
         assertTrue(limited.cached)
         assertEquals(first.snapshot, limited.snapshot)
         val afterLimit = api.requests.size
-        assertEquals(12, afterLimit)
+        assertEquals(13, afterLimit)
 
         // Nothing is asked while the wait runs: not the automatic read, not the reader's own refresh.
         val blocked = client.refresh() as WaniKaniStatsResult.Available
@@ -921,6 +938,301 @@ class WaniKaniStatsTest {
         assertFalse(resumed.stale)
         assertNull(resumed.failure)
         assertTrue(api.requests.size > afterLimit)
+    }
+
+    // --- Review statistics: the local copy and the delta --------------------------------------------
+
+    private fun deltaPath(cursor: String) = "review_statistics?updated_after=$cursor"
+
+    @Test
+    fun `a delta merged into the copy gives exactly the totals and leeches of a full read`() = runBlocking {
+        val first = listOf(
+            reviewStatistic(10, 8, 2, 9, 1, percentage = 90),
+            reviewStatistic(11, 2, 8, 5, 5, percentage = 50),
+            reviewStatistic(12, 1, 1, 4, 2, percentage = 83, subjectType = "radical"),
+            reviewStatistic(13, 1, 0, 1, 0, percentage = 100, subjectType = "vocabulary")
+        )
+        val api = StatsApi()
+        api.reviewRecords = first
+        val client = stats(api)
+        client.read()
+
+        // What changed since: 11 was answered again, 12 became hidden, 14 is new and in a kind that is
+        // folded (kana vocabulary), and 13 is untouched — so not in the delta at all.
+        val later = "2018-05-01T00:00:00.000000Z"
+        val updated = reviewStatistic(11, 3, 9, 6, 7, percentage = 45, readingStreak = 0, meaningStreak = 1, updatedAt = later)
+        val added = reviewStatistic(14, 0, 0, 2, 6, percentage = 25, subjectType = "kana_vocabulary", meaningStreak = 0, updatedAt = later)
+        api.deltaRecords = listOf(
+            updated,
+            reviewStatistic(12, 1, 1, 4, 2, percentage = 83, subjectType = "radical", hidden = true, updatedAt = later),
+            added
+        )
+        api.deltaUpdatedAt = later
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        val merged = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // The second run asked for the change only, after the newest timestamp the first one saw and
+        // with no `hidden` filter, so the subject that became hidden could be taken back out.
+        assertEquals(1, api.requests.count { it.startsWith("review_statistics") && it.contains("hidden=false") })
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+
+        // A client that has never seen the account reads what the server holds now, in full: the
+        // same records minus the hidden one, with the changed one and the new one.
+        val full = StatsApi()
+        full.reviewRecords = listOf(first[0], updated, first[3], added)
+        val fresh = (WaniKaniStats(File(folder.root, "elsewhere"), StatsCredentials(TOKEN), full, { now })
+            .read() as WaniKaniStatsResult.Available).snapshot.recall!!
+        assertEquals(fresh, merged)
+        assertNotNull(merged.reading)
+        assertEquals(listOf(11, 14), merged.leeches!!.map { it.subjectId })
+    }
+
+    @Test
+    fun `the second read asks only for what changed and keeps the cursor when nothing did`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        val before = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        val after = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // An empty delta changes nothing, and its null `data_updated_at` does not blank the cursor.
+        assertEquals(before, after)
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+        assertFalse(api.requests.any { it == "review_statistics?hidden=false" })
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        client.read()
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+    }
+
+    @Test
+    fun `a delta that fails part-way publishes nothing and leaves the copy as it was`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        client.read()
+        val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+        val copyBefore = file.readText()
+
+        // Three pages of changes, the second of which fails.
+        val cursor = "2018-04-03T11:50:31.558505Z"
+        val later = "2018-05-01T00:00:00.000000Z"
+        api.deltaRecords = listOf(reviewStatistic(10, 0, 0, 0, 30, percentage = 0, meaningStreak = 0, updatedAt = later))
+        api.deltaUpdatedAt = later
+        api.deltaPages = 3
+        api.failOn = "review_statistics?page_after_id=2"
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        val failed = (client.read() as WaniKaniStatsResult.Available).snapshot
+
+        // The first page's change was never merged anywhere: no accuracy, no leeches, and the rest of
+        // the snapshot is intact.
+        assertNull(failed.recall)
+        assertEquals(12, failed.level)
+        assertEquals(copyBefore, file.readText())
+
+        // And the run is not remembered as a failure: the next one asks for the same delta again.
+        api.failOn = null
+        api.deltaPages = 1
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        val recovered = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+        assertTrue(api.requests.contains(deltaPath(cursor)))
+        assertEquals(listOf(10), recovered.leeches!!.map { it.subjectId }.take(1))
+    }
+
+    @Test
+    fun `a delta record this client cannot read makes the section null and leaves the copy alone`() =
+        runBlocking {
+            val api = StatsApi()
+            val client = stats(api)
+            client.read()
+            val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+            val copyBefore = file.readText()
+
+            api.deltaRecords = listOf(
+                reviewStatistic(10, 1, 1, 1, 1, percentage = 50).replace("\"reading_correct\": 1,", "")
+            )
+            now += WaniKaniStats.STATS_TTL_MS + 1
+            assertNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+            assertEquals(copyBefore, file.readText())
+        }
+
+    @Test
+    fun `each account keeps its own copy, and a copy never answers for another token`() = runBlocking {
+        val api = StatsApi()
+        stats(api).read()
+
+        val other = StatsApi()
+        other.reviewRecords = listOf(reviewStatistic(50, 1, 0, 1, 0, percentage = 100))
+        val secondClient = stats(other, StatsCredentials(OTHER_TOKEN))
+        val second = (secondClient.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // The second account made a full read of its own, and its totals are its own.
+        assertTrue(other.requests.contains("review_statistics?hidden=false"))
+        assertEquals(WaniKaniRecallSide(1, 1), second.reading)
+        assertEquals(2, File(dir, "review-statistics").listFiles()!!.count { it.name.endsWith(".json") })
+
+        // A copy written for the first account, copied over the second's file, is not read as it:
+        // the digest inside it is the first account's, so the second does a full read again.
+        val files = File(dir, "review-statistics").listFiles()!!.filter { it.name.endsWith(".json") }
+        val theirs = files.first { it.name != reviewStatisticsFile(dir, fingerprint(OTHER_TOKEN).take(WaniKaniStats.ACCOUNT_KEY_CHARS)).name }
+        val mine = reviewStatisticsFile(dir, fingerprint(OTHER_TOKEN).take(WaniKaniStats.ACCOUNT_KEY_CHARS))
+        mine.writeText(theirs.readText())
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        other.requests.clear()
+        secondClient.read()
+        assertTrue(other.requests.contains("review_statistics?hidden=false"))
+        assertFalse(other.requests.any { it.startsWith("review_statistics?updated_after") })
+    }
+
+    @Test
+    fun `a corrupt or week-old copy is replaced by a full read`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        client.read()
+        val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+
+        file.writeText("{not json")
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        assertNotNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+        assertTrue(api.requests.contains("review_statistics?hidden=false"))
+
+        // Once the copy is a week old a statistic WaniKani removed could still be in it.
+        now += FULL_SYNC_MAX_AGE_MS + 1
+        api.requests.clear()
+        assertNotNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+        assertTrue(api.requests.contains("review_statistics?hidden=false"))
+    }
+
+    // --- Leeches ----------------------------------------------------------------------------------
+
+    @Test
+    fun `the leech score is wrong answers over the streak to the one and a half, per side`() {
+        assertEquals(8.0, leechScore(8, 1), 1e-9)
+        assertEquals(8.0, leechScore(8, 0), 1e-9)
+        assertEquals(1.0, leechScore(8, 4), 1e-9)
+        assertEquals(0.0, leechScore(0, 3), 1e-9)
+
+        // The larger side is the subject's, and a tie is the meaning's.
+        val statistic = ReviewStatistic(1, 1, "kanji", 5, 3, 5, 6, readingStreak = 1, meaningStreak = 1)
+        val ranked = leechCandidates(listOf(statistic)).single()
+        assertEquals("meaning", ranked.weakest)
+        assertEquals(6.0, ranked.score, 1e-9)
+        val tie = ReviewStatistic(2, 2, "kanji", 5, 4, 5, 4, readingStreak = 1, meaningStreak = 1)
+        assertEquals("meaning", leechCandidates(listOf(tie)).single().weakest)
+        val reading = ReviewStatistic(3, 3, "kanji", 5, 9, 5, 4, readingStreak = 1, meaningStreak = 1)
+        assertEquals("reading", leechCandidates(listOf(reading)).single().weakest)
+    }
+
+    @Test
+    fun `leeches are ranked worst first, need a sample and a score, and stop at ten`() = runBlocking {
+        val api = StatsApi()
+        // Twelve subjects at scores 12, 11, … 1 (all meaning, streak 1) plus two that must not appear:
+        // one with too few answers and one whose score is under the bar.
+        val ranked = (1..12).map { n ->
+            reviewStatistic(100 + n, 5, 0, 5, 13 - n, percentage = 50, readingStreak = 9, meaningStreak = 1)
+        }
+        val few = reviewStatistic(200, 0, 0, 1, 3, percentage = 25, meaningStreak = 1)
+        val fine = reviewStatistic(201, 30, 1, 30, 1, percentage = 97, readingStreak = 20, meaningStreak = 20)
+        api.reviewRecords = ranked + few + fine
+        val leeches = freshSnapshot(api).recall!!.leeches!!
+
+        assertEquals((101..110).toList(), leeches.map { it.subjectId })
+        assertEquals((12 downTo 3).map { it.toDouble() }, leeches.map { it.score })
+        assertTrue(leeches.all { it.weakest == "meaning" })
+        // Names are resolved for the kept ten only.
+        assertEquals("subjects?ids=${leeches.joinToString(",") { it.subjectId.toString() }}", api.requests.last())
+    }
+
+    @Test
+    fun `burned and hidden subjects are not leeches, and the next ones take their place`() = runBlocking {
+        val api = StatsApi()
+        api.reviewRecords = (1..4).map { n ->
+            reviewStatistic(n, 5, 0, 5, 20 - n, percentage = 40, readingStreak = 9, meaningStreak = 1)
+        }
+        api.stageOf[1] = 9
+        api.noAssignment += 2
+        val leeches = freshSnapshot(api).recall!!.leeches!!
+
+        // 1 is burned and 2 has no assignment (hidden); 3 and 4 are what is left, still worst first.
+        assertEquals(listOf(3, 4), leeches.map { it.subjectId })
+        assertEquals("assignments?subject_ids=1,2,3,4&hidden=false", api.requests.single { it.startsWith("assignments?subject_ids") })
+
+        // A statistic WaniKani itself marks hidden is not in the copy to begin with.
+        val hidden = StatsApi()
+        hidden.reviewRecords = listOf(
+            reviewStatistic(1, 5, 0, 5, 9, percentage = 40, meaningStreak = 1, hidden = true),
+            reviewStatistic(2, 5, 0, 5, 9, percentage = 40, meaningStreak = 1)
+        )
+        assertEquals(listOf(2), freshSnapshot(hidden).recall!!.leeches!!.map { it.subjectId })
+    }
+
+    @Test
+    fun `candidates are checked in chunks of one hundred and burned runs do not empty the list`() =
+        runBlocking {
+            val api = StatsApi()
+            api.reviewRecords = (1..130).map { n ->
+                reviewStatistic(n, 5, 0, 5, 200 - n, percentage = 40, readingStreak = 9, meaningStreak = 1)
+            }
+            // The worst hundred are all burned, so the ten that are shown come from the second chunk.
+            (1..100).forEach { api.stageOf[it] = 9 }
+            val leeches = freshSnapshot(api).recall!!.leeches!!
+
+            val chunks = api.requests.filter { it.startsWith("assignments?subject_ids") }
+            assertEquals(2, chunks.size)
+            assertEquals(100, chunks[0].substringAfter("=").substringBefore("&").split(",").size)
+            assertEquals((101..110).toList(), leeches.map { it.subjectId })
+        }
+
+    @Test
+    fun `leeches the read could not settle are null, not empty, and the accuracy still stands`() = runBlocking {
+        val api = StatsApi()
+        api.failOn = "assignments?subject_ids=11&hidden=false"
+        val snapshot = freshSnapshot(api)
+
+        // Without the burned check any list would be a guess, so there is none — and the sums are
+        // still the account's own.
+        val recall = snapshot.recall!!
+        assertNull(recall.leeches)
+        assertEquals(WaniKaniRecallSide(correct = 12, total = 23), recall.reading)
+
+        // An account with nothing over the bar has an empty list, which is a different thing.
+        val none = StatsApi()
+        none.reviewRecords = listOf(reviewStatistic(10, 8, 2, 9, 1, percentage = 90))
+        assertEquals(emptyList<WaniKaniLeech>(), freshSnapshot(none).recall!!.leeches)
+        assertFalse(none.requests.any { it.startsWith("assignments?subject_ids") })
+
+        // And a subjects read that fails leaves the list null as well, rather than nameless rows.
+        val unnamed = StatsApi()
+        unnamed.failOn = "subjects?ids=11"
+        assertNull(freshSnapshot(unnamed).recall!!.leeches)
+    }
+
+    @Test
+    fun `a radical with no character keeps its row, and the leeches survive the cache`() = runBlocking {
+        val api = StatsApi()
+        api.reviewRecords = listOf(
+            reviewStatistic(12, 0, 0, 3, 9, percentage = 25, subjectType = "radical", meaningStreak = 1)
+        )
+        val client = stats(api)
+        val fresh = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+        val row = fresh.leeches!!.single()
+        assertNull(row.characters)
+        assertEquals("Radical 12", row.meaning)
+        assertEquals("radical", row.type)
+
+        val cached = client.read() as WaniKaniStatsResult.Available
+        assertTrue(cached.cached)
+        assertEquals(fresh, cached.snapshot.recall)
+
+        // A cached file from before the list existed has no list at all — unknown, not empty.
+        val file = statsFile(TOKEN)
+        val root = JSONObject(file.readText())
+        root.getJSONObject("recall").remove("leeches")
+        file.writeText(root.toString())
+        assertNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall!!.leeches)
     }
 
     /** The account's numbers, as the API would answer them. */
@@ -947,6 +1259,20 @@ class WaniKaniStatsTest {
          * the page number itself, with no subject ids to keep straight.
          */
         var reviewPages = 1
+
+        /** What a `updated_after` read answers with, and the collection `data_updated_at` it carries. */
+        var deltaRecords: List<String> = emptyList()
+        var deltaUpdatedAt: String? = null
+        var deltaPages = 1
+
+        /** SRS stage per subject for `GET /assignments?subject_ids=…`; 5 (Guru) when not listed. */
+        val stageOf = mutableMapOf<Int, Int>()
+
+        /** Subjects with no assignment in the answer — hidden ones. */
+        val noAssignment = mutableSetOf<Int>()
+
+        /** Subjects that are radicals with no character, for `GET /subjects?ids=…`. */
+        val imageRadicals = mutableSetOf(12)
 
         /** The level progression rows every page answers with, for a test that wants its own. */
         var levelRecords: List<String> = defaultLevelRecords()
@@ -988,16 +1314,25 @@ class WaniKaniStatsTest {
             return when (path) {
                 "user" -> WaniKaniFetchWithMeta.Body(USER_JSON, meta)
                 "summary" -> WaniKaniFetchWithMeta.Body(summaryJson(), meta)
-                "assignments" -> WaniKaniFetchWithMeta.Body(countJson(query), meta)
+                "assignments" -> WaniKaniFetchWithMeta.Body(
+                    if (query.any { it.first == "subject_ids" }) assignmentsJson(query) else countJson(query),
+                    meta
+                )
                 "review_statistics" -> WaniKaniFetchWithMeta.Body(reviewStatisticsJson(query), meta)
                 "level_progressions" -> WaniKaniFetchWithMeta.Body(levelProgressionsJson(query), meta)
-                "subjects" -> WaniKaniFetchWithMeta.Body(difficultSubjectsJson(), meta)
+                "subjects" -> WaniKaniFetchWithMeta.Body(subjectsJson(query), meta)
                 else -> WaniKaniFetchWithMeta.Failed(WaniKaniFailure.SERVER)
             }
         }
 
         private fun reviewStatisticsJson(query: List<Pair<String, String>>): String {
             reviewBody?.let { return it }
+            if (query.any { it.first == "updated_after" } ||
+                (deltaPages > 1 && query.any { it.first == "page_after_id" })
+            ) {
+                val at = query.firstOrNull { it.first == "page_after_id" }?.second?.toIntOrNull() ?: 1
+                return reviewStatistics(deltaRecords, if (at < deltaPages) at + 1 else null, deltaUpdatedAt)
+            }
             val page = query.firstOrNull { it.first == "page_after_id" }?.second?.toIntOrNull() ?: 1
             return reviewStatistics(reviewRecords, if (page < reviewPages) page + 1 else null)
         }
@@ -1007,6 +1342,25 @@ class WaniKaniStatsTest {
             val page = query.firstOrNull { it.first == "page_after_id" }?.second?.toIntOrNull() ?: 1
             return levelProgressions(levelRecords, if (page < levelPages) page + 1 else null)
         }
+
+        private fun ids(query: List<Pair<String, String>>, name: String): List<Int> =
+            query.first { it.first == name }.second.split(",").map { it.toInt() }
+
+        private fun assignmentsJson(query: List<Pair<String, String>>): String {
+            val rows = ids(query, "subject_ids").filter { it !in noAssignment }.joinToString(",") { id ->
+                """{"id":${id + 1000},"object":"assignment","data":{"subject_id":$id,"srs_stage":${stageOf[id] ?: 5}}}"""
+            }
+            return """{"object":"collection","url":"https://api.wanikani.com/v2/assignments",
+                "pages":{"per_page":500,"next_url":null,"previous_url":null},
+                "total_count":0,"data_updated_at":null,"data":[$rows]}"""
+        }
+
+        private fun subjectsJson(query: List<Pair<String, String>>): String = WaniKaniJson.collection(
+            *ids(query, "ids").map { id ->
+                if (id in imageRadicals) WaniKaniJson.radical(id = id, character = null, name = "Radical $id")
+                else WaniKaniJson.kanji(id = id, character = "字$id", primaryMeaning = "Meaning $id")
+            }.toTypedArray()
+        )
 
         private fun countJson(query: List<Pair<String, String>>): String {
             val stages = query.first { it.first == "srs_stages" }.second
@@ -1090,13 +1444,18 @@ class WaniKaniStatsTest {
             meaningCorrect: Int,
             meaningIncorrect: Int,
             percentage: Int,
-            subjectType: String = "kanji"
+            subjectType: String = "kanji",
+            readingStreak: Int = 4,
+            meaningStreak: Int = 8,
+            hidden: Boolean = false,
+            id: Int = subjectId,
+            updatedAt: String = "2018-04-03T11:50:31.558505Z"
         ): String = """
             {
-              "id": $subjectId,
+              "id": $id,
               "object": "review_statistic",
-              "url": "https://api.wanikani.com/v2/review_statistics/$subjectId",
-              "data_updated_at": "2018-04-03T11:50:31.558505Z",
+              "url": "https://api.wanikani.com/v2/review_statistics/$id",
+              "data_updated_at": "$updatedAt",
               "data": {
                 "created_at": "2017-09-05T23:38:10.964821Z",
                 "subject_id": $subjectId,
@@ -1104,25 +1463,29 @@ class WaniKaniStatsTest {
                 "meaning_correct": $meaningCorrect,
                 "meaning_incorrect": $meaningIncorrect,
                 "meaning_max_streak": 8,
-                "meaning_current_streak": 8,
+                "meaning_current_streak": $meaningStreak,
                 "reading_correct": $readingCorrect,
                 "reading_incorrect": $readingIncorrect,
                 "reading_max_streak": 12,
-                "reading_current_streak": 4,
+                "reading_current_streak": $readingStreak,
                 "percentage_correct": $percentage,
-                "hidden": false
+                "hidden": $hidden
               }
             }
         """.trimIndent()
 
         /** A `GET /review_statistics` collection around [records], offering page [nextPage] next. */
-        fun reviewStatistics(records: List<String>, nextPage: Int? = null): String {
+        fun reviewStatistics(
+            records: List<String>,
+            nextPage: Int? = null,
+            updatedAt: String? = "2018-04-03T11:50:31.558505Z"
+        ): String {
             val nextUrl = nextPage?.let {
                 "\"https://api.wanikani.com/v2/review_statistics?page_after_id=$it\""
             } ?: "null"
             return """{"object":"collection","url":"https://api.wanikani.com/v2/review_statistics",
                 "pages":{"per_page":500,"next_url":$nextUrl,"previous_url":null},
-                "total_count":${records.size},"data_updated_at":"2018-04-03T11:50:31.558505Z",
+                "total_count":${records.size},"data_updated_at":${updatedAt?.let { "\"$it\"" } ?: "null"},
                 "data":[${records.joinToString(",")}]}"""
         }
 
@@ -1189,15 +1552,5 @@ class WaniKaniStatsTest {
                 "total_count":${records.size},"data_updated_at":"2017-09-07T17:14:14.491889Z",
                 "data":[${records.joinToString(",")}]}"""
         }
-
-        /**
-         * `GET /subjects?ids=…`: the characters of the three difficult subjects, one of which is a
-         * radical that has none at all — the case a row has to survive with its id and nothing else.
-         */
-        fun difficultSubjectsJson(): String = WaniKaniJson.collection(
-            WaniKaniJson.kanji(id = 11, character = "一"),
-            WaniKaniJson.radical(id = 12, character = null),
-            WaniKaniJson.kanji(id = 10, character = "二")
-        )
     }
 }

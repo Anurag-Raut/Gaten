@@ -572,7 +572,7 @@ class GatenWaniKaniModule(
 
     /**
      * The recall section: the account's cumulative reading and meaning accuracy, the same accuracy
-     * per kind of subject, and the subjects it gets wrong most often. Every percentage here is over
+     * per kind of subject, and its leeches, the subjects it keeps getting wrong. Every percentage here is over
      * every answer the account has ever given — WaniKani keeps running totals rather than a log — and
      * each row's `attempts` is the sample its percentage came from, so a subject answered five times
      * is never read like one answered five hundred. `bySubject` is one row per kind of subject —
@@ -603,21 +603,30 @@ class GatenWaniKaniModule(
                 }
             )
         }
-        putArray(
-            "difficult",
-            Arguments.createArray().apply {
-                difficult.forEach { subject ->
-                    pushMap(
-                        Arguments.createMap().apply {
-                            putInt("subjectId", subject.subjectId)
-                            subject.characters?.let { putString("characters", it) } ?: putNull("characters")
-                            putInt("percentage", subject.percentage)
-                            putInt("attempts", subject.attempts)
-                        }
-                    )
+        val leeches = leeches
+        if (leeches == null) {
+            putNull("leeches")
+        } else {
+            putArray(
+                "leeches",
+                Arguments.createArray().apply {
+                    leeches.forEach { leech ->
+                        pushMap(
+                            Arguments.createMap().apply {
+                                putInt("subjectId", leech.subjectId)
+                                putString("type", leech.type)
+                                leech.characters?.let { putString("characters", it) } ?: putNull("characters")
+                                leech.meaning?.let { putString("meaning", it) } ?: putNull("meaning")
+                                putDouble("score", leech.score)
+                                putString("weakest", leech.weakest)
+                                putInt("accuracy", leech.accuracy)
+                                putInt("attempts", leech.attempts)
+                            }
+                        )
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 
     /** One side of the recall section, or an explicit null when the account has never been asked it. */
