@@ -294,6 +294,33 @@ class WaniKaniLookupProgressTest {
     }
 
     @Test
+    fun `resolving a lookup on a full account is local and quick`() {
+        val account = File(dir, "account/x")
+        val assignments = LinkedHashMap<Int, StoredAssignment>()
+        val subjects = ArrayList<IndexedSubject>()
+        for (n in 1..9000) {
+            assignments[n] = StoredAssignment(n, n, n % 10, 0, 1, 1, 0, 0, false, 1)
+            subjects.add(IndexedSubject(n, if (n % 2 == 0) IndexedKind.KANJI else IndexedKind.VOCABULARY, 1, "字$n"))
+        }
+        val assignmentFile = File(account, "assignments.json")
+        val indexFile = File(account, "subject-index.tsv")
+        WaniKaniAssignmentStore(assignmentFile).write(AssignmentSnapshot("2026-01-01T00:00:00.000000Z", NOW, assignments))
+        SubjectIndexStore(indexFile).write(SubjectIndex(subjects.associateBy { it.id }))
+        val requests = listOf(
+            LookupProgressRequest(LookupSubjectKind.WORD, "字1"),
+            LookupProgressRequest(LookupSubjectKind.KANJI, "字2"),
+            LookupProgressRequest(LookupSubjectKind.KANJI, "字4"),
+            LookupProgressRequest(LookupSubjectKind.KANJI, "字6")
+        )
+        LookupProgressResolver.forget()
+        val cold = LookupProgressResolver.resolve(account, assignmentFile, indexFile, WaniKaniEntitlement.MAX_LEVEL, requests)
+        val warm = LookupProgressResolver.resolve(account, assignmentFile, indexFile, WaniKaniEntitlement.MAX_LEVEL, requests)
+        println("lookup-latency: cold=${cold.resolveNanos / 1000}us warm=${warm.resolveNanos / 1000}us (9000 assignments, 9000 index rows)")
+        assertEquals(WaniKaniProgress.APPRENTICE, warm.items[0].progress)
+        assertTrue("a warm lookup stays far below a frame", warm.resolveNanos < 5_000_000)
+    }
+
+    @Test
     fun `the setting is on by default and stores what is written`() {
         val values = HashMap<String, Boolean>()
         val storage = object : WaniKaniReviewStorage {
