@@ -53,7 +53,6 @@ async function open(count) {
   const items = Array.from({length: count}, (_, i) => item(i + 1, {meanings: [`m${i + 1}`], primaryMeaning: `m${i + 1}`}));
   return openReviews({
     reviewQueue: async () => ({status: 'available', items}),
-    submitReview: async () => ({status: 'accepted'}),
   });
 }
 
@@ -106,7 +105,7 @@ test('wrap-up is not offered while an answer is being sent', async () => {
   const sent = new Promise((resolve) => { release = resolve; });
   const store = await openReviews({
     reviewQueue: async () => ({status: 'available', items: [item(1, {readings: [], primaryReading: null})]}),
-    submitReview: async () => { await sent; return {status: 'accepted'}; },
+    queueReview: async () => { await sent; return {status: 'queued'}; },
   });
   store.wkEntry('mountain');
   store.wkCheck();
