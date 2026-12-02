@@ -87,4 +87,20 @@ class ExactLookupTest {
         val ocr = com.gaten.app.ui.lookup.LookupResult("猫が走る", words = emptyList())
         assertEquals("躾ける\n猫が走る", mergeExactAndOcr(exact, ocr).ocrText)
     }
+
+    @Test
+    fun exactTapContinuationKeepsAppsTextWithoutRepairAcrossWrappedExactLines() {
+        val line1 = exact("コーヒ一と惹きつけ", 100)
+        val line2 = exact("られる", 170)
+        val result = exactTapLookupResult(
+            line1,
+            370,
+            130,
+            dictionaryOf("惹きつける", "コーヒ一"),
+            nextLine = line2
+        )
+        assertEquals("コーヒ一と惹きつけられる", result.ocrText)
+        assertEquals("惹きつけられる", result.words.first().surface)
+        assertEquals("惹きつける", result.words.first().baseForm)
+    }
 }

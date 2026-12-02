@@ -679,6 +679,7 @@ fun LookupOverlay(
         val anchorBox = mapping.toView(selection)
         // Give the outline and clear region breathing room without changing the OCR crop.
         frozenBox = anchorBox.inflate(tapOutlinePaddingPx)
+        textHighlights = emptyList()
         lookupJob?.cancel()
         phase = Phase.Scanning
         sheetState.targetState = false
@@ -688,8 +689,8 @@ fun LookupOverlay(
             val session = Any()
             val outcome = try {
                 val repo = awaitRepo()
-                // Freeze geometry for ranking while the engine reads the whole selected line.
-                val lookup = runTapLookup(context, bmp, line, x, y, repo, cropCache)
+                // Freeze geometry for ranking while the engine reads the selected line (and wrap if any).
+                val lookup = runTapLookup(context, bmp, live, lineIndex, x, y, repo, cropCache)
                 val failure = (repoState as? RepoState.Failed)?.message
                 if (failure != null) lookup.copy(error = failure) else lookup
             } catch (e: CancellationException) {
@@ -699,9 +700,11 @@ fun LookupOverlay(
                 LookupResult(ocrText = "", words = emptyList(), error = e.message)
             }
             currentCoroutineContext().ensureActive()
+            val highlights = outcome.highlightBoxes.map { mapping.toView(it) }
+            textHighlights = highlights
             result = outcome
             displayedResultSession = session
-            resultAnchor = anchorBox
+            resultAnchor = unionRect(highlights) ?: anchorBox
             phase = Phase.Result
             sheetState.targetState = true
             Log.d(TAG, "Tap complete in ${SystemClock.elapsedRealtime() - startedAt} ms")
@@ -966,3 +969,19 @@ private fun OverlayCloseButton(onClick: () -> Unit) {
 /** The close chip's touch target and its visible disk. */
 private val CloseTouchTarget = 56.dp
 private val CloseDiskSize = 48.dp
+
+private fun unionRect(rects: List<Rect>): Rect? {
+    if (rects.isEmpty()) return null
+    var left = rects[0].left
+    var top = rects[0].top
+    var right = rects[0].right
+    var bottom = rects[0].bottom
+    for (i in 1 until rects.size) {
+        val r = rects[i]
+        if (r.left < left) left = r.left
+        if (r.top < top) top = r.top
+        if (r.right > right) right = r.right
+        if (r.bottom > bottom) bottom = r.bottom
+    }
+    return Rect(left, top, right, bottom)
+}

@@ -58,7 +58,12 @@ object WordScanner {
      *
      * [lookup] is the dictionary accessor (usually `JmdictRepository::lookup`).
      */
-    fun scan(text: String, lookup: (String) -> List<DictEntry>, maxWords: Int = 24): List<ScannedWord> {
+    fun scan(
+        text: String,
+        lookup: (String) -> List<DictEntry>,
+        maxWords: Int = 24,
+        allowContinuativeStem: Boolean = true
+    ): List<ScannedWord> {
         if (text.isEmpty() || maxWords <= 0) return emptyList()
 
         // Bounded candidate scan: ranking happens afterwards, so collect a few extra matches.
@@ -66,7 +71,7 @@ object WordScanner {
         val words = ArrayList<ScannedWord>(minOf(maxWords, 8))
         var index = 0
         while (index < text.length && words.size < candidateLimit) {
-            val word = matchAt(text, index, lookup)
+            val word = matchAt(text, index, lookup, allowContinuativeStem)
             if (word == null || isLoneKana(word.surface) || !hasJapanese(word.surface)) {
                 index++
             } else {
@@ -149,7 +154,12 @@ object WordScanner {
      * inside 振り返った, 話し inside 話した). At equal length the dictionary form still wins, so
      * した stays 下 and きた stays 北.
      */
-    private fun matchAt(text: String, start: Int, lookup: (String) -> List<DictEntry>): ScannedWord? {
+    private fun matchAt(
+        text: String,
+        start: Int,
+        lookup: (String) -> List<DictEntry>,
+        allowContinuativeStem: Boolean
+    ): ScannedWord? {
         val maxLength = minOf(MAX_MATCH_LENGTH, text.length - start)
 
         for (length in maxLength downTo 1) {
@@ -165,10 +175,10 @@ object WordScanner {
                     return ScannedWord(surface, start, start + length, folded, foldedEntries)
                 }
             }
-            val hit = lookupDeinflected(surface, lookup)
+            val hit = lookupDeinflected(surface, lookup, allowContinuativeStem)
                 ?: folded
                     .takeIf { it != surface }
-                    ?.let { lookupDeinflected(it, lookup) }
+                    ?.let { lookupDeinflected(it, lookup, allowContinuativeStem) }
             if (hit != null) {
                 return ScannedWord(surface, start, start + length, hit.first, hit.second)
             }
@@ -178,24 +188,27 @@ object WordScanner {
     }
 
     /**
-     * The first deinflection candidate of [variant] the dictionary knows, together with its
-     * entries, or null when no reading of [variant] is a dictionary word.
+     * The first deinflection candidate of [variant] the dictionary knows (matching its word-type
+     * constraint), together with its entries, or null when no reading of [variant] is a dictionary word.
      */
     private fun lookupDeinflected(
         variant: String,
-        lookup: (String) -> List<DictEntry>
+        lookup: (String) -> List<DictEntry>,
+        allowContinuativeStem: Boolean
     ): Pair<String, List<DictEntry>>? {
-        for (candidate in Deinflector.candidates(variant)) {
+        for (candidate in Deinflector.deinflect(variant, allowContinuativeStem)) {
+            val base = candidate.base
             // A candidate the span opens with is not an inflection of it but a shorter word the span
             // happens to start with: the copula rules strip です / だった and would otherwise turn
             // 学生です into one 学生 span. The direct lookup above already tried that word at its own
             // length.
-            if (candidate.length < variant.length && variant.startsWith(candidate)) continue
-            val entries = lookup(candidate)
-            if (entries.isNotEmpty()) return candidate to entries
-            val folded = foldKatakanaToHiragana(candidate)
-            if (folded != candidate) {
+            if (base.length < variant.length && variant.startsWith(base)) continue
+            val entries = lookup(base).filter { Deinflector.matchesWordTypes(it, candidate.wordTypes) }
+            if (entries.isNotEmpty()) return base to entries
+            val folded = foldKatakanaToHiragana(base)
+            if (folded != base) {
                 val foldedEntries = lookup(folded)
+                    .filter { Deinflector.matchesWordTypes(it, candidate.wordTypes) }
                 if (foldedEntries.isNotEmpty()) return folded to foldedEntries
             }
         }

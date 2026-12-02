@@ -7,6 +7,8 @@
 package com.gaten.app.ui.lookup
 
 import com.gaten.app.dict.dictionaryOf
+import com.gaten.app.dict.typedDictionaryOf
+import com.gaten.app.ocr.Box
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,5 +54,64 @@ class TapLookupResultTest {
             dictionaryOf(*terms.toTypedArray()))
         assertEquals(24, result.words.size)
         assertEquals(terms.last(), result.words.first().surface)
+    }
+
+    @Test
+    fun wrappedSubtitleLineContinuesAcrossBreakAndHighlightsBothLines() {
+        // Full YouTube subtitle scenario from the bug report:
+        // line 1: すごくギャップがあってとても惹きつけ
+        // line 2: られるそういう裏切りです
+        val line1Text = "すごくギャップがあってとても惹きつけ"
+        val line2Text = "られるそういう裏切りです"
+        val line1 = screenLine(line1Text, top = 500, left = 100, charWidth = 20, charHeight = 20)
+        val line2 = screenLine(line2Text, top = 524, left = 140, charWidth = 20, charHeight = 20)
+        val lookup = typedDictionaryOf(
+            "惹きつける" to listOf("Ichidan verb", "transitive verb"),
+            "着付け" to listOf("noun (common) (futsuumeishi)"),
+            "裏切り" to listOf("noun (common) (futsuumeishi)")
+        )
+
+        // Tap on 惹 (index 14 -> x = 100 + 14*20 + 10 = 390, y = 510).
+        val result = tapLookupResult(
+            line1,
+            line1Text,
+            390,
+            510,
+            lookup,
+            nextLine = line2,
+            nextReading = line2Text
+        )
+
+        val first = result.words.first()
+        assertEquals("惹きつけられる", first.surface)
+        assertEquals("惹きつける", first.baseForm)
+        // Words wholly on line 2 (such as 裏切り) must not be emitted when tapping line 1.
+        assertTrue(result.words.none { it.surface == "裏切り" })
+        // Highlight covers 惹きつけ on line 1 (14..18 -> x 380..460) and られる on line 2 (0..3 -> x 140..200).
+        assertEquals(
+            listOf(Box(380, 500, 460, 520), Box(140, 524, 200, 544)),
+            result.highlightBoxes
+        )
+    }
+
+    @Test
+    fun unreadableContinuationLineStillAnswersFromTappedLine() {
+        val line1 = screenLine("惹きつけ", top = 500, left = 100, charWidth = 20, charHeight = 20)
+        val line2 = screenLine("られる", top = 524, left = 100, charWidth = 20, charHeight = 20)
+        val lookup = typedDictionaryOf("惹きつける" to listOf("Ichidan verb"))
+
+        val result = tapLookupResult(
+            line1,
+            "惹きつけ",
+            110,
+            510,
+            lookup,
+            nextLine = line2,
+            nextReading = null
+        )
+
+        assertEquals("惹きつけ", result.words.first().surface)
+        assertEquals("惹きつける", result.words.first().baseForm)
+        assertTrue(result.highlightBoxes.isEmpty())
     }
 }

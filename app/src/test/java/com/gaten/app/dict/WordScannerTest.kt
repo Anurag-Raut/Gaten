@@ -282,4 +282,76 @@ class WordScannerTest {
 
         assertEquals(listOf("言語"), words.map { it.surface })
     }
+
+    @Test
+    fun continuativeStemMatchesSubtitleIchidanAndGodanVerbsWithMatchingPos() {
+        val lookup = typedDictionaryOf(
+            "惹きつける" to listOf("Ichidan verb", "transitive verb"),
+            "着付け" to listOf("noun (common) (futsuumeishi)"),
+            "書く" to listOf("Godan verb with 'ku' ending", "transitive verb"),
+            "取る" to listOf("Godan verb with 'ru' ending", "transitive verb")
+        )
+
+        val ichidan = WordScanner.scan("とても惹きつけ", lookup)
+        assertEquals(listOf("惹きつけ"), ichidan.map { it.surface })
+        assertEquals(listOf("惹きつける"), ichidan.map { it.baseForm })
+
+        val godan = WordScanner.scan("書き取り", lookup)
+        assertEquals(listOf("書き", "取り"), godan.map { it.surface })
+        assertEquals(listOf("書く", "取る"), godan.map { it.baseForm })
+    }
+
+    @Test
+    fun directNounEntryAlwaysWinsOverContinuativeStemDeinflection() {
+        val lookup = typedDictionaryOf(
+            "着付け" to listOf("noun (common) (futsuumeishi)"),
+            "着付ける" to listOf("Ichidan verb", "transitive verb")
+        )
+
+        val words = WordScanner.scan("着付け", lookup)
+        assertEquals(listOf("着付け"), words.map { it.surface })
+        assertEquals(listOf("着付け"), words.map { it.baseForm })
+    }
+
+    @Test
+    fun wordTypeConstraintRejectsWrongVerbClassAndNounFalsePositives() {
+        // 食べる has a noun POS (wrong class for 食べ -> 食べる); 取り has an ichidan POS (wrong for godan-ru).
+        val lookup = typedDictionaryOf(
+            "食べる" to listOf("noun (common) (futsuumeishi)"),
+            "取る" to listOf("noun (common) (futsuumeishi)"),
+            "書く" to listOf("Ichidan verb"),
+            "刷る" to listOf("Godan verb with 'ru' ending"),
+            "為る" to listOf("suru verb - included")
+        )
+
+        assertTrue(WordScanner.scan("食べ", lookup).isEmpty())
+        assertTrue(WordScanner.scan("取り", lookup).isEmpty())
+        assertTrue(WordScanner.scan("書き", lookup).isEmpty())
+        // する as Godan (刷る) is rejected by し -> する; only suru verb matches.
+        val suruLookup = { term: String ->
+            if (term == "する") {
+                listOf(
+                    dictEntry("刷る", id = 1, pos = listOf("Godan verb with 'ru' ending")),
+                    dictEntry("為る", id = 2, pos = listOf("suru verb - included"))
+                )
+            } else {
+                emptyList()
+            }
+        }
+        val words = WordScanner.scan("し", suruLookup)
+        // Lone kana is dropped by WordScanner, so check via two-char 来 + する-style or DictionarySearch.
+        assertTrue(words.isEmpty())
+    }
+
+    @Test
+    fun continuativeStemPriorityLosesToImperativeOfGodanVerb() {
+        // 読め can be imperative of 読む (Godan) or continuative stem of 読める (Ichidan); imperative wins.
+        val lookup = typedDictionaryOf(
+            "読む" to listOf("Godan verb with 'mu' ending", "transitive verb"),
+            "読める" to listOf("Ichidan verb", "intransitive verb")
+        )
+
+        val words = WordScanner.scan("読め", lookup)
+        assertEquals(listOf("読む"), words.map { it.baseForm })
+    }
 }

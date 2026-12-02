@@ -360,15 +360,21 @@ object DictionarySearch {
         limit: Int
     ): List<Pair<String, List<DictEntry>>> {
         val found = ArrayList<Pair<String, List<DictEntry>>>(MAX_DEINFLECTIONS)
-        for (candidate in Deinflector.candidates(query).take(MAX_DEINFLECTION_LOOKUPS)) {
-            val direct = lookup(candidate, limit)
+        val seenBases = HashSet<String>(MAX_DEINFLECTIONS)
+        for (candidate in Deinflector.deinflect(query, allowContinuativeStem = false).take(MAX_DEINFLECTION_LOOKUPS)) {
+            val base = candidate.base
+            val direct = lookup(base, limit)
+                .filter { Deinflector.matchesWordTypes(it, candidate.wordTypes) }
             if (direct.isNotEmpty()) {
-                found.add(candidate to direct)
+                if (seenBases.add(base)) found.add(base to direct)
             } else {
-                val folded = foldKatakanaToHiragana(candidate)
-                if (folded != candidate) {
+                val folded = foldKatakanaToHiragana(base)
+                if (folded != base) {
                     val foldedEntries = lookup(folded, limit)
-                    if (foldedEntries.isNotEmpty()) found.add(folded to foldedEntries)
+                        .filter { Deinflector.matchesWordTypes(it, candidate.wordTypes) }
+                    if (foldedEntries.isNotEmpty() && seenBases.add(folded)) {
+                        found.add(folded to foldedEntries)
+                    }
                 }
             }
             if (found.size >= MAX_DEINFLECTIONS) break
