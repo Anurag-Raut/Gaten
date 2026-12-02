@@ -98,7 +98,9 @@ data class WaniKaniLessonItem(
      * detail only: [relatedWords] is resolved from it by the client, and it is never sent to JS,
      * which has no use for the ids of words it does not show.
      */
-    val amalgamationIds: List<Int> = emptyList()
+    val amalgamationIds: List<Int> = emptyList(),
+    /** The recordings WaniKani has for a vocabulary word that Gaten can play; empty for every other kind. */
+    val audios: List<WaniKaniAudio> = emptyList()
 )
 
 /**
@@ -112,7 +114,13 @@ sealed interface WaniKaniLessonQueue {
     data class Available(
         val items: List<WaniKaniLessonItem>,
         /** True when the assignments came from the stored copy because the sync could not be made. */
-        val offline: Boolean = false
+        val offline: Boolean = false,
+        /**
+         * How many of [items], from the front, make up this batch: the account's own batch size capped
+         * by the day's remaining budget. [items] is already arranged so those hold a radical or kanji
+         * when the queue has one.
+         */
+        val batchSize: Int = DEFAULT_LESSON_BATCH
     ) : WaniKaniLessonQueue
 
     /** Nothing new: every subject has been started, or the account has none. */
@@ -161,4 +169,21 @@ sealed interface WaniKaniLessonStart {
         val failure: WaniKaniFailure,
         val retryAfterSeconds: Long? = null
     ) : WaniKaniLessonStart
+}
+
+/** What asking to resume an unfinished batch answered. */
+sealed interface WaniKaniLessonResume {
+
+    /** The batch, revalidated against the live queue and ready to continue. */
+    data class Ready(val resumed: WaniKaniResumedLesson, val remaining: Int, val offline: Boolean) : WaniKaniLessonResume
+
+    /** Nothing saved, or nothing of it is still waiting: the saved batch has been cleared. */
+    data object Gone : WaniKaniLessonResume
+
+    /** The live queue could not be read, so the saved batch is kept and nothing was validated. */
+    data class Unreachable(val failure: WaniKaniFailure, val retryAfterSeconds: Long? = null) : WaniKaniLessonResume
+
+    data object NeedsToken : WaniKaniLessonResume
+
+    data object AuthRejected : WaniKaniLessonResume
 }

@@ -301,20 +301,50 @@ internal class WaniKaniClient(
      * are resolved for the first batch only, in one extra request that may fail without failing the
      * queue; see [enrichLessonItems].
      */
-    suspend fun lessonsQueue(): WaniKaniLessonQueue = serialized {
+    suspend fun lessonsQueue(dailyBudget: Int = NO_LESSON_BUDGET): WaniKaniLessonQueue = serialized {
         val token = credentials.read() ?: return@serialized WaniKaniLessonQueue.NeedsToken
         val account = WaniKaniFiles.accountDir(store.root, token)
+        when (val read = readLessonItems(token, account)) {
+            is LessonItems.Terminal -> read.queue
+            is LessonItems.Items -> {
+                // The batch is the account's own size - best-effort, from the same GET /user the
+                // entitlement comes from - still capped by what is left of the daily goal, and
+                // arranged so it is not all vocabulary when a radical or kanji is waiting.
+                val size = lessonBatchSize(accountLessonBatch(token), dailyBudget)
+                val arranged = arrangeLessonBatch(read.items, size)
+                WaniKaniLessonQueue.Available(
+                    enrichLessonItems(arranged, token, entitlementLevel(), size.coerceAtLeast(1)),
+                    offline = read.offline,
+                    batchSize = size
+                )
+            }
+        }
+    }
+
+    /** What reading the lesson queue produced before a batch is cut from it. */
+    private sealed interface LessonItems {
+        /** The queue is already answered: empty, locked, unreachable or needs a token. */
+        data class Terminal(val queue: WaniKaniLessonQueue) : LessonItems
+
+        /** The granted subjects waiting, in WaniKani's lesson order. */
+        data class Items(val items: List<WaniKaniLessonItem>, val offline: Boolean) : LessonItems
+    }
+
+    /**
+     * The lesson queue as WaniKani orders it: the assignments synced, the waiting ones resolved
+     * through `GET /subjects`, and what the subscription does not grant left out.
+     */
+    private suspend fun readLessonItems(token: String, account: File): LessonItems {
         val sync = syncAssignments(token, account)
         val snapshot = when (sync) {
             is Sync.Synced -> sync.snapshot
-            Sync.AuthRejected -> return@serialized WaniKaniLessonQueue.AuthRejected
-            is Sync.Failed -> sync.stored ?: return@serialized WaniKaniLessonQueue.Unreachable(
-                sync.failure,
-                sync.retryAfterSeconds
+            Sync.AuthRejected -> return LessonItems.Terminal(WaniKaniLessonQueue.AuthRejected)
+            is Sync.Failed -> sync.stored ?: return LessonItems.Terminal(
+                WaniKaniLessonQueue.Unreachable(sync.failure, sync.retryAfterSeconds)
             )
         }
         val waiting = snapshot.assignments.values.filter { it.waitingForLesson() }
-        if (waiting.isEmpty()) return@serialized lessonsEmptyOrUnreachable(sync)
+        if (waiting.isEmpty()) return LessonItems.Terminal(lessonsEmptyOrUnreachable(sync))
 
         val assignmentIds = waiting.associate { it.subjectId to it.id }
         val subjects = when (
@@ -323,27 +353,105 @@ internal class WaniKaniClient(
             }
         ) {
             is ChunkedRead.Complete -> read.items
-            ChunkedRead.Unauthorized -> return@serialized WaniKaniLessonQueue.AuthRejected
-            is ChunkedRead.Failed -> return@serialized WaniKaniLessonQueue.Unreachable(read.failure, read.retryAfterSeconds)
+            ChunkedRead.Unauthorized -> return LessonItems.Terminal(WaniKaniLessonQueue.AuthRejected)
+            is ChunkedRead.Failed -> return LessonItems.Terminal(
+                WaniKaniLessonQueue.Unreachable(read.failure, read.retryAfterSeconds)
+            )
         }
         noteLevels(account, snapshot, subjects.associate { it.subjectId to it.level })
 
         val maxLevel = entitlementLevel()
-        val granted = subjects.filter { it.level <= maxLevel }
-        val items = granted
+        val items = subjects.filter { it.level <= maxLevel }
             .sortedWith(compareBy({ it.level }, { it.lessonPosition }, { it.assignmentId }))
-        when {
-            items.isNotEmpty() -> WaniKaniLessonQueue.Available(
-                enrichLessonItems(items, token, maxLevel),
-                offline = sync is Sync.Failed
-            )
-            subjects.isNotEmpty() -> WaniKaniLessonQueue.Locked
-            else -> WaniKaniLessonQueue.Empty
+        return when {
+            items.isNotEmpty() -> LessonItems.Items(items, offline = sync is Sync.Failed)
+            subjects.isNotEmpty() -> LessonItems.Terminal(WaniKaniLessonQueue.Locked)
+            else -> LessonItems.Terminal(WaniKaniLessonQueue.Empty)
         }
     }
 
     /**
-     * Fills the teaching detail of the first [LESSON_DETAIL_LIMIT] items - their components' characters
+     * The account's `lessons_batch_size`: read fresh from `GET /user` (and the entitlement beside it
+     * refreshed, as a reconnect would), or the last one stored when that read cannot be made. Null
+     * when neither is known, which the batch rule reads as WaniKani's default.
+     */
+    private suspend fun accountLessonBatch(token: String): Int? = when (val check = verify(token)) {
+        is Check.Ok -> {
+            store.saveEntitlement(check.entitlement)
+            check.entitlement.lessonsBatchSize
+        }
+        else -> store.entitlement()?.lessonsBatchSize
+    }
+
+    /**
+     * Brings an unfinished batch back: the saved subjects revalidated against the live queue, with
+     * their teaching detail filled in. A subject started elsewhere is dropped and one still waiting is
+     * kept (a start that was pending is simply sent again); a batch with nothing left is cleared and
+     * answers [WaniKaniLessonResume.Gone]. A queue that cannot be read keeps the saved batch.
+     */
+    suspend fun resumeLesson(): WaniKaniLessonResume = serialized {
+        val token = credentials.read() ?: return@serialized WaniKaniLessonResume.NeedsToken
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val saves = WaniKaniLessonResumeStore(File(account, LESSON_RESUME))
+        val saved = saves.read() ?: return@serialized WaniKaniLessonResume.Gone
+        when (val read = readLessonItems(token, account)) {
+            is LessonItems.Terminal -> when (val queue = read.queue) {
+                WaniKaniLessonQueue.AuthRejected -> WaniKaniLessonResume.AuthRejected
+                WaniKaniLessonQueue.NeedsToken -> WaniKaniLessonResume.NeedsToken
+                is WaniKaniLessonQueue.Unreachable ->
+                    WaniKaniLessonResume.Unreachable(queue.failure, queue.retryAfterSeconds)
+                else -> {
+                    saves.clear()
+                    WaniKaniLessonResume.Gone
+                }
+            }
+            is LessonItems.Items -> {
+                val revised = reviseSavedLesson(saved, read.items)
+                if (revised == null) {
+                    saves.clear()
+                    WaniKaniLessonResume.Gone
+                } else {
+                    val detailed = enrichLessonItems(revised.items, token, entitlementLevel(), revised.items.size)
+                    WaniKaniLessonResume.Ready(
+                        revised.copy(items = detailed),
+                        remaining = read.items.size - revised.items.size,
+                        offline = read.offline
+                    )
+                }
+            }
+        }
+    }
+
+    /** Keeps [saved] as the account's unfinished batch; false when it could not be written. */
+    fun saveLessonProgress(saved: WaniKaniSavedLesson): Boolean {
+        val token = credentials.read() ?: return false
+        return WaniKaniLessonResumeStore(File(WaniKaniFiles.accountDir(store.root, token), LESSON_RESUME)).write(saved)
+    }
+
+    /** Forgets the account's unfinished batch. */
+    fun clearLessonProgress(): Boolean {
+        val token = credentials.read() ?: return true
+        return WaniKaniLessonResumeStore(File(WaniKaniFiles.accountDir(store.root, token), LESSON_RESUME)).clear()
+    }
+
+    /**
+     * What the hub's lessons row needs, from the device alone - no request: the Apprentice count in
+     * the local assignment copy against [apprenticeLimit] (0 is off), the account's batch size as last
+     * read, and the unfinished batch. Null when no token is configured.
+     */
+    fun lessonOverview(apprenticeLimit: Int): WaniKaniLessonOverview? {
+        val token = credentials.read() ?: return null
+        val account = WaniKaniFiles.accountDir(store.root, token)
+        val snapshot = WaniKaniAssignmentStore(File(account, ASSIGNMENTS)).read()
+        return WaniKaniLessonOverview(
+            gate = WaniKaniLessonGate(apprenticeCount(snapshot?.assignments?.values ?: emptyList()), apprenticeLimit),
+            batchSize = store.entitlement()?.lessonsBatchSize ?: DEFAULT_LESSON_BATCH,
+            saved = WaniKaniLessonResumeStore(File(account, LESSON_RESUME)).read()
+        )
+    }
+
+    /**
+     * Fills the teaching detail of the first [count] items - their components' characters
      * and names, and, for a kanji, the vocabulary words it is used in - from one `GET /subjects`
      * request; the items after the batch are returned exactly as they came in.
      *
@@ -359,9 +467,10 @@ internal class WaniKaniClient(
     private suspend fun enrichLessonItems(
         items: List<WaniKaniLessonItem>,
         token: String,
-        maxLevel: Int
+        maxLevel: Int,
+        count: Int
     ): List<WaniKaniLessonItem> {
-        val batch = items.take(LESSON_DETAIL_LIMIT)
+        val batch = items.take(count)
         val ids = batch.flatMap { item -> item.components.map { it.id } + item.amalgamationIds }.distinct()
         if (ids.isEmpty()) return items
         val read = api.getSubjectsInChunks(ids, token, ::decodeSubjectBriefs)
@@ -380,7 +489,7 @@ internal class WaniKaniClient(
                 relatedWords = relatedWordsOf(item, briefs, maxLevel)
             )
         }
-        return detailed + items.drop(LESSON_DETAIL_LIMIT)
+        return detailed + items.drop(count)
     }
 
     /**
@@ -865,6 +974,7 @@ internal class WaniKaniClient(
 
         const val ASSIGNMENTS = "assignments.json"
         const val OUTBOX = "outbox.json"
+        const val LESSON_RESUME = "lesson-resume.json"
         const val LEDGER = "ledger.jsonl"
 
         /**

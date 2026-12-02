@@ -127,7 +127,9 @@ internal object WaniKaniJson {
         componentIds: List<Int> = listOf(440),
         contextSentences: List<Pair<String, String>> = listOf("一" to "one"),
         meaningMnemonic: String = "A single <radical>ground</radical> stroke.",
-        readingMnemonic: String = "It is read <reading>いち</reading>."
+        readingMnemonic: String = "It is read <reading>いち</reading>.",
+        /** The raw `pronunciation_audios` array; see [audio]. */
+        audiosJson: String = "[]"
     ): String = """
         {
           "id": $id,
@@ -145,6 +147,7 @@ internal object WaniKaniJson {
             "context_sentences": [${contextSentences.joinToString(", ") { """{"ja": "${it.first}", "en": "${it.second}"}""" }}],
             "slug": "$character",
             "document_url": "https://www.wanikani.com/vocabulary/%E4%B8%80",
+            "pronunciation_audios": $audiosJson,
             "component_subject_ids": [${componentIds.joinToString(", ")}]
           }
         }
@@ -238,12 +241,34 @@ internal object WaniKaniJson {
         }
     """.trimIndent()
 
+    /** One entry of a vocabulary's `pronunciation_audios`, as the reference shows it. */
+    fun audio(
+        url: String,
+        contentType: String = "audio/mpeg",
+        gender: String = "female",
+        pronunciation: String = "いち"
+    ): String = """
+        {
+          "url": "$url",
+          "content_type": "$contentType",
+          "metadata": {
+            "gender": "$gender",
+            "source_id": 2711,
+            "pronunciation": "$pronunciation",
+            "voice_actor_id": 1,
+            "voice_actor_name": "Kyoko",
+            "voice_description": "Tokyo accent"
+          }
+        }
+    """.trimIndent()
+
     /** A `GET /user` resource. Only its `subscription` is read; the rest is the reference's example. */
     fun user(
         type: String = "recurring",
         maxLevelGranted: Int = 60,
         periodEndsAt: String? = "2018-12-11T13:32:19.485748Z",
-        active: Boolean = true
+        active: Boolean = true,
+        lessonsBatchSize: Int? = 10
     ): String {
         val period = periodEndsAt?.let { "\"$it\"" } ?: "null"
         return """
@@ -264,7 +289,7 @@ internal object WaniKaniJson {
                   "max_level_granted": $maxLevelGranted,
                   "period_ends_at": $period
                 },
-                "preferences": {"default_voice_actor_id": 1, "lessons_batch_size": 10}
+                "preferences": {"default_voice_actor_id": 1, "lessons_batch_size": ${lessonsBatchSize ?: "null"}}
               }
             }
         """.trimIndent()
