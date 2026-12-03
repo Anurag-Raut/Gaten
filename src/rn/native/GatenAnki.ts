@@ -65,6 +65,8 @@ export interface RemovableNote {
 /** What removing a word would do: the notes to delete, and the duplicate matches that are kept. */
 export interface RemovalPlan {
   notes: RemovableNote[];
+  /** The decks those notes' cards are in now; empty if any can't be named. */
+  decks: string[];
   /** Matches on the first field that are a different spelling or reading, so are never deleted. */
   keptMatches: number;
 }

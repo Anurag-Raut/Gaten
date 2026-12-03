@@ -11,7 +11,7 @@
 import React from "react";
 import {Text, View, useWindowDimensions} from "react-native";
 import type {RemovalPlan} from "../../native/GatenAnki";
-import {Button} from "../components";
+import {Button, Icon} from "../components";
 import {DialogShell} from "../DialogShell";
 import {useTheme} from "../theme";
 import {shape, spacing, typeScale} from "../tokens";
@@ -32,7 +32,23 @@ export function RemoveFromAnkiConfirm({
   const {fontScale} = useWindowDimensions();
   const copy = removalCopy(plan);
   const stacked = fontScale >= 1.6;
-  const body = <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>{copy.body}</Text>;
+  const body = (
+    <View style={{gap: spacing.s}}>
+      <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>{copy.body}</Text>
+      {copy.deck != null && (
+        <View
+          accessible
+          accessibilityLabel={copy.deck.label}
+          style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}
+        >
+          <Icon name="library_books" size={16} color={colors.onSurfaceVariant} />
+          <Text numberOfLines={1} style={[typeScale.labelLarge, {color: colors.onSurfaceVariant, flex: 1}]}>
+            {copy.deck.names}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
   const actions = (
     <View
       style={{

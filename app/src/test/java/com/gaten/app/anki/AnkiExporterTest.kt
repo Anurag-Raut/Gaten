@@ -194,4 +194,17 @@ class AnkiExporterTest {
         assertFalse(sameNotes(setOf(1L), emptyList()))
         assertFalse(sameNotes(emptySet(), emptyList()))
     }
+
+    @Test
+    fun `deck names are the unique decks of the cards`() {
+        val names = mapOf(1L to "Gaten", 2L to "Japanese::Core")
+        assertEquals(listOf("Japanese::Core", "Gaten"), deckNamesOf(listOf(2L, 1L, 2L), names))
+    }
+
+    @Test
+    fun `a deck that cannot be named leaves the whole list out`() {
+        assertEquals(emptyList<String>(), deckNamesOf(listOf(1L, 9L), mapOf(1L to "Gaten")))
+        assertEquals(emptyList<String>(), deckNamesOf(listOf(1L), mapOf(1L to "")))
+        assertEquals(emptyList<String>(), deckNamesOf(listOf(1L), null))
+    }
 }
