@@ -552,6 +552,7 @@ function EntryDetail({
   // The chosen reference decides whether the kanji tiles have anywhere to go and what they say.
   const kanjiReference = useKanjiReferenceSource();
   const exportState = anki.exportFor(entry.id);
+  const entryScroll = useRef<ScrollView>(null);
   // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
   const ankiBarPresent = anki.ankiStatus === "ready";
   return (
@@ -595,6 +596,7 @@ function EntryDetail({
         </Text>
       )}
       <ScrollView
+        ref={entryScroll}
         style={styles.entryScroll}
         contentContainerStyle={[
           styles.entryContent,
@@ -620,7 +622,12 @@ function EntryDetail({
         <ExampleSentencesSection key={entry.id} term={entry.primary} boxed />
         {/* The Anki action ends the entry's content in both orientations, so the reader scrolls to
             it with the entry it belongs to, drawn as the entry's own last section. */}
-        <AddToAnkiBar entry={entry} anki={anki} exportState={exportState} />
+        <AddToAnkiBar
+          entry={entry}
+          anki={anki}
+          exportState={exportState}
+          onInlineConfirmLayout={() => entryScroll.current?.scrollToEnd()}
+        />
       </ScrollView>
     </View>
   );

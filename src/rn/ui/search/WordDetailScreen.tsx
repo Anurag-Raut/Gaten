@@ -40,6 +40,7 @@ import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
 import {ProgressLine, ProgressPips} from "../wanikani/LookupProgressMark";
 import {describeWithProgress, lookupRequests, requestKey, showsMark, type LookupProgress} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
+import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
 
 export interface SearchWordScreenProps {
@@ -574,15 +575,22 @@ export function ExampleSentencesSection({
   );
 }
 
-/** Renders the export deck picker and filled Anki action, preserving export and deck-save states. */
+/** Renders the export deck picker and the Add or Remove action, preserving export and deck-save states. */
 export function AddToAnkiBar({
   entry,
   anki,
   exportState,
+  onInlineConfirmLayout,
 }: {
   entry: SearchResult;
   anki: AnkiExport;
   exportState: ExportState;
+  /**
+   * Given by a host that cannot raise a dialog — the lookup sheet lives in a service window, which
+   * a Modal cannot attach to — so the removal confirmation is drawn in place of the button; called
+   * once it is laid out, for the host to bring it into view.
+   */
+  onInlineConfirmLayout?: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -599,10 +607,16 @@ export function AddToAnkiBar({
   // than leaving an orphaned deck row or empty space behind.
   if (anki.ankiStatus !== "ready") return null;
 
-  const busy = exportState.kind === "checking" || exportState.kind === "busy";
+  const removing = exportState.kind === "removing";
+  const busy = exportState.kind === "checking" || exportState.kind === "busy" || removing;
   const enabled = exportState.kind === "idle" || exportState.kind === "failed";
+  const celebrating = anki.celebrating === entry.id;
+  // A word that is in Anki trades the add action for removal, once the "Added ✓" cue has passed.
+  const removable = removing || (exportState.kind === "done" && !celebrating);
+  const confirm = exportState.kind === "done" ? exportState.confirm : undefined;
+  const inline = onInlineConfirmLayout != null;
   // An export in flight owns the saved configuration, so the deck cannot be moved under it.
-  const deckLocked = deckSaving || busy;
+  const deckLocked = deckSaving || busy || confirm != null;
 
   /**
    * Read AnkiDroid's decks. A failure is reported and leaves the list unread, so the next open
@@ -650,16 +664,6 @@ export function AddToAnkiBar({
       setDeckSaving(false);
     }
   };
-
-  const buttonLabel = (() => {
-    if (anki.celebrating === entry.id) {
-      return "Added ✓";
-    }
-    if (exportState.kind === "done") {
-      return exportState.outcome === "added" ? "Added" : "Already in Anki";
-    }
-    return "Add to Anki";
-  })();
 
   return (
     // The entry's last section. It draws no rule of its own: the section above always ends on one
@@ -764,10 +768,38 @@ export function AddToAnkiBar({
             </ScrollView>
           </Collapsible>
         </View>
+        {confirm != null && inline ? (
+          <View onLayout={onInlineConfirmLayout}>
+            <RemoveFromAnkiConfirm
+              inline
+              plan={confirm}
+              onCancel={() => anki.cancelRemoval(entry.id)}
+              onConfirm={() => void anki.confirmRemoval(entry)}
+            />
+          </View>
+        ) : removable ? (
+          // Outlined in the error ink under a trash glyph, so it never reads as the filled Add.
+          // Keyed apart from Add, so none of its animated press fill is carried over to this surface.
+          <Button
+            key="remove"
+            fullWidth
+            variant="destructive"
+            disabled={removing || deckSaving}
+            surfaceWhileDisabled={removing}
+            label={removing ? undefined : "Remove from Anki"}
+            accessibilityLabel={removing ? "Contacting Anki" : "Remove from Anki"}
+            accessibilityHint="Asks before deleting the card and its review history"
+            leading={(ink) =>
+              removing ? <BusySpinner size={20} color={ink} /> : <Icon name="delete" size={18} color={ink} />
+            }
+            onPress={() => void anki.requestRemoval(entry)}
+          />
+        ) : (
         <Button
+          key="add"
           fullWidth
           disabled={!enabled || deckSaving}
-          label={busy ? undefined : buttonLabel}
+          label={busy ? undefined : celebrating ? "Added ✓" : "Add to Anki"}
           // Scale down while held and back up on release, alongside the held tone and click haptic.
           pressScale={{
             from: colors.actionPrimary,
@@ -776,17 +808,28 @@ export function AddToAnkiBar({
           leading={
             busy ? (
               <BusySpinner size={20} color={colors.onActionPrimary} />
-            ) : exportState.kind === "idle" || exportState.kind === "failed" ? (
+            ) : enabled ? (
               <Icon name="add" size={18} color={colors.onActionPrimary} />
             ) : null
           }
           onPress={() => void anki.addToAnki(entry)}
         />
+        )}
+        {confirm != null && !inline && (
+          <RemoveFromAnkiConfirm
+            plan={confirm}
+            onCancel={() => anki.cancelRemoval(entry.id)}
+            onConfirm={() => void anki.confirmRemoval(entry)}
+          />
+        )}
         {deckError !== null && (
           <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{deckError}</Text>
         )}
         {exportState.kind === "failed" && (
           <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{exportState.message}</Text>
+        )}
+        {exportState.kind === "done" && exportState.removeError != null && (
+          <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{exportState.removeError}</Text>
         )}
       </View>
     </View>

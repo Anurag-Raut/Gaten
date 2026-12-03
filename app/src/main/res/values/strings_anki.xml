@@ -25,6 +25,8 @@
     <string name="anki_error_deck">Could not create the deck</string>
     <string name="anki_error_model">Could not create the note type</string>
     <string name="anki_error_failed">Could not add the word</string>
+    <string name="anki_error_remove">Could not remove the word from Anki</string>
+    <string name="anki_error_remove_changed">The matching notes changed in Anki. Nothing was removed. Try again.</string>
     <string name="anki_error_configuration">Check the note type in Anki cards</string>
     <string name="anki_error_empty_first_field">The first Anki field is empty. Check field mappings in Anki cards.</string>
     <string name="anki_settings_title">Anki</string>

@@ -5,7 +5,7 @@
  */
 
 /**
- * The Add-to-Anki state machine, ported from SearchViewModel's export half: where one entry's
+ * The Add-to-Anki and Remove-from-Anki state machine; the add half is ported from SearchViewModel's export half: where one entry's
  * button is, the configuration the answer belongs to, and the celebration cue for a note that was
  * just written.
  *
@@ -16,7 +16,7 @@
  */
 import {useSyncExternalStore} from "react";
 import * as GatenAnki from "../../native/GatenAnki";
-import type {AnkiPreferencesResult, AnkiStatus} from "../../native/GatenAnki";
+import type {AnkiPreferencesResult, AnkiStatus, RemovalPlan} from "../../native/GatenAnki";
 import * as GatenHaptics from "../../native/GatenHaptics";
 import type {SearchResult} from "../../native/GatenDict";
 
@@ -31,7 +31,16 @@ export type ExportState =
   | {kind: "idle"}
   | {kind: "checking"}
   | {kind: "busy"}
-  | {kind: "done"; outcome: ExportOutcome}
+  | {
+      kind: "done";
+      outcome: ExportOutcome;
+      /** What removing it would delete, while the reader is being asked to confirm. */
+      confirm?: RemovalPlan;
+      /** Why the last removal failed; the word is still in Anki. */
+      removeError?: string;
+    }
+  /** Reading what a removal would delete, or deleting it. */
+  | {kind: "removing"; outcome: ExportOutcome}
   | {kind: "failed"; message: string};
 
 /** Where one entry's export is, and the configuration the answer belongs to. */
@@ -63,6 +72,9 @@ export interface AnkiExport extends AnkiExportState {
   exportFor: (entryId: number) => ExportState;
   prepareExport: (entry: ExportEntry) => Promise<void>;
   addToAnki: (entry: ExportEntry) => Promise<void>;
+  requestRemoval: (entry: ExportEntry) => Promise<void>;
+  confirmRemoval: (entry: ExportEntry) => Promise<void>;
+  cancelRemoval: (entryId: number) => void;
   refreshAnkiStatus: () => Promise<void>;
 }
 
@@ -131,13 +143,18 @@ function sameSettings(
   );
 }
 
+/** An add or a removal under way: it wins over a changed configuration and over a second tap. */
+function isWriting(exportState: ExportState): boolean {
+  return exportState.kind === "busy" || exportState.kind === "removing";
+}
+
 /** Where the Add-to-Anki button of [entryId] is, under the configuration in force right now. */
 export function exportStateFor(entryId: number): ExportState {
   const progress = state.exports[entryId];
   if (!progress) {
     return {kind: "idle"};
   }
-  if (progress.state.kind === "busy") {
+  if (isWriting(progress.state)) {
     return progress.state;
   }
   const current =
@@ -204,10 +221,7 @@ export async function prepareExport(entry: ExportEntry): Promise<void> {
     return;
   }
   const filtered = exportStateFor(entry.id);
-  if (filtered.kind === "checking" || filtered.kind === "busy") {
-    return;
-  }
-  if (rawExportState(entry.id).kind === "busy") {
+  if (filtered.kind === "checking" || isWriting(rawExportState(entry.id))) {
     return;
   }
   const attempt: ExportProgress = {
@@ -234,13 +248,17 @@ export async function prepareExport(entry: ExportEntry): Promise<void> {
   });
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : String(error);
+}
+
 /**
  * Adds [entry] to the deck the Anki settings name. The whole attempt runs against the store, so
  * it finishes — and its result is kept, keyed by the entry — however the reader moves on. A note
  * already in the deck is not written twice under the configuration in force.
  */
 export async function addToAnki(entry: ExportEntry): Promise<void> {
-  if (rawExportState(entry.id).kind === "busy") {
+  if (isWriting(rawExportState(entry.id))) {
     return;
   }
   const {status, settings} = await readConfig();
@@ -258,13 +276,7 @@ export async function addToAnki(entry: ExportEntry): Promise<void> {
         ? {kind: "done", outcome: "added"}
         : {kind: "done", outcome: "duplicate"};
   } catch (error) {
-    next = {
-      kind: "failed",
-      message:
-        error instanceof Error && error.message
-          ? error.message
-          : String(error),
-    };
+    next = {kind: "failed", message: messageOf(error)};
   }
   // Re-read, so that a configuration changed mid-flight is what the button is judged against.
   const refreshed = await readConfig();
@@ -277,6 +289,93 @@ export async function addToAnki(entry: ExportEntry): Promise<void> {
   if (next.kind === "done" && next.outcome === "added") {
     celebrate(entry.id);
   }
+}
+
+/**
+ * Runs one removal step against the store, under the same guards as an add: the entry reads as
+ * removing at once, so a second tap does nothing; the result is dropped if something else has
+ * taken the entry over; and it is judged against the configuration in force when it lands.
+ */
+async function runRemoval(
+  entryId: number,
+  outcome: ExportOutcome,
+  step: () => Promise<ExportState>,
+): Promise<void> {
+  const {settings, status} = state.exports[entryId];
+  const attempt: ExportProgress = {
+    state: {kind: "removing", outcome},
+    settings,
+    status,
+  };
+  setExport(entryId, attempt);
+  let next: ExportState;
+  try {
+    next = await step();
+  } catch (error) {
+    next = {kind: "done", outcome, removeError: messageOf(error)};
+  }
+  try {
+    await refreshAnkiStatus();
+  } catch {
+    // The result still has to land; the configuration is re-read on the next visit.
+  }
+  if (state.exports[entryId] !== attempt) {
+    return;
+  }
+  setExport(entryId, {state: next, settings, status});
+}
+
+/**
+ * The first tap on "Remove from Anki": reads which notes a removal would delete, and holds them for
+ * the reader to confirm. A word AnkiDroid no longer has goes straight back to "Add to Anki".
+ * Nothing is deleted here.
+ */
+export async function requestRemoval(entry: ExportEntry): Promise<void> {
+  const current = exportStateFor(entry.id);
+  if (current.kind !== "done" || state.celebrating === entry.id) {
+    return;
+  }
+  const {outcome} = current;
+  await runRemoval(entry.id, outcome, async () => {
+    const plan = await GatenAnki.removalPlan(buildAnkiCard(entry));
+    return plan.notes.length === 0 && plan.keptMatches === 0
+      ? {kind: "idle"}
+      : {kind: "done", outcome, confirm: plan};
+  });
+}
+
+/** Deletes exactly the notes the reader was shown. */
+export async function confirmRemoval(entry: ExportEntry): Promise<void> {
+  const current = exportStateFor(entry.id);
+  if (current.kind !== "done" || !current.confirm?.notes.length) {
+    return;
+  }
+  const {outcome, confirm} = current;
+  await runRemoval(entry.id, outcome, async () => {
+    const card = buildAnkiCard(entry);
+    await GatenAnki.removeNotes(
+      card,
+      confirm.notes.map((note) => note.noteId),
+    );
+    void GatenHaptics.play("confirm").catch(() => {});
+    // A match that was kept still counts as a duplicate, and Add must not pretend otherwise.
+    const stillThere =
+      confirm.keptMatches > 0 &&
+      (await GatenAnki.isDuplicate(card).catch(() => false));
+    return stillThere ? {kind: "done", outcome: "duplicate"} : {kind: "idle"};
+  });
+}
+
+/** Closes the confirmation; nothing was deleted. */
+export function cancelRemoval(entryId: number): void {
+  const progress = state.exports[entryId];
+  if (progress?.state.kind !== "done" || !progress.state.confirm) {
+    return;
+  }
+  setExport(entryId, {
+    ...progress,
+    state: {kind: "done", outcome: progress.state.outcome},
+  });
 }
 
 function celebrate(entryId: number) {
@@ -310,6 +409,9 @@ export function useAnkiExport(): AnkiExport {
     exportFor: exportStateFor,
     prepareExport,
     addToAnki,
+    requestRemoval,
+    confirmRemoval,
+    cancelRemoval,
     refreshAnkiStatus,
   };
 }

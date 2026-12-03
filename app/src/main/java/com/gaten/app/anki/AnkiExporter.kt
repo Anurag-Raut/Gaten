@@ -10,10 +10,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ichi2.anki.FlashCardsContract
 import com.ichi2.anki.api.AddContentApi
+import com.ichi2.anki.api.NoteInfo
 import com.gaten.app.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +54,37 @@ sealed interface AddResult {
     data class Failed(val message: String) : AddResult
 }
 
+/** One note a removal would delete, as the confirmation names it. */
+data class RemovableNote(
+    val noteId: Long,
+    /** The note's own spelling and reading as plain text; [reading] is empty when it holds none. */
+    val expression: String,
+    val reading: String,
+    /** The decks its cards are in now, which need not be the configured one. */
+    val decks: List<String>,
+    val cardCount: Int
+)
+
+/** What removing a word from Anki would do, read from the collection before the reader confirms it. */
+data class RemovalPlan(
+    val noteTypeName: String,
+    /** The name of the note type's first field, which the duplicate check matches on. */
+    val matchField: String,
+    /** True for a note type the user picked, which can hold notes they wrote themselves. */
+    val userNoteType: Boolean,
+    val notes: List<RemovableNote>,
+    /** Duplicate matches that are another word's note — a different spelling or reading — and are kept. */
+    val keptMatches: Int
+)
+
+/** How one removal ended. */
+sealed interface RemoveResult {
+    data object Removed : RemoveResult
+
+    /** [message] is localised and meant for the screen. */
+    data class Failed(val message: String) : RemoveResult
+}
+
 /** What an add attempt reports, before the exporter maps it onto a localised [AddResult]. */
 internal enum class AddOutcome { DUPLICATE, ADDED, FAILED }
 
@@ -64,7 +97,7 @@ data class AnkiCollection(
 )
 
 /**
- * Adds looked-up words to AnkiDroid through its instant-add API.
+ * Adds looked-up words to AnkiDroid through its instant-add API, and takes them out again.
  *
  * [AddContentApi] talks to AnkiDroid's `flashcards` ContentProvider, not to a network service: the
  * export stays on-device, and the app's INTERNET permission is only ever used for the optional WaniKani reference pages (see the README). AnkiDroid must be
@@ -280,6 +313,160 @@ object AnkiExporter {
             false
         }
     }
+
+    /**
+     * The notes removing [card] would delete, and where their cards are. Writes nothing.
+     *
+     * Starts from exactly the notes [isDuplicate] matches — the first field of the configured note
+     * type, in every deck — and keeps only those [noteIsOfWord] recognises as this word's. A word
+     * AnkiDroid no longer holds is an empty plan; anything that cannot be read is a failure, never
+     * a guess.
+     */
+    suspend fun removalPlan(
+        context: Context,
+        card: AnkiCard,
+        settings: AnkiSettings = AnkiPreferences.load(context)
+    ): Result<RemovalPlan> = withContext(Dispatchers.IO) {
+        if (!granted(context)) {
+            return@withContext Result.failure(failure(context, R.string.anki_error_permission))
+        }
+        try {
+            addLock.withLock {
+                if (settings.validationError() != null) {
+                    return@withLock Result.failure(failure(context, R.string.anki_error_configuration))
+                }
+                val api = AddContentApi(context)
+                val models = standardModels(context)
+                val modelId = activeModelId(context, api, models, settings, deckId = null, create = false)
+                if (modelId == null && settings.modelId != null) {
+                    return@withLock Result.failure(failure(context, R.string.anki_error_configuration))
+                }
+                val matches = if (modelId == null) {
+                    emptyList()
+                } else {
+                    duplicatesOf(api, modelId, settings, card)
+                        ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
+                }
+                val own = matches.filter { noteIsOfWord(it.fields.asList(), card, settings) }
+                val deckNames = if (own.isEmpty()) {
+                    emptyMap()
+                } else {
+                    api.deckList ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
+                }
+                val notes = own.map { note ->
+                    val cardDecks = cardDeckIds(context, note.id)
+                        ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
+                    val values = note.fields.asList()
+                    RemovableNote(
+                        noteId = note.id,
+                        expression = fieldText(values, settings, AnkiField.EXPRESSION),
+                        reading = fieldText(values, settings, AnkiField.READING),
+                        decks = cardDecks.distinct().mapNotNull { deckNames[it] },
+                        cardCount = cardDecks.size
+                    )
+                }
+                val model = modelId?.let { models[it] }
+                Result.success(
+                    RemovalPlan(
+                        noteTypeName = model?.name.orEmpty(),
+                        matchField = model?.fields?.firstOrNull().orEmpty(),
+                        userNoteType = settings.modelId != null,
+                        notes = notes,
+                        keptMatches = matches.size - own.size
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Reading the notes to remove from AnkiDroid failed", e)
+            Result.failure(failure(context, R.string.anki_error_remove))
+        }
+    }
+
+    /**
+     * Deletes the notes [noteIds] — the ones the reader confirmed from a [removalPlan] — with all
+     * their cards and review history.
+     *
+     * The match is made again under the settings in force: unless it names exactly those notes,
+     * nothing is deleted. [AddContentApi] has no delete, so each note goes through the provider's
+     * `notes/<id>` URI, and the match is read once more afterwards, so a delete AnkiDroid ignored is
+     * never reported as done.
+     */
+    suspend fun remove(
+        context: Context,
+        card: AnkiCard,
+        noteIds: Set<Long>,
+        settings: AnkiSettings = AnkiPreferences.load(context)
+    ): RemoveResult = withContext(Dispatchers.IO) {
+        if (!granted(context)) {
+            return@withContext RemoveResult.Failed(context.getString(R.string.anki_error_permission))
+        }
+        try {
+            addLock.withLock {
+                if (settings.validationError() != null) {
+                    return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_configuration))
+                }
+                val api = AddContentApi(context)
+                val modelId = activeModelId(
+                    context, api, standardModels(context), settings, deckId = null, create = false
+                ) ?: return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove_changed))
+                val before = duplicatesOf(api, modelId, settings, card)
+                    ?: return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove))
+                val own = before.filter { noteIsOfWord(it.fields.asList(), card, settings) }
+                if (!sameNotes(noteIds, own.map { it.id })) {
+                    return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove_changed))
+                }
+                for (noteId in noteIds) {
+                    context.contentResolver.delete(noteUri(noteId), null, null)
+                }
+                val after = duplicatesOf(api, modelId, settings, card)
+                if (after == null || after.any { it.id in noteIds }) {
+                    RemoveResult.Failed(context.getString(R.string.anki_error_remove))
+                } else {
+                    RemoveResult.Removed
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Removing a note from AnkiDroid failed", e)
+            RemoveResult.Failed(context.getString(R.string.anki_error_remove))
+        }
+    }
+
+    /** The notes the duplicate check matches [card] with, or null when AnkiDroid cannot answer. */
+    private fun duplicatesOf(
+        api: AddContentApi,
+        modelId: Long,
+        settings: AnkiSettings,
+        card: AnkiCard
+    ): List<NoteInfo>? {
+        val key = duplicateKey(settings.fields(card))
+        if (key.isBlank()) return emptyList()
+        return api.findDuplicateNotes(modelId, key)?.filterNotNull()
+    }
+
+    private fun noteUri(noteId: Long): Uri =
+        Uri.withAppendedPath(FlashCardsContract.Note.CONTENT_URI, noteId.toString())
+
+    /** The deck of every card of note [noteId], one entry per card; null without an answer. */
+    private fun cardDeckIds(context: Context, noteId: Long): List<Long>? {
+        val cursor = context.contentResolver.query(
+            Uri.withAppendedPath(noteUri(noteId), "cards"),
+            arrayOf(FlashCardsContract.Card.DECK_ID),
+            null,
+            null,
+            null
+        ) ?: return null
+        return cursor.use {
+            val deck = it.getColumnIndexOrThrow(FlashCardsContract.Card.DECK_ID)
+            buildList { while (it.moveToNext()) add(it.getLong(deck)) }
+        }
+    }
+
+    private fun failure(context: Context, message: Int): Exception =
+        IllegalStateException(context.getString(message))
 
     /**
      * Hands [card] to AnkiDroid's own share handler: the fallback for a word that cannot be written
@@ -503,6 +690,59 @@ internal fun resolveDeckId(cachedId: Long?, decks: Map<Long, String>, deckName: 
  * by an add and a duplicate check so the two cannot disagree.
  */
 internal fun duplicateKey(fields: Array<String>): String = fields.firstOrNull().orEmpty()
+
+/**
+ * Whether a duplicate match is really [card]'s note, and so may be deleted with it.
+ *
+ * The duplicate check compares the first field alone, which two different words can share: a
+ * homograph read another way, or — when a chosen note type starts with the reading or the meaning —
+ * any homophone or synonym. A note is this word's only if every field mapped to the expression
+ * holds its spelling, and no field mapped to the reading holds a different one. Markup and escaping
+ * are ignored; an empty reading contradicts nothing. Pure.
+ */
+internal fun noteIsOfWord(noteFields: List<String>, card: AnkiCard, settings: AnkiSettings): Boolean {
+    val sources = fieldSourcesOf(settings)
+    if (noteFields.size != sources.size) return false
+    val expression = plainText(card.expression)
+    val reading = plainText(card.reading)
+    val expressionFields = sources.indices.filter { sources[it] == AnkiField.EXPRESSION }
+    if (expression.isEmpty() || expressionFields.isEmpty()) return false
+    if (expressionFields.any { plainText(noteFields[it]) != expression }) return false
+    if (reading.isEmpty()) return true
+    return sources.indices
+        .filter { sources[it] == AnkiField.READING }
+        .map { plainText(noteFields[it]) }
+        .all { it.isEmpty() || it == reading }
+}
+
+/** Whether the notes matched now are exactly the ones the reader confirmed. Pure. */
+internal fun sameNotes(confirmed: Set<Long>, matched: List<Long>): Boolean =
+    confirmed.isNotEmpty() && matched.toSet() == confirmed
+
+/** What fills each field of the note type [settings] writes to, in Anki's order. */
+private fun fieldSourcesOf(settings: AnkiSettings): List<AnkiField> =
+    if (settings.modelId == null) {
+        listOf(AnkiField.EXPRESSION, AnkiField.READING, AnkiField.MEANING)
+    } else {
+        settings.fieldSources
+    }
+
+/** The plain text of the first non-empty field mapped to [source]. */
+private fun fieldText(noteFields: List<String>, settings: AnkiSettings, source: AnkiField): String =
+    fieldSourcesOf(settings).zip(noteFields)
+        .filter { it.first == source }
+        .map { plainText(it.second) }
+        .firstOrNull { it.isNotEmpty() }
+        .orEmpty()
+
+/** A field value as the reader sees it: no markup, escaping undone, `&amp;` last so only once. */
+private fun plainText(value: String): String = value
+    .replace(Regex("<[^>]+>"), "")
+    .replace("&nbsp;", " ")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&amp;", "&")
+    .trim()
 
 /**
  * [card] as AnkiDroid's share sheet takes it: the fields the card carries, one per line, without the
