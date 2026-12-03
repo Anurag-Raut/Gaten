@@ -4,7 +4,7 @@
  *
  * Rejections carry the Kotlin failure's own name as the error code: `ANKI_NOT_INSTALLED`,
  * `ANKI_PERMISSION`, `ANKI_NOT_SET_UP`, `ANKI_NOT_FOUND`, `ANKI_PROVIDER`, `ANKI_MALFORMED`, with
- * the wrapped detail as the message. Export-side failures use `E_ANKI_ADD` / `E_ANKI_EXPORT` with
+ * the wrapped detail as the message. Export-side failures use `E_ANKI_ADD` / `E_ANKI_REMOVE` / `E_ANKI_EXPORT` with
  * a localised message.
  */
 import { NativeModules } from "react-native";
@@ -56,6 +56,29 @@ export interface AnkiCardResult {
 /** What answering a card did. */
 export type GradeResult = "submitted" | "notFound" | "ignored";
 
+/** One note a removal would delete. */
+export interface RemovableNote {
+  noteId: number;
+  expression: string;
+  /** Empty when the note holds no reading. */
+  reading: string;
+  /** The decks its cards are in now. */
+  decks: string[];
+  cardCount: number;
+}
+
+/** What removing a word would do: the notes to delete, and the duplicate matches that are kept. */
+export interface RemovalPlan {
+  noteTypeName: string;
+  /** The note type's first field, which the duplicate check matches on. */
+  matchField: string;
+  /** True for a note type the reader picked, which can hold notes they wrote themselves. */
+  userNoteType: boolean;
+  notes: RemovableNote[];
+  /** Matches on the first field that are a different spelling or reading, so are never deleted. */
+  keptMatches: number;
+}
+
 /** The export settings, the shape getPreferences() answers with and savePreferences() takes. */
 export interface AnkiPreferencesResult {
   deckName: string;
@@ -98,6 +121,11 @@ interface GatenAnkiNative {
   addNote(card: { expression: string; reading: string; meaning: string }): Promise<
     "added" | "duplicate"
   >;
+  removalPlan(card: { expression: string; reading: string; meaning: string }): Promise<RemovalPlan>;
+  removeNotes(
+    card: { expression: string; reading: string; meaning: string },
+    noteIds: number[]
+  ): Promise<null>;
   getPreferences(): Promise<AnkiPreferencesResult>;
   savePreferences(settings: AnkiPreferencesResult): Promise<AnkiSettingsError | null>;
   /** Null means all decks (the default); an empty list means no decks selected. */
@@ -181,6 +209,23 @@ export function addNote(card: {
   meaning: string;
 }): Promise<"added" | "duplicate"> {
   return GatenAnki.addNote(card);
+}
+
+/** What removing [card] would delete, read before the reader confirms it. Writes nothing. */
+export function removalPlan(card: {
+  expression: string;
+  reading: string;
+  meaning: string;
+}): Promise<RemovalPlan> {
+  return GatenAnki.removalPlan(card);
+}
+
+/** Deletes the confirmed notes of [card], with their cards and review history. */
+export function removeNotes(
+  card: { expression: string; reading: string; meaning: string },
+  noteIds: number[]
+): Promise<null> {
+  return GatenAnki.removeNotes(card, noteIds);
 }
 
 /** The saved export settings, with their validation verdict. */

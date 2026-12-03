@@ -281,7 +281,7 @@ export function OutlinedChip({label}: {label: string}) {
 
 /**
  * Shared action control: accent-filled primary, accent-tonal secondary, outlined or text action.
- * Every variant wears the reader's accent — emphasis alone separates them. Minimum heights and
+ * Every variant but `destructive` wears the reader's accent — emphasis alone separates them. Minimum heights and
  * vertical padding allow labels to grow with the reader's font size.
  */
 export function Button({
@@ -300,7 +300,8 @@ export function Button({
   label?: string;
   onPress: () => void;
   disabled?: boolean;
-  variant?: "filled" | "tonal" | "outlined" | "text";
+  /** `destructive` is outlined in the error ink, for a press that deletes something. */
+  variant?: "filled" | "tonal" | "outlined" | "text" | "destructive";
   fullWidth?: boolean;
   /** Content before the label. A function receives the label's ink, so a spinner matches it on every fill. */
   leading?: React.ReactNode | ((ink: string) => React.ReactNode);
@@ -337,14 +338,14 @@ export function Button({
         ? {
             backgroundColor: dimmed ? colors.disabled : colors.actionSecondary,
           }
-      : variant === "outlined"
+      : variant === "outlined" || variant === "destructive"
         ? {
             borderWidth: 1,
-            borderColor: dimmed ? colors.disabled : colors.accent,
+            borderColor: dimmed ? colors.disabled : variant === "destructive" ? colors.error : colors.accent,
           }
         : null),
   };
-  // Every variant carries the accent: the filled one as its fill, and the quieter ones as their ink —
+  // Every other variant carries the accent: the filled one as its fill, and the quieter ones as their ink —
   // disabled is the one state that leaves the accent behind, unless the surface is asked to stay.
   const textColor = dimmed
     ? colors.onDisabled
@@ -352,7 +353,9 @@ export function Button({
       ? colors.onActionPrimary
       : variant === "tonal"
         ? colors.onActionSecondary
-        : colors.accent;
+        : variant === "destructive"
+          ? colors.error
+          : colors.accent;
   return (
     <PressableScale
       onPress={onPress}

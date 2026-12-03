@@ -7,6 +7,7 @@
 package com.gaten.app.anki
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -146,5 +147,51 @@ class AnkiExporterTest {
             "",
             shareText(AnkiCard(expression = "猫", reading = "", meaning = ""))
         )
+    }
+
+    private val taberu = AnkiCard(expression = "食べる", reading = "たべる", meaning = "to eat")
+
+    @Test
+    fun gatensOwnNoteOfTheWordMayBeRemoved() {
+        assertTrue(noteIsOfWord(listOf("食べる", "たべる", "to eat"), taberu, defaults))
+        // Edits in AnkiDroid to the meaning, markup around a value and an emptied reading keep it.
+        assertTrue(noteIsOfWord(listOf("<b>食べる</b>", "たべる<br>", "my own gloss"), taberu, defaults))
+        assertTrue(noteIsOfWord(listOf("食べる", "", ""), taberu, defaults))
+    }
+
+    @Test
+    fun aHomographReadAnotherWayIsKept() {
+        val karai = AnkiCard(expression = "辛い", reading = "つらい", meaning = "painful")
+        assertFalse(noteIsOfWord(listOf("辛い", "からい", "spicy"), karai, defaults))
+    }
+
+    @Test
+    fun aChosenNoteTypeMatchedOnItsReadingKeepsOtherWords() {
+        val settings = defaults.copy(
+            modelId = 5L,
+            modelFields = listOf("Kana", "Kanji", "Notes"),
+            fieldSources = listOf(AnkiField.READING, AnkiField.EXPRESSION, AnkiField.EMPTY)
+        )
+        assertTrue(noteIsOfWord(listOf("たべる", "食べる", "hand written"), taberu, settings))
+        // Same reading, another word's spelling: the duplicate check matches it, removal must not.
+        assertFalse(noteIsOfWord(listOf("たべる", "喰べる", ""), taberu, settings))
+        assertFalse(noteIsOfWord(listOf("たべる", "", ""), taberu, settings))
+        // A note whose shape no longer fits the mapping is never judged to be the word's.
+        assertFalse(noteIsOfWord(listOf("たべる", "食べる"), taberu, settings))
+    }
+
+    @Test
+    fun escapedSpellingsCompareAsTheyRead() {
+        val card = AnkiCard(expression = "Q&amp;A", reading = "", meaning = "")
+        assertTrue(noteIsOfWord(listOf("Q&amp;A", "きゅうあんどえい", ""), card, defaults))
+    }
+
+    @Test
+    fun onlyExactlyTheConfirmedNotesAreDeleted() {
+        assertTrue(sameNotes(setOf(1L, 2L), listOf(2L, 1L)))
+        assertFalse(sameNotes(setOf(1L), listOf(1L, 2L)))
+        assertFalse(sameNotes(setOf(1L, 2L), listOf(1L)))
+        assertFalse(sameNotes(setOf(1L), emptyList()))
+        assertFalse(sameNotes(emptySet(), emptyList()))
     }
 }

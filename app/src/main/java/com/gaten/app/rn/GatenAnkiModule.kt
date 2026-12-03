@@ -36,6 +36,8 @@ import com.gaten.app.anki.AnkiReviewFailure
 import com.gaten.app.anki.AnkiSettings
 import com.gaten.app.anki.AnkiStats
 import com.gaten.app.anki.AnkiStatus
+import com.gaten.app.anki.RemovalPlan
+import com.gaten.app.anki.RemoveResult
 import com.gaten.app.dict.DictEntry
 import com.ichi2.anki.api.AddContentApi
 import kotlinx.coroutines.CancellationException
@@ -354,6 +356,69 @@ class GatenAnkiModule(
     }
 
     /**
+     * What removing [card] from Anki would delete, for the confirmation. Writes nothing.
+     * Rejects with `E_ANKI_REMOVE` and a localised message when the collection cannot be read.
+     */
+    @ReactMethod
+    fun removalPlan(card: ReadableMap, promise: Promise) {
+        scope.launch {
+            try {
+                AnkiExporter.removalPlan(reactApplicationContext, card.toAnkiCard()).fold(
+                    onSuccess = { promise.resolve(it.toJsMap()) },
+                    onFailure = { promise.reject(CODE_REMOVE, it.message, it) }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REMOVE, e.message ?: "Removing the note failed", e)
+            }
+        }
+    }
+
+    /** Deletes the confirmed notes [noteIds] of [card]; rejects with `E_ANKI_REMOVE`. */
+    @ReactMethod
+    fun removeNotes(card: ReadableMap, noteIds: ReadableArray, promise: Promise) {
+        val ids = (0 until noteIds.size()).mapTo(LinkedHashSet()) { noteIds.getDouble(it).toLong() }
+        val ankiCard = card.toAnkiCard()
+        scope.launch {
+            try {
+                when (val result = AnkiExporter.remove(reactApplicationContext, ankiCard, ids)) {
+                    is RemoveResult.Removed -> promise.resolve(null)
+                    is RemoveResult.Failed -> promise.reject(CODE_REMOVE, result.message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REMOVE, e.message ?: "Removing the note failed", e)
+            }
+        }
+    }
+
+    private fun ReadableMap.toAnkiCard() = AnkiCard(
+        expression = getString("expression").orEmpty(),
+        reading = getString("reading").orEmpty(),
+        meaning = getString("meaning").orEmpty()
+    )
+
+    private fun RemovalPlan.toJsMap(): WritableMap = Arguments.createMap().apply {
+        putString("noteTypeName", noteTypeName)
+        putString("matchField", matchField)
+        putBoolean("userNoteType", userNoteType)
+        putArray("notes", Arguments.createArray().apply {
+            notes.forEach { note ->
+                pushMap(Arguments.createMap().apply {
+                    putDouble("noteId", note.noteId.toDouble())
+                    putString("expression", note.expression)
+                    putString("reading", note.reading)
+                    putArray("decks", note.decks.toJsArray())
+                    putInt("cardCount", note.cardCount)
+                })
+            }
+        })
+        putInt("keptMatches", keptMatches)
+    }
+
+    /**
      * Hands one entry to AnkiDroid's own add screen — the fallback for a word that cannot be
      * written through the provider, because the database permission is not granted.
      *
@@ -556,6 +621,7 @@ class GatenAnkiModule(
         private const val CODE_STATS = "E_ANKI_STATS"
         private const val CODE_EXPORT = "E_ANKI_EXPORT"
         private const val CODE_ADD = "E_ANKI_ADD"
+        private const val CODE_REMOVE = "E_ANKI_REMOVE"
         private const val CODE_SETTINGS = "E_ANKI_SETTINGS"
         private const val PERMISSION_REQUEST_CODE = 5417
         private const val MAX_SAFE_JS_DECK_ID = 9_007_199_254_740_991L
