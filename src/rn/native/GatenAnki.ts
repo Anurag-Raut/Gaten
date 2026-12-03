@@ -59,21 +59,11 @@ export type GradeResult = "submitted" | "notFound" | "ignored";
 /** One note a removal would delete. */
 export interface RemovableNote {
   noteId: number;
-  expression: string;
-  /** Empty when the note holds no reading. */
-  reading: string;
-  /** The decks its cards are in now. */
-  decks: string[];
   cardCount: number;
 }
 
 /** What removing a word would do: the notes to delete, and the duplicate matches that are kept. */
 export interface RemovalPlan {
-  noteTypeName: string;
-  /** The note type's first field, which the duplicate check matches on. */
-  matchField: string;
-  /** True for a note type the reader picked, which can hold notes they wrote themselves. */
-  userNoteType: boolean;
   notes: RemovableNote[];
   /** Matches on the first field that are a different spelling or reading, so are never deleted. */
   keptMatches: number;

@@ -54,24 +54,15 @@ sealed interface AddResult {
     data class Failed(val message: String) : AddResult
 }
 
-/** One note a removal would delete, as the confirmation names it. */
+/** One note a removal would delete. */
 data class RemovableNote(
     val noteId: Long,
-    /** The note's own spelling and reading as plain text; [reading] is empty when it holds none. */
-    val expression: String,
-    val reading: String,
-    /** The decks its cards are in now, which need not be the configured one. */
-    val decks: List<String>,
+    /** How many cards go with it. */
     val cardCount: Int
 )
 
 /** What removing a word from Anki would do, read from the collection before the reader confirms it. */
 data class RemovalPlan(
-    val noteTypeName: String,
-    /** The name of the note type's first field, which the duplicate check matches on. */
-    val matchField: String,
-    /** True for a note type the user picked, which can hold notes they wrote themselves. */
-    val userNoteType: Boolean,
     val notes: List<RemovableNote>,
     /** Duplicate matches that are another word's note — a different spelling or reading — and are kept. */
     val keptMatches: Int
@@ -315,7 +306,7 @@ object AnkiExporter {
     }
 
     /**
-     * The notes removing [card] would delete, and where their cards are. Writes nothing.
+     * The notes removing [card] would delete, and how many cards each has. Writes nothing.
      *
      * Starts from exactly the notes [isDuplicate] matches — the first field of the configured note
      * type, in every deck — and keeps only those [noteIsOfWord] recognises as this word's. A word
@@ -348,33 +339,12 @@ object AnkiExporter {
                         ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
                 }
                 val own = matches.filter { noteIsOfWord(it.fields.asList(), card, settings) }
-                val deckNames = if (own.isEmpty()) {
-                    emptyMap()
-                } else {
-                    api.deckList ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
-                }
                 val notes = own.map { note ->
-                    val cardDecks = cardDeckIds(context, note.id)
+                    val cards = cardCount(context, note.id)
                         ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
-                    val values = note.fields.asList()
-                    RemovableNote(
-                        noteId = note.id,
-                        expression = fieldText(values, settings, AnkiField.EXPRESSION),
-                        reading = fieldText(values, settings, AnkiField.READING),
-                        decks = cardDecks.distinct().mapNotNull { deckNames[it] },
-                        cardCount = cardDecks.size
-                    )
+                    RemovableNote(noteId = note.id, cardCount = cards)
                 }
-                val model = modelId?.let { models[it] }
-                Result.success(
-                    RemovalPlan(
-                        noteTypeName = model?.name.orEmpty(),
-                        matchField = model?.fields?.firstOrNull().orEmpty(),
-                        userNoteType = settings.modelId != null,
-                        notes = notes,
-                        keptMatches = matches.size - own.size
-                    )
-                )
+                Result.success(RemovalPlan(notes = notes, keptMatches = matches.size - own.size))
             }
         } catch (e: CancellationException) {
             throw e
@@ -450,8 +420,8 @@ object AnkiExporter {
     private fun noteUri(noteId: Long): Uri =
         Uri.withAppendedPath(FlashCardsContract.Note.CONTENT_URI, noteId.toString())
 
-    /** The deck of every card of note [noteId], one entry per card; null without an answer. */
-    private fun cardDeckIds(context: Context, noteId: Long): List<Long>? {
+    /** How many cards note [noteId] has; null without an answer. */
+    private fun cardCount(context: Context, noteId: Long): Int? {
         val cursor = context.contentResolver.query(
             Uri.withAppendedPath(noteUri(noteId), "cards"),
             arrayOf(FlashCardsContract.Card.DECK_ID),
@@ -459,10 +429,7 @@ object AnkiExporter {
             null,
             null
         ) ?: return null
-        return cursor.use {
-            val deck = it.getColumnIndexOrThrow(FlashCardsContract.Card.DECK_ID)
-            buildList { while (it.moveToNext()) add(it.getLong(deck)) }
-        }
+        return cursor.use { it.count }
     }
 
     private fun failure(context: Context, message: Int): Exception =
@@ -726,14 +693,6 @@ private fun fieldSourcesOf(settings: AnkiSettings): List<AnkiField> =
     } else {
         settings.fieldSources
     }
-
-/** The plain text of the first non-empty field mapped to [source]. */
-private fun fieldText(noteFields: List<String>, settings: AnkiSettings, source: AnkiField): String =
-    fieldSourcesOf(settings).zip(noteFields)
-        .filter { it.first == source }
-        .map { plainText(it.second) }
-        .firstOrNull { it.isNotEmpty() }
-        .orEmpty()
 
 /** A field value as the reader sees it: no markup, escaping undone, `&amp;` last so only once. */
 private fun plainText(value: String): String = value
