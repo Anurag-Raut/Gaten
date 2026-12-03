@@ -45,7 +45,9 @@ Gaten*).
    and a button opens the real page on wanikani.com (see *Optional WaniKani reference pages*).
 9. **Add to Anki** — when AnkiDroid is installed, a button on the result adds the word to your
    configured deck and note type through AnkiDroid's instant-add API. Open **Settings → Anki cards**
-   to choose the deck, tags, field mapping and card layout. Export stays on-device.
+   to choose the deck, tags, field mapping and card layout. Export stays on-device. Once the word
+   is in Anki the button becomes **Remove from Anki**, which asks before deleting its note, cards
+   and review history.
 
 Steps 2–7 are fully offline. Gaten makes no network request of any kind until — and unless — the
 reader connects WaniKani (which checks the token) and then opens a kanji, looks at the Analytics tab,
@@ -179,6 +181,8 @@ likely to need a real device to confirm.
      again and save the updated mapping.
    - Duplicates are checked against the mapped first field within the selected note type across
      all decks. A new layout creates a different note type, so its duplicate history is separate.
+     Removal deletes only the matches whose expression and reading fields also agree with the word
+     — in any deck, including notes you wrote yourself — and the confirmation lists them.
    - Tap **Save** to apply your settings. Without database access, the lookup uses AnkiDroid's
      share screen; choose the deck and note type there. Gaten settings apply to direct export.
    - **Review** in the bottom navigation or **Review cards** on Home reviews these decks inside Gaten, with
