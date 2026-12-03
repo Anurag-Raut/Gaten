@@ -32,25 +32,7 @@ export function RemoveFromAnkiConfirm({
   const {fontScale} = useWindowDimensions();
   const copy = removalCopy(plan);
   const stacked = fontScale >= 1.6;
-  const body = (
-    <View style={{gap: spacing.m}}>
-      <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>{copy.body}</Text>
-      {copy.notes.length > 0 && (
-        <View style={{gap: spacing.xs}}>
-          {copy.notes.map((line, index) => (
-            <Text key={plan.notes[index].noteId} style={[typeScale.labelLarge, {color: colors.onSurface}]}>
-              {line}
-            </Text>
-          ))}
-        </View>
-      )}
-      {copy.footnotes.map((line) => (
-        <Text key={line} style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-          {line}
-        </Text>
-      ))}
-    </View>
-  );
+  const body = <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>{copy.body}</Text>;
   const actions = (
     <View
       style={{
@@ -71,7 +53,7 @@ export function RemoveFromAnkiConfirm({
         <Button
           variant="destructive"
           label={copy.confirmLabel}
-          accessibilityHint="Deletes the listed notes from AnkiDroid."
+          accessibilityHint="Deletes the word from AnkiDroid."
           onPress={onConfirm}
           fullWidth={stacked}
         />
@@ -82,15 +64,18 @@ export function RemoveFromAnkiConfirm({
     return (
       <View
         accessibilityLiveRegion="polite"
+        // The dialog card's own surface, corners and type, edged by a hairline since no scrim sets
+        // it apart.
         style={{
+          backgroundColor: colors.surface,
           borderWidth: 1,
-          borderColor: colors.error,
+          borderColor: colors.outlineVariant,
           borderRadius: shape.medium,
-          padding: spacing.l,
+          padding: spacing.xl,
           gap: spacing.m,
         }}
       >
-        <Text accessibilityRole="header" style={[typeScale.titleMedium, {color: colors.onSurface}]}>
+        <Text accessibilityRole="header" style={[typeScale.titleLarge, {color: colors.onSurface}]}>
           {copy.title}
         </Text>
         {body}

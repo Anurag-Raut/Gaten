@@ -26,10 +26,8 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
 
 let timers = [];
 const entry = {id: 1, primary: '食べる', kana: ['たべる'], glosses: ['to eat'], pos: []};
-const note = {noteId: 100, expression: '食べる', reading: 'たべる', decks: ['Gaten'], cardCount: 1};
-const planOf = (notes, extra = {}) => ({
-  noteTypeName: 'Gaten', matchField: 'Expression', userNoteType: false, notes, keptMatches: 0, ...extra,
-});
+const note = {noteId: 100, cardCount: 1};
+const planOf = (notes, extra = {}) => ({notes, keptMatches: 0, ...extra});
 
 function deferred() {
   let resolve;
@@ -182,22 +180,23 @@ test('when a match is kept, the word still reads as in Anki after removal', asyn
 
 const {removalCopy} = loadTypeScript('src/rn/ui/search/removalCopy.ts');
 
-test('the confirmation says what goes, from which decks, and how it was matched', () => {
-  const copy = removalCopy(planOf([note, {...note, noteId: 101, decks: ['Core'], cardCount: 2}]));
-  assert.match(copy.body, /2 notes \(3 cards\) and the review history/);
-  assert.deepEqual(Array.from(copy.notes), ['食べる（たべる） · deck Gaten', '食べる（たべる） · deck Core']);
-  assert.match(copy.footnotes[0], /“Expression” field of the “Gaten” note type, in all decks/);
-  assert.equal(copy.footnotes.length, 1);
-  assert.equal(copy.confirmLabel, 'Remove');
+test('one note is confirmed in one line, however many cards or kept matches it has', () => {
+  for (const plan of [planOf([note]), planOf([{...note, cardCount: 2}], {keptMatches: 2})]) {
+    assert.deepEqual({...removalCopy(plan)}, {
+      title: 'Remove from Anki?',
+      body: 'Its review history will be deleted too.',
+      confirmLabel: 'Remove',
+    });
+  }
 });
 
-test('a chosen note type warns about hand-made notes, and kept matches are named', () => {
-  const copy = removalCopy(planOf([note], {userNoteType: true, keptMatches: 2}));
-  assert.ok(copy.footnotes.some((line) => /notes you made yourself/.test(line)));
-  assert.ok(copy.footnotes.some((line) => /2 other matches .* kept/.test(line)));
+test('more than one note says how many cards go, in the same line', () => {
+  const copy = removalCopy(planOf([note, {noteId: 101, cardCount: 2}]));
+  assert.equal(copy.body, '3 cards and their review history will be deleted.');
 });
 
 test('with nothing safe to delete there is no confirm action', () => {
   const copy = removalCopy(planOf([], {keptMatches: 1}));
+  assert.equal(copy.body, "Anki's match is a different word, so Gaten won't delete it.");
   assert.equal(copy.confirmLabel, null);
 });

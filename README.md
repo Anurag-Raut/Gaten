@@ -182,7 +182,7 @@ likely to need a real device to confirm.
    - Duplicates are checked against the mapped first field within the selected note type across
      all decks. A new layout creates a different note type, so its duplicate history is separate.
      Removal deletes only the matches whose expression and reading fields also agree with the word
-     — in any deck, including notes you wrote yourself — and the confirmation lists them.
+     — in any deck, including notes you wrote yourself — after a short confirmation.
    - Tap **Save** to apply your settings. Without database access, the lookup uses AnkiDroid's
      share screen; choose the deck and note type there. Gaten settings apply to direct export.
    - **Review** in the bottom navigation or **Review cards** on Home reviews these decks inside Gaten, with

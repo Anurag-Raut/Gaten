@@ -401,16 +401,10 @@ class GatenAnkiModule(
     )
 
     private fun RemovalPlan.toJsMap(): WritableMap = Arguments.createMap().apply {
-        putString("noteTypeName", noteTypeName)
-        putString("matchField", matchField)
-        putBoolean("userNoteType", userNoteType)
         putArray("notes", Arguments.createArray().apply {
             notes.forEach { note ->
                 pushMap(Arguments.createMap().apply {
                     putDouble("noteId", note.noteId.toDouble())
-                    putString("expression", note.expression)
-                    putString("reading", note.reading)
-                    putArray("decks", note.decks.toJsArray())
                     putInt("cardCount", note.cardCount)
                 })
             }
