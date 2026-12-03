@@ -14,6 +14,7 @@ import com.facebook.react.ReactActivity
 import com.gaten.app.ocr.PpOcrPack
 import com.gaten.app.rn.GatenBridgeEmitter
 import com.gaten.app.rn.ReactHostLifecycle
+import com.gaten.app.update.InAppUpdates
 import com.gaten.app.ui.theme.AccentThemeOverlay
 import com.swmansion.rnscreens.fragment.restoration.RNScreensFragmentFactory
 
@@ -37,6 +38,10 @@ class MainActivity : ReactActivity() {
     var settingsPageRequest: String? = null
         private set
 
+    /** Play's in-app updates for this Activity; it checks on every resume it is not throttling. */
+    var inAppUpdates: InAppUpdates? = null
+        private set
+
     override fun getMainComponentName(): String = MAIN_COMPONENT_NAME
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +55,9 @@ class MainActivity : ReactActivity() {
         supportFragmentManager.fragmentFactory = RNScreensFragmentFactory()
         AccentThemeOverlay.apply(this)
         super.onCreate(savedInstanceState)
+        // Created here because an activity-result launcher must be registered before the Activity
+        // starts. It observes the lifecycle itself from then on.
+        inAppUpdates = InAppUpdates(this)
 
         // A rotation replays onCreate with the same intent, and whatever it asked for has already
         // been dealt with once: only a fresh start may act on it.
