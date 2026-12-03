@@ -409,6 +409,7 @@ class GatenAnkiModule(
                 })
             }
         })
+        putArray("decks", decks.toJsArray())
         putInt("keptMatches", keptMatches)
     }
 

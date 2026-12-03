@@ -64,6 +64,8 @@ data class RemovableNote(
 /** What removing a word from Anki would do, read from the collection before the reader confirms it. */
 data class RemovalPlan(
     val notes: List<RemovableNote>,
+    /** The decks the cards of [notes] are in now, not the configured one; empty if any can't be named. */
+    val decks: List<String>,
     /** Duplicate matches that are another word's note — a different spelling or reading — and are kept. */
     val keptMatches: Int
 )
@@ -306,12 +308,13 @@ object AnkiExporter {
     }
 
     /**
-     * The notes removing [card] would delete, and how many cards each has. Writes nothing.
+     * The notes removing [card] would delete, how many cards each has and which decks those are in.
+     * Writes nothing.
      *
      * Starts from exactly the notes [isDuplicate] matches — the first field of the configured note
      * type, in every deck — and keeps only those [noteIsOfWord] recognises as this word's. A word
-     * AnkiDroid no longer holds is an empty plan; anything that cannot be read is a failure, never
-     * a guess.
+     * AnkiDroid no longer holds is an empty plan; a note or card that cannot be read is a failure,
+     * never a guess. Unreadable deck names only leave [RemovalPlan.decks] empty.
      */
     suspend fun removalPlan(
         context: Context,
@@ -339,12 +342,20 @@ object AnkiExporter {
                         ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
                 }
                 val own = matches.filter { noteIsOfWord(it.fields.asList(), card, settings) }
+                val deckIds = mutableListOf<Long>()
                 val notes = own.map { note ->
-                    val cards = cardCount(context, note.id)
+                    val cardDecks = cardDeckIds(context, note.id)
                         ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
-                    RemovableNote(noteId = note.id, cardCount = cards)
+                    deckIds += cardDecks
+                    RemovableNote(noteId = note.id, cardCount = cardDecks.size)
                 }
-                Result.success(RemovalPlan(notes = notes, keptMatches = matches.size - own.size))
+                Result.success(
+                    RemovalPlan(
+                        notes = notes,
+                        decks = if (notes.isEmpty()) emptyList() else deckNamesOf(deckIds, deckListOrNull(api)),
+                        keptMatches = matches.size - own.size
+                    )
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -420,8 +431,16 @@ object AnkiExporter {
     private fun noteUri(noteId: Long): Uri =
         Uri.withAppendedPath(FlashCardsContract.Note.CONTENT_URI, noteId.toString())
 
-    /** How many cards note [noteId] has; null without an answer. */
-    private fun cardCount(context: Context, noteId: Long): Int? {
+    /** AnkiDroid's deck names by id, or null when it cannot list them. */
+    private fun deckListOrNull(api: AddContentApi): Map<Long, String>? = try {
+        api.deckList
+    } catch (e: Exception) {
+        Log.w(TAG, "Reading AnkiDroid's deck names failed", e)
+        null
+    }
+
+    /** The deck of every card of note [noteId], one entry per card; null without an answer. */
+    private fun cardDeckIds(context: Context, noteId: Long): List<Long>? {
         val cursor = context.contentResolver.query(
             Uri.withAppendedPath(noteUri(noteId), "cards"),
             arrayOf(FlashCardsContract.Card.DECK_ID),
@@ -429,7 +448,10 @@ object AnkiExporter {
             null,
             null
         ) ?: return null
-        return cursor.use { it.count }
+        return cursor.use {
+            val deck = it.getColumnIndexOrThrow(FlashCardsContract.Card.DECK_ID)
+            buildList { while (it.moveToNext()) add(it.getLong(deck)) }
+        }
     }
 
     private fun failure(context: Context, message: Int): Exception =
@@ -649,6 +671,15 @@ internal fun addOutcome(duplicate: Boolean, added: Boolean): AddOutcome = when {
 internal fun resolveDeckId(cachedId: Long?, decks: Map<Long, String>, deckName: String): Long? =
     cachedId?.takeIf { decks[it] == deckName }
         ?: decks.entries.firstOrNull { it.value == deckName }?.key
+
+/**
+ * The unique names of the decks [deckIds], in order of appearance. Empty when any of them has no
+ * name in [names], so a partial list is never shown as the whole. Pure.
+ */
+internal fun deckNamesOf(deckIds: List<Long>, names: Map<Long, String>?): List<String> {
+    val found = deckIds.distinct().map { names?.get(it)?.takeIf(String::isNotBlank) ?: return emptyList() }
+    return found.distinct()
+}
 
 /**
  * The value AnkiDroid matches a duplicate note against: the first field of the note

@@ -27,7 +27,7 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
 let timers = [];
 const entry = {id: 1, primary: '食べる', kana: ['たべる'], glosses: ['to eat'], pos: []};
 const note = {noteId: 100, cardCount: 1};
-const planOf = (notes, extra = {}) => ({notes, keptMatches: 0, ...extra});
+const planOf = (notes, extra = {}) => ({notes, decks: notes.length ? ['Gaten'] : [], keptMatches: 0, ...extra});
 
 function deferred() {
   let resolve;
@@ -185,6 +185,7 @@ test('one note is confirmed in one line, however many cards or kept matches it h
     assert.deepEqual({...removalCopy(plan)}, {
       title: 'Remove from Anki?',
       body: 'Its review history will be deleted too.',
+      deck: {names: 'Gaten', label: 'Deck: Gaten'},
       confirmLabel: 'Remove',
     });
   }
@@ -193,6 +194,12 @@ test('one note is confirmed in one line, however many cards or kept matches it h
 test('more than one note says how many cards go, in the same line', () => {
   const copy = removalCopy(planOf([note, {noteId: 101, cardCount: 2}]));
   assert.equal(copy.body, '3 cards and their review history will be deleted.');
+});
+
+test('several decks share the one deck line, and unknown decks leave it out', () => {
+  const copy = removalCopy(planOf([note], {decks: ['Core', 'Japanese::Mining']}));
+  assert.deepEqual({...copy.deck}, {names: 'Core, Japanese::Mining', label: 'Decks: Core, Japanese::Mining'});
+  assert.equal(removalCopy(planOf([note], {decks: []})).deck, null);
 });
 
 test('with nothing safe to delete there is no confirm action', () => {
