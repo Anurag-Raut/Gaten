@@ -8,8 +8,8 @@ package com.gaten.app.ocr
 
 import android.app.Activity
 import android.content.Context
-import android.os.Build
 import android.util.Log
+import com.gaten.app.PlayInstall
 import com.google.android.gms.tasks.Task
 import com.google.android.play.core.assetpacks.AssetPackManager
 import com.google.android.play.core.assetpacks.AssetPackManagerFactory
@@ -80,9 +80,6 @@ internal object PpOcrPack {
 
     /** Where the model and dictionary sit inside the pack's assets; the runtime path Gaten reads. */
     const val ASSET_DIR = "pp-ocr/medium"
-
-    /** The package Play installs from; any other installer means the pack cannot be delivered. */
-    private const val PLAY_PACKAGE = "com.android.vending"
 
     /** How long a requested install may stay unfinished before it is reported as failed. */
     private const val INSTALL_TIMEOUT_MS = 10 * 60 * 1000L
@@ -261,18 +258,8 @@ internal object PpOcrPack {
      * Read from the package manager rather than asked of Play Core, so a sideloaded build goes
      * straight to the in-app downloader instead of waiting on a pack that cannot exist.
      */
-    fun isPlayInstall(context: Context): Boolean = try {
-        val packageManager = context.packageManager
-        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            packageManager.getInstallSourceInfo(context.packageName).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getInstallerPackageName(context.packageName)
-        }
-        installer == PLAY_PACKAGE
-    } catch (e: Exception) {
+    fun isPlayInstall(context: Context): Boolean = PlayInstall.isPlayInstall(context) { e ->
         Log.w(TAG, "Could not read the installer of ${context.packageName}", e)
-        false
     }
 
     /**

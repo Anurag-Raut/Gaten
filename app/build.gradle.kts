@@ -345,4 +345,7 @@ dependencies {
     // exist — a sideloaded APK, a device without Play — and the in-app downloader is used instead,
     // so the library ships in every build rather than only the bundle.
     implementation(libs.play.asset.delivery)
+
+    // Play In-App Updates (update/InAppUpdates.kt). Only a Play install ever asks it anything.
+    implementation(libs.play.app.update)
 }

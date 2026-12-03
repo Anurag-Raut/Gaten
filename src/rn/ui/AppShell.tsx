@@ -51,7 +51,8 @@ import {useReducedMotion} from "react-native-reanimated";
 import {useTheme} from "./theme";
 import {APP_FONT, spacing, typeScale} from "./tokens";
 import {Button} from "./components";
-import {BottomBar} from "./BottomBar";
+import {BottomBar, isTabRoot} from "./BottomBar";
+import {UpdateBanner} from "./UpdateBanner";
 import {HomeScreen} from "./HomeScreen";
 import {AnalyticsScreen} from "./analytics/AnalyticsScreen";
 import {
@@ -804,6 +805,14 @@ export function AppShell() {
                       }
                       onReady={reportBarReady}
                     />
+                    {setupDone && (
+                      <UpdateBanner
+                        visible={
+                          isTabRoot(props.state) &&
+                          !(searchActive && props.state.routes[props.state.index]?.name === "Home")
+                        }
+                      />
+                    )}
                   </>
                 )}
                 // `route.state` is the tab's own stack (the pager keeps one per tab); the typed route for a

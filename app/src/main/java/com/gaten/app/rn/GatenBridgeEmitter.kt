@@ -52,6 +52,9 @@ object GatenBridgeEmitter {
      */
     const val RECOGNITION_DOWNLOAD_PROGRESS = "GatenRecognitionDownloadProgress"
 
+    /** The in-app update prompt changed; the payload carries nothing, so the banner re-reads it. */
+    const val UPDATE_PROMPT_CHANGED = "gaten.updatePromptChanged"
+
     private val reactContext = AtomicReference<ReactContext?>(null)
 
     /** Records the context events are sent through. Called by every module on creation. */
@@ -81,6 +84,11 @@ object GatenBridgeEmitter {
         val payload = Arguments.createMap()
         if (page != null) payload.putString("page", page)
         emit(SETTINGS_PAGE_REQUEST, payload)
+    }
+
+    /** Tells JS the in-app update prompt changed; the banner re-reads it from [GatenUpdateModule]. */
+    fun emitUpdatePromptChanged() {
+        emit(UPDATE_PROMPT_CHANGED, Arguments.createMap())
     }
 
     /** Sends one lookup-sheet state to the RN sheet. */

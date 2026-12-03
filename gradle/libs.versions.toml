@@ -28,6 +28,11 @@ wanakana = "1.1.1"
 # the (deprecated) -ktx one: the ktx extensions drag in an older play-services-basement whose
 # annotation classes R8 then reports missing.
 playAssetDelivery = "2.3.0"
+# Play In-App Updates (update/InAppUpdates.kt). The newest release; its Play Core and Play services
+# floors are all below asset-delivery 2.3.0's, so Gradle keeps the versions that one already brings
+# and the monolithic `com.google.android.play:core` is on neither path. Plain artifact, not -ktx,
+# for the same reason as above.
+playAppUpdate = "2.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -51,6 +56,7 @@ androidx-lifecycle-viewmodel-navigation3 = { group = "androidx.lifecycle", name 
 kotlinx-serialization-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
 wanakana-core = { group = "dev.esnault.wanakana", name = "wanakana-core", version.ref = "wanakana" }
 play-asset-delivery = { group = "com.google.android.play", name = "asset-delivery", version.ref = "playAssetDelivery" }
+play-app-update = { group = "com.google.android.play", name = "app-update", version.ref = "playAppUpdate" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
