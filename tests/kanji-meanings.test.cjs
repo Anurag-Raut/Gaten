@@ -16,8 +16,11 @@ function loadTypeScript(relativePath) {
   const run = new vm.Script(`(function (require, module, exports) { ${javascript}\n})`, {
     filename: relativePath,
   }).runInThisContext();
-  run(() => {
-    throw new Error(`Unexpected import: ${relativePath}`);
+  run((name) => {
+    if (name === '../search/meaningList') {
+      return loadTypeScript('src/rn/ui/search/meaningList.ts');
+    }
+    throw new Error(`Unexpected import: ${relativePath} -> ${name}`);
   }, module, module.exports);
   return module.exports;
 }
@@ -64,10 +67,26 @@ test('extracts WaniKani kanji primaryMeaning and treats missing/restricted as ca
   });
 });
 
-test('extracts RTK keyword and marks only available or notAvailable as cacheable', () => {
+test('extracts RTK keyword capitalising only the first letter and marks only available or notAvailable as cacheable', () => {
   assert.deepEqual(
     extractRtkKanjiMeaning({status: 'available', entry: {keyword: ' instruction '}}),
-    {meaning: 'instruction', cacheable: true},
+    {meaning: 'Instruction', cacheable: true},
+  );
+  assert.deepEqual(
+    extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'attack'}}),
+    {meaning: 'Attack', cacheable: true},
+  );
+  assert.deepEqual(
+    extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'dog tag'}}),
+    {meaning: 'Dog tag', cacheable: true},
+  );
+  assert.deepEqual(
+    extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'Big Dipper'}}),
+    {meaning: 'Big Dipper', cacheable: true},
+  );
+  assert.deepEqual(
+    extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'I'}}),
+    {meaning: 'I', cacheable: true},
   );
   assert.deepEqual(
     extractRtkKanjiMeaning({status: 'available', entry: {keyword: '   '}}),
@@ -113,6 +132,16 @@ test('kanjiPillAccessibilityLabel includes meaning when known and falls back cle
   assert.equal(
     kanjiPillAccessibilityLabel('訓', 'Instruction'),
     '訓, Instruction, open kanji details',
+  );
+  const rtkAttack = extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'attack'}});
+  assert.equal(
+    kanjiPillAccessibilityLabel('襲', rtkAttack.meaning),
+    '襲, Attack, open kanji details',
+  );
+  const rtkDogTag = extractRtkKanjiMeaning({status: 'available', entry: {keyword: 'dog tag'}});
+  assert.equal(
+    kanjiPillAccessibilityLabel('札', rtkDogTag.meaning),
+    '札, Dog tag, open kanji details',
   );
   assert.equal(kanjiPillAccessibilityLabel('訓', null), '訓, open kanji details');
   assert.equal(kanjiPillAccessibilityLabel('訓', ''), '訓, open kanji details');
