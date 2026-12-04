@@ -90,7 +90,7 @@ sealed interface AnkiQueue {
         val flushedThrough: Long
     ) : AnkiQueue
 
-    /** AnkiDroid has nothing to show for the deck, and no rating is held. */
+    /** AnkiDroid has nothing else to rate in the deck; the newest rating may still be held. */
     data class Empty(val flushedThrough: Long) : AnkiQueue
 
     /** [unsent] ratings are still held for another attempt. */
@@ -274,10 +274,10 @@ object AnkiReview {
      * card its own reviewer is still waiting for. Each queued card is therefore checked against its
      * due time, which is why the queue is read several cards deep.
      *
-     * Held ratings are sent here when another deck is asked for, when more than [MAX_HELD] have
-     * piled up (the oldest only), and when the queue read has no unheld due card left. The last is
-     * followed by a second read, so [AnkiQueue.Empty] means AnkiDroid, told everything, really has
-     * nothing to show.
+     * Held ratings are all sent here when another deck is asked for. All but the newest are sent
+     * when more than [MAX_HELD] have piled up and when the read has no unheld due card left, so the
+     * last rating can still be undone: see [nextToRate]. [AnkiQueue.Empty] can therefore leave that
+     * one rating held.
      */
     suspend fun nextCard(context: Context, deckId: Long): AnkiQueue = withContext(Dispatchers.IO) {
         reviewLock.withLock {
@@ -288,17 +288,15 @@ object AnkiReview {
                 preflight(context)?.let { return@withLock queueFailure(context, it, null) }
                 val held = held(context)
                 if (held.holdsOtherDeck(deckId)) flushLocked(context)
-                if (held.size > MAX_HELD) flushLocked(context, keep = MAX_HELD)
                 val resolver = context.contentResolver
                 if (!deckExists(resolver, deckId)) {
                     return@withLock queueFailure(context, AnkiReviewFailure.NOT_FOUND, "no deck $deckId")
                 }
-                var next = readNext(resolver, deckId, held.keys())
-                if (next == null && !held.isEmpty) {
-                    flushLocked(context)
-                    next = readNext(resolver, deckId, emptySet())
-                }
-                val card = next ?: return@withLock AnkiQueue.Empty(held.flushedThrough)
+                val card = nextToRate(
+                    held,
+                    send = { keep -> flushLocked(context, keep) },
+                    read = { keys -> readNext(resolver, deckId, keys) }
+                ) ?: return@withLock AnkiQueue.Empty(held.flushedThrough)
                 AnkiQueue.Due(
                     token = gate.arm(card),
                     noteId = card.noteId,
@@ -530,7 +528,7 @@ object AnkiReview {
 
     /** Sends one held rating, unless its card has stopped waiting for it. */
     private fun send(resolver: ContentResolver, rating: HeldRating): SendOutcome {
-        val queued = readQueue(resolver, rating.deckId).map { it.key }
+        val queued = readQueue(resolver, rating.deckId, SEND_CHECK_LIMIT).map { it.key }
         if (!awaitsRating(rating, queued, nowSeconds()) { queuedCard(resolver, it.noteId, it.ord) }) {
             Log.w(TAG, "Dropping the held rating of card ${rating.noteId}/${rating.ord}: no longer queued")
             return SendOutcome.NOT_QUEUED
@@ -554,7 +552,7 @@ object AnkiReview {
         deckId: Long,
         held: Set<CardKey>
     ): ReviewGate.Card? {
-        val rows = readQueue(resolver, deckId)
+        val rows = readQueue(resolver, deckId, SCHEDULE_LIMIT)
         val (index, schedule) = firstUnheldDue(rows.map { it.key }, held, nowSeconds()) {
             queuedCard(resolver, it.noteId, it.ord)
         } ?: return null
@@ -593,20 +591,20 @@ object AnkiReview {
             ?.use { it.moveToFirst() } ?: false
 
     /**
-     * Up to [SCHEDULE_LIMIT] cards AnkiDroid has queued for [deckId], in the order it would serve
-     * them. A cursor AnkiDroid did not return throws, so it is never read as an empty queue.
+     * Up to [limit] cards AnkiDroid has queued for [deckId], in the order it would serve them. A
+     * cursor AnkiDroid did not return throws, so it is never read as an empty queue.
      */
-    private fun readQueue(resolver: ContentResolver, deckId: Long): List<QueueRow> {
+    private fun readQueue(resolver: ContentResolver, deckId: Long, limit: Int): List<QueueRow> {
         val cursor = resolver.query(
             SCHEDULE_URI,
             SCHEDULE_PROJECTION,
-            SCHEDULE_SELECTION,
+            scheduleSelection(limit),
             arrayOf(deckId.toString()),
             null
         ) ?: error("AnkiDroid returned no schedule cursor")
         return cursor.use {
             buildList {
-                while (size < SCHEDULE_LIMIT && it.moveToNext()) {
+                while (size < limit && it.moveToNext()) {
                     add(
                         QueueRow(
                             key = CardKey(
@@ -741,21 +739,6 @@ private const val HELD_RATINGS_FILE = "anki_held_ratings.json"
 private val DECKS_URI: Uri = FlashCardsContract.Deck.CONTENT_ALL_URI
 
 private val SCHEDULE_URI: Uri = FlashCardsContract.ReviewInfo.CONTENT_URI
-
-/**
- * How many queued cards one read looks at.
- *
- * The queue puts near-due learning cards first, so a card that is not due yet can sit in front of
- * cards that are. A handful is well past the number of learning cards a collection holds at once,
- * and reading deeper would only cost provider round-trips.
- */
-private const val SCHEDULE_LIMIT = 8
-
-/**
- * The queue of the deck the caller asked for. The provider temporarily selects that deck and puts the
- * previous one back; an id it does not know answers with an empty cursor.
- */
-private const val SCHEDULE_SELECTION = "limit=$SCHEDULE_LIMIT, deckID=?"
 
 private val DECK_PROJECTION = arrayOf(
     FlashCardsContract.Deck.DECK_ID,

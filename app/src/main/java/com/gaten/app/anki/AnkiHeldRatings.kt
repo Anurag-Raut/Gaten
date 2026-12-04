@@ -26,6 +26,9 @@ import java.io.IOException
 /** How many ratings stay held, and so how many the reader can step back through. */
 internal const val MAX_HELD = 8
 
+/** How many ratings stay held when the session has to send mid-way, so one can still be undone. */
+private const val KEPT_FOR_UNDO = 1
+
 /** What names a card to AnkiDroid's provider. */
 internal data class CardKey(val noteId: Long, val ord: Int)
 
@@ -235,6 +238,26 @@ internal fun flushHeld(
         send(rating)
         held.removeOldest()
     }
+}
+
+/**
+ * The next card to rate, as [read] finds one among the cards not in [HeldRatings.keys].
+ *
+ * Ratings are sent, all but the newest, when more than [MAX_HELD] have piled up and when [read] finds
+ * nothing, after which it reads again. The newest is still held then, so it can still be undone, and
+ * its card is still skipped. Null means the deck has nothing else to rate. [send] sends the oldest
+ * ratings until its argument remain.
+ */
+internal fun <T> nextToRate(
+    held: HeldRatings,
+    send: (keep: Int) -> Unit,
+    read: (held: Set<CardKey>) -> T?
+): T? {
+    if (held.size > MAX_HELD) send(KEPT_FOR_UNDO)
+    read(held.keys())?.let { return it }
+    if (held.size <= KEPT_FOR_UNDO) return null
+    send(KEPT_FOR_UNDO)
+    return read(held.keys())
 }
 
 /**

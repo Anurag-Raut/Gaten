@@ -228,6 +228,29 @@ internal class ReviewGate {
     }
 }
 
+/**
+ * How many queued cards a read for the next card looks at.
+ *
+ * The queue puts near-due learning cards first, so a card that is not due yet can sit in front of
+ * cards that are. A handful is well past the number of learning cards a collection holds at once,
+ * and reading deeper would only cost provider round-trips.
+ */
+internal const val SCHEDULE_LIMIT = 8
+
+/**
+ * How many queued cards are searched for a held card before its rating is sent. Deeper than
+ * [SCHEDULE_LIMIT], because a rating recovered later can find its card pushed back by others, and
+ * not finding it drops the rating.
+ */
+internal const val SEND_CHECK_LIMIT = 100
+
+/**
+ * The selection of a schedule read: the queue of the deck whose id is the argument, [limit] cards
+ * deep. The provider temporarily selects that deck and puts the previous one back; an id it does not
+ * know answers with an empty cursor.
+ */
+internal fun scheduleSelection(limit: Int): String = "limit=$limit, deckID=?"
+
 private const val TYPED_ANSWER_MARKER = "{{type:"
 
 /** AnkiDroid's own wording for the storage-not-configured failure it re-wraps for the binder. */

@@ -2324,10 +2324,11 @@ class ReviewStore {
     })();
   }
 
-  /** Discards the newest held rating and shows its card's question again. */
+  /** Discards the newest held rating and shows its card's question again, a finished deck's too. */
   undo() {
     const { step } = this.state;
-    if (this.state.busy || step.kind !== "session" || this.held.length === 0) return;
+    if (this.state.busy || (step.kind !== "session" && step.kind !== "done") ||
+        this.held.length === 0) return;
     this.set({ busy: true, undoing: true });
     this.collapseDetails();
     void (async () => {
@@ -2346,7 +2347,7 @@ class ReviewStore {
           // queue hands it out.
           this.forgetUndo();
           this.set({ undoing: false });
-          this.nextCard(undefined, Math.max(0, step.answered - 1), step.total);
+          this.nextCard(undefined, Math.max(0, this.progress.answered - 1), this.progress.total);
           return;
         }
         this.held = this.held.slice(0, index);
@@ -2420,7 +2421,8 @@ class ReviewStore {
     this.idleFlush = setTimeout(() => {
       this.idleFlush = null;
       void this.sendHeld().catch((error) => {
-        if (this.state.busy || this.state.step.kind !== "session") return;
+        const { kind } = this.state.step;
+        if (this.state.busy || (kind !== "session" && kind !== "done")) return;
         this.set({
           step: { kind: "failed", ...failureOf(error), unsent: heldInfoOf(error).unsent },
         });
@@ -2547,7 +2549,7 @@ class ReviewStore {
         // The bridge sends ratings itself when the queue has nothing else to offer.
         if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
         if (queue.kind === "empty") {
-          this.forgetUndo();
+          // The last rating is still held, so the finished deck can still take it back.
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {
           const [card, preferences] = await Promise.all([

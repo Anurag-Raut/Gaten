@@ -446,7 +446,14 @@ export function ReviewScreen({
             onRetry={() => reviewActions.retryWaniKani()}
           />
         ) : step.kind === "done" ? (
-          <DoneView theme={theme} deckName={step.deckName} busy={review.busy} onFinish={leave} />
+          <DoneView
+          theme={theme}
+          deckName={step.deckName}
+          busy={review.busy}
+          canUndo={review.canUndo}
+          onUndo={() => reviewActions.undo()}
+          onFinish={leave}
+        />
         ) : (
           <FailedView
             theme={theme}
@@ -1258,11 +1265,16 @@ function DoneView({
   theme,
   deckName,
   busy,
+  canUndo,
+  onUndo,
   onFinish,
 }: {
   theme: Theme;
   deckName: string;
   busy: boolean;
+  /** Whether the last rating is still held on the device. */
+  canUndo: boolean;
+  onUndo: () => void;
   onFinish: () => void;
 }) {
   const {colors} = theme;
@@ -1271,7 +1283,11 @@ function DoneView({
   const contentInset = contentInsetFor(width);
   return (
     <View style={[styles.screen, {backgroundColor: colors.background, paddingTop: insets.top}]}>
-      <SubHeader title={deckName} onBack={onFinish} />
+      <SubHeader
+        title={deckName}
+        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
+        onBack={onFinish}
+      />
       <ScrollView
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
