@@ -131,6 +131,16 @@ internal fun dueNow(cardType: Int?, dueEpochSeconds: Long?, nowSeconds: Long): B
 }
 
 /**
+ * Whether AnkiDroid's learn-ahead limit reaches this card: a learning or relearning card due within
+ * [LEARN_AHEAD_SECONDS]. AnkiDroid's own reviewer shows such a card early once it has nothing else,
+ * so this only matters when no card is [dueNow]. A card whose type or due time could not be read is
+ * already [dueNow].
+ */
+internal fun withinLearnAhead(cardType: Int?, dueEpochSeconds: Long?, nowSeconds: Long): Boolean =
+    (cardType == LEARNING_CARD_TYPE || cardType == RELEARNING_CARD_TYPE) &&
+        dueEpochSeconds != null && dueEpochSeconds <= nowSeconds + LEARN_AHEAD_SECONDS
+
+/**
  * How a provider call failed, from the exception that reached this process.
  *
  * AnkiDroid rewrites its own "storage not configured" failure into an [IllegalStateException]
@@ -259,9 +269,16 @@ private const val STORAGE_NOT_CONFIGURED = "storage is not configured"
 /** AnkiDroid's type code for an intraday learning card, the only type with a due time. */
 private const val LEARNING_CARD_TYPE = 1
 
+/** AnkiDroid's type code for a card being relearned after a lapse. */
+private const val RELEARNING_CARD_TYPE = 3
+
+/** AnkiDroid's default learn-ahead limit, 20 minutes. A collection's own setting is not readable. */
+private const val LEARN_AHEAD_SECONDS = 1200L
+
 /**
- * How close to its due time a learning card counts as due. AnkiDroid's own Again step is a minute,
- * so a card graded that way is served at once, while an interval the user just chose is never
- * served minutes early.
+ * How close to its due time a learning card counts as due while other cards are waiting, so an
+ * interval the user just chose is not served minutes early. AnkiDroid adds a little to a one-minute
+ * Again step, so such a card can land just past this; [withinLearnAhead] is what brings it back when
+ * there is nothing else.
  */
 private const val DUE_ALLOWANCE_SECONDS = 60L

@@ -127,13 +127,16 @@ class AnkiHeldRatingsTest {
     }
 
     /**
-     * [nextToRate] over a queue of notes `1..count` read [SCHEDULE_LIMIT] deep. A send takes its card
-     * off the queue, and Again puts it back at the end.
+     * [nextToRate] over a queue of notes `1..count` read [SCHEDULE_LIMIT] deep, each due now unless
+     * [schedules] says otherwise. A send takes its card off the queue; Again puts it back at the end,
+     * learning, due [againDelay] seconds on: past the one-minute allowance, as AnkiDroid's fuzz does.
      */
-    private class Session(val held: HeldRatings, count: Long) {
+    private inner class Session(val held: HeldRatings, count: Long) {
         val queue = (1L..count).toMutableList()
+        val schedules = mutableMapOf<Long, QueuedCard>()
         val sent = mutableListOf<Long>()
         var failing = false
+        var againDelay = 61L
 
         fun next(): Long? = nextToRate(
             held,
@@ -142,13 +145,22 @@ class AnkiHeldRatingsTest {
                     check(!failing) { "provider down" }
                     sent += it.noteId
                     queue.remove(it.noteId)
-                    if (it.ease == 1) queue.add(it.noteId)
+                    if (it.ease == 1) {
+                        queue.add(it.noteId)
+                        schedules[it.noteId] = QueuedCard(type = 1, dueEpochSeconds = now + againDelay)
+                    }
                     SendOutcome.SENT
                 }
             },
-            read = { keys -> queue.take(SCHEDULE_LIMIT).firstOrNull { CardKey(it, 0) !in keys } }
+            read = { keys, learnAhead ->
+                val rows = queue.take(SCHEDULE_LIMIT).map { CardKey(it, 0) }
+                nextUnheld(rows, keys, now, learnAhead) { schedules[it.noteId] ?: newCard }
+                    ?.let { rows[it.first].noteId }
+            }
         )
     }
+
+    private fun learningIn(seconds: Long, type: Int = 1) = QueuedCard(type, now + seconds)
 
     @Test
     fun anExhaustedBatchSendsAllButTheNewestAndReadsPastIt() {
@@ -245,12 +257,88 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
+    fun theLastCardRatedAgainIsServedAgainByLearningAhead() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 1)
+        session.held.rate(session.next()!!, ease = 1)
+
+        assertEquals("due in 61 s, past the allowance", 1L, session.next())
+
+        assertEquals(listOf(1L), session.sent)
+        assertTrue(session.held.isEmpty)
+    }
+
+    @Test
+    fun aLearningCardDuePastTheLearnAheadLimitLeavesTheDeckDone() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 1)
+        session.againDelay = 25 * 60
+        session.held.rate(session.next()!!, ease = 1)
+
+        assertNull(session.next())
+        assertEquals(listOf(1L), session.sent)
+    }
+
+    @Test
+    fun aCardDueNowComesBeforeOneServedEarly() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 2)
+        session.schedules[1L] = learningIn(300)
+
+        assertEquals(2L, session.next())
+    }
+
+    @Test
+    fun heldRatingsAreSentBeforeAnyCardIsServedEarly() {
+        // Note 9 is learning ahead of a full batch of held cards, note 10 due beyond the batch.
+        val session = Session(HeldRatings(MemoryStorage()), count = 10)
+        repeat(7) { session.held.rate(session.next()!!, schedule = reviewCard) }
+        session.schedules[8L] = learningIn(300)
+
+        assertEquals(9L, session.next())
+
+        assertEquals((1L..6L).toList(), session.sent)
+    }
+
+    @Test
+    fun theEarliestLearningCardWithinTheLimitIsServedEarly() {
+        val queued = listOf(CardKey(1, 0), CardKey(2, 0), CardKey(3, 0), CardKey(4, 0))
+        val schedules = mapOf(
+            1L to learningIn(900),
+            2L to learningIn(120, type = 3),
+            3L to learningIn(300),
+            4L to learningIn(70)
+        )
+        // Note 4 is held; of the rest, note 2 is the soonest.
+        val next = nextUnheld(queued, setOf(CardKey(4, 0)), now, true) { schedules.getValue(it.noteId) }
+
+        assertEquals(1 to schedules.getValue(2L), next)
+    }
+
+    @Test
+    fun onlyALearningOrRelearningCardWithinTwentyMinutesIsReachedEarly() {
+        listOf(1, 3).forEach { type ->
+            assertTrue(withinLearnAhead(type, now + 1200, now))
+            assertFalse(withinLearnAhead(type, now + 1201, now))
+        }
+        listOf(0, 2, null).forEach { type -> assertFalse(withinLearnAhead(type, now, now)) }
+        assertFalse(withinLearnAhead(1, null, now))
+    }
+
+    @Test
+    fun aCardServedEarlyStillAwaitsItsRating() {
+        val early = learningIn(600)
+
+        assertTrue(awaitsRating(rating(early), listOf(CardKey(5, 0)), now) { early })
+    }
+
+    @Test
     fun moreThanEightHeldSendsAllButTheNewestEvenWithACardToShow() {
         val held = HeldRatings(MemoryStorage())
         (1L..(MAX_HELD + 1L)).forEach { held.rate(it) }
         val kept = mutableListOf<Int>()
 
-        val next = nextToRate(held, send = { keep -> kept += keep; flushHeld(held, keep) { SendOutcome.SENT } }) { 99L }
+        val next = nextToRate(
+            held,
+            send = { keep -> kept += keep; flushHeld(held, keep) { SendOutcome.SENT } }
+        ) { _, _ -> 99L }
 
         assertEquals(99L, next)
         assertEquals(listOf(1), kept)
@@ -362,7 +450,7 @@ class AnkiHeldRatingsTest {
         val queued = listOf(CardKey(1, 0), CardKey(2, 0), CardKey(3, 0), CardKey(4, 0))
         val asked = mutableListOf<CardKey>()
 
-        val next = firstUnheldDue(queued, setOf(CardKey(1, 0)), now) {
+        val next = nextUnheld(queued, setOf(CardKey(1, 0)), now, false) {
             asked += it
             if (it.noteId == 2L) QueuedCard(type = 1, dueEpochSeconds = now + 600) else newCard
         }
@@ -373,7 +461,7 @@ class AnkiHeldRatingsTest {
 
     @Test
     fun aSiblingOfAHeldCardIsADifferentCard() {
-        val next = firstUnheldDue(listOf(CardKey(1, 0), CardKey(1, 1)), setOf(CardKey(1, 0)), now) { newCard }
+        val next = nextUnheld(listOf(CardKey(1, 0), CardKey(1, 1)), setOf(CardKey(1, 0)), now, false) { newCard }
 
         assertEquals(1, next?.first)
     }
@@ -382,10 +470,10 @@ class AnkiHeldRatingsTest {
     fun thereIsNoNextCardWhenEveryDueOneIsHeld() {
         val queued = listOf(CardKey(1, 0), CardKey(2, 0))
 
-        assertNull(firstUnheldDue(queued, setOf(CardKey(1, 0)), now) {
+        assertNull(nextUnheld(queued, setOf(CardKey(1, 0)), now, false) {
             QueuedCard(type = 1, dueEpochSeconds = now + 600)
         })
-        assertNull(firstUnheldDue(emptyList(), emptySet(), now) { newCard })
+        assertNull(nextUnheld(emptyList(), emptySet(), now, false) { newCard })
     }
 
     private fun rating(schedule: QueuedCard = newCard) =
@@ -406,7 +494,7 @@ class AnkiHeldRatingsTest {
 
     @Test
     fun aQueuedCardThatIsNotDueDoesNotAwaitItsRating() {
-        val later = QueuedCard(type = 1, dueEpochSeconds = now + 600)
+        val later = QueuedCard(type = 1, dueEpochSeconds = now + 1500)
 
         assertFalse(awaitsRating(rating(later), listOf(CardKey(5, 0)), now) { later })
     }

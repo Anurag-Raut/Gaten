@@ -256,25 +256,47 @@ internal fun bringsCardBackToday(rating: HeldRating): Boolean = rating.ease == A
  *
  * Ratings are sent, all but the newest, when more than [MAX_HELD] have piled up and when [read] finds
  * nothing, after which it reads again. The newest is still held then, so it can still be undone, and
- * its card is still skipped. When that read finds nothing either, the deck is at its end: a newest
- * rating of Again ([bringsCardBackToday]) is sent too, giving up its undo so the card can come back as
- * AnkiDroid would serve it. Null means the deck has nothing else to rate. [send] sends the oldest
- * ratings until its argument remain.
+ * its card is still skipped. When that read finds nothing either, no card is due: a newest rating of
+ * Again ([bringsCardBackToday]) is sent too, giving up its undo so the card can come back as
+ * AnkiDroid would serve it. Only after all that is [read] asked to learn ahead, so a card due now
+ * always comes before one served early. Null means the deck has nothing else to rate. [send] sends
+ * the oldest ratings until its argument remain.
  */
 internal fun <T> nextToRate(
     held: HeldRatings,
     send: (keep: Int) -> Unit,
-    read: (held: Set<CardKey>) -> T?
+    read: (held: Set<CardKey>, learnAhead: Boolean) -> T?
 ): T? {
     if (held.size > MAX_HELD) send(KEPT_FOR_UNDO)
-    read(held.keys())?.let { return it }
+    read(held.keys(), false)?.let { return it }
     if (held.size > KEPT_FOR_UNDO) {
         send(KEPT_FOR_UNDO)
-        read(held.keys())?.let { return it }
+        read(held.keys(), false)?.let { return it }
     }
-    if (held.newest?.let(::bringsCardBackToday) != true) return null
-    send(0)
-    return read(held.keys())
+    if (held.newest?.let(::bringsCardBackToday) == true) {
+        send(0)
+        read(held.keys(), false)?.let { return it }
+    }
+    return read(held.keys(), true)
+}
+
+/**
+ * The unheld card of [queued] to rate, with its schedule, or null when there is none: the first one
+ * due now, or, with [learnAhead], the earliest one the learn-ahead limit reaches.
+ */
+internal fun nextUnheld(
+    queued: List<CardKey>,
+    held: Set<CardKey>,
+    nowSeconds: Long,
+    learnAhead: Boolean,
+    schedule: (CardKey) -> QueuedCard
+): Pair<Int, QueuedCard>? {
+    if (!learnAhead) return firstUnheldDue(queued, held, nowSeconds, schedule)
+    return queued.withIndex()
+        .filter { it.value !in held }
+        .map { it.index to schedule(it.value) }
+        .filter { (_, card) -> withinLearnAhead(card.type, card.dueEpochSeconds, nowSeconds) }
+        .minByOrNull { (_, card) -> card.dueEpochSeconds!! }
 }
 
 /**
@@ -282,7 +304,7 @@ internal fun <T> nextToRate(
  * schedule, or null when there is none. [schedule] is only asked about unheld cards, and only as far
  * as the one returned, because each question is a provider round-trip.
  */
-internal fun firstUnheldDue(
+private fun firstUnheldDue(
     queued: List<CardKey>,
     held: Set<CardKey>,
     nowSeconds: Long,
@@ -297,8 +319,9 @@ internal fun firstUnheldDue(
 }
 
 /**
- * Whether [rating]'s card is still waiting for it: among the [queued] cards, due, and scheduled as it
- * was when it was served. Anything else means it was answered elsewhere, deleted, buried or moved.
+ * Whether [rating]'s card is still waiting for it: among the [queued] cards, due now or within the
+ * learn-ahead limit it may have been served under, and scheduled as it was then. Anything else means
+ * it was answered elsewhere, deleted, buried or moved.
  */
 internal fun awaitsRating(
     rating: HeldRating,
@@ -308,8 +331,9 @@ internal fun awaitsRating(
 ): Boolean {
     if (rating.key !in queued) return false
     val current = schedule(rating.key)
-    return dueNow(current.type, current.dueEpochSeconds, nowSeconds) &&
-        sameSchedule(rating.schedule, current)
+    val due = dueNow(current.type, current.dueEpochSeconds, nowSeconds) ||
+        withinLearnAhead(current.type, current.dueEpochSeconds, nowSeconds)
+    return due && sameSchedule(rating.schedule, current)
 }
 
 /** Whether two readings of a card agree. A value either reading could not get settles nothing. */
