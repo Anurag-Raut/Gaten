@@ -28,7 +28,7 @@ import {ScreenHeader} from "../ScreenHeader";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useTheme, type ThemeColors} from "../theme";
 import {CONTENT_COLUMN, contentInsetFor, KANJI_LETTERING, shape, spacing, typeScale} from "../tokens";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import {BusySpinner, LoadingLine} from "../review/review-ui";
 import * as GatenAnki from "../../native/GatenAnki";
 import type {AnkiDeckResult} from "../../native/GatenAnki";
@@ -140,15 +140,15 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
       >
         <HeadwordSection hit={hit} />
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
-        <OtherSpellingsRow primary={hit.primary} spellings={hit.kanji} />
+        <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
-            characters={distinctIdeographs(hit.primary)}
+            characters={distinctIdeographs(displayHeadword(hit))}
             onOpenKanji={onOpenKanji}
           />
         )}
-        <ExampleSentencesSection term={hit.primary} />
+        <ExampleSentencesSection term={displayHeadword(hit)} />
         {/* The Anki action ends the entry's content, so the reader scrolls to it with the entry it
             belongs to, drawn as the entry's own last section: its rule, row and action share the
             section grid the sections above it use. */}
@@ -169,12 +169,13 @@ function WordAppBar({onBack}: {onBack: () => void}) {
 
 export function HeadwordSection({hit}: {hit: SearchResult}) {
   const {colors} = useTheme();
-  const readings = hit.kana.filter((reading) => reading !== hit.primary);
+  const headword = displayHeadword(hit);
+  const readings = hit.kana.filter((reading) => reading !== headword);
   // Where the headword stands on the connected WaniKani account, from the device's local copy: the
   // first frame has no mark, and a kana-only or unmatched word never gets one.
-  const requests = useMemo(() => lookupRequests(hit.primary), [hit.primary]);
+  const requests = useMemo(() => lookupRequests(headword), [headword]);
   const progress = useLookupProgress(requests);
-  const headwordProgress = progress.items.get(requestKey({kind: "word", text: hit.primary}))?.progress;
+  const headwordProgress = progress.items.get(requestKey({kind: "word", text: headword}))?.progress;
   const posSummary = hit.pos[0]
     ? compactPartOfSpeech(hit.pos[0]).split(" / ")[0].replace(/s$/i, "")
     : null;
@@ -183,7 +184,7 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
     <View style={[styles.headwordSection, {borderBottomColor: sectionRule(colors)}]}>
       {/* The headword is the page's anchor: the same role the Anki answer and the lookup sheet's
           entry wear, so a word does not change size as the reader moves between them. */}
-      <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{hit.primary}</Text>
+      <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{headword}</Text>
       {headwordProgress != null && <ProgressLine progress={headwordProgress} />}
       {readings.length > 0 && (
         <Text

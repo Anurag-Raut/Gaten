@@ -18,7 +18,7 @@ import {Collapsible} from "../Collapsible";
 import {PressableScale} from "../PressableScale";
 import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
 import {
@@ -589,6 +589,7 @@ function RecentLookupRow({
 }) {
   const {colors} = useTheme();
   const {fontScale} = useWindowDimensions();
+  const headword = displayHeadword(hit);
   // Larger text moves the definition below the word to give it more room to wrap.
   const stacked = fontScale > 1.2;
   const reading = hit.kana[0] ?? "";
@@ -610,7 +611,7 @@ function RecentLookupRow({
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`Open ${hit.primary}${reading ? `, ${reading}` : ""}${gloss ? `, ${gloss}` : ""}`}
+      accessibilityLabel={`Open ${headword}${reading ? `, ${reading}` : ""}${gloss ? `, ${gloss}` : ""}`}
       onPress={onPress}
       style={[
         styles.lookupRow,
@@ -620,7 +621,7 @@ function RecentLookupRow({
     >
       <View style={styles.lookupWord}>
         <Text numberOfLines={1} style={[typeScale.titleSmall, {color: colors.onSurface}]}>
-          {hit.primary}
+          {headword}
         </Text>
         {reading ? (
           <Text numberOfLines={1} style={[typeScale.labelMedium, {color: colors.onSurfaceVariant}]}>

@@ -42,7 +42,7 @@ import {
   spacing,
   typeScale,
 } from "../tokens";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import {SearchArtwork} from "./SearchArtwork";
 import * as store from "./searchStore";
 import {useSearchStore} from "./searchStore";
@@ -332,13 +332,14 @@ export const ResultCard = React.memo(function ResultCard({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
+  const headword = displayHeadword(hit);
   // Where the headword stands on the connected WaniKani account, from the device's local copy. The
   // first frame has no mark; a kana-only or unmatched headword never gets one.
-  const requests = useMemo(() => lookupRequests(hit.primary), [hit.primary]);
-  const progress = useLookupProgress(requests).items.get(requestKey({kind: "word", text: hit.primary}))?.progress;
+  const requests = useMemo(() => lookupRequests(headword), [headword]);
+  const progress = useLookupProgress(requests).items.get(requestKey({kind: "word", text: headword}))?.progress;
   return (
     <PressableCard
-      accessibilityLabel={describeWithProgress(`Open ${hit.primary}`, progress)}
+      accessibilityLabel={describeWithProgress(`Open ${headword}`, progress)}
       onPress={() => onOpen(hit.id)}
       style={[styles.resultCard, flat ? styles.resultCardFlat : {backgroundColor: colors.surfaceVariant}]}
     >
@@ -346,7 +347,7 @@ export const ResultCard = React.memo(function ResultCard({
         <View style={styles.resultMain}>
           <View style={styles.headwordRow}>
             <Text numberOfLines={1} style={[typeScale.titleMedium, {color: colors.onSurface}]}>
-              {hit.primary}
+              {headword}
             </Text>
             {hit.common && <CommonChip />}
             {progress != null && <ProgressPips progress={progress} size={4} gap={2} />}
