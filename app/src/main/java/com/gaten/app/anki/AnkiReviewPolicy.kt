@@ -131,14 +131,6 @@ internal fun dueNow(cardType: Int?, dueEpochSeconds: Long?, nowSeconds: Long): B
 }
 
 /**
- * The first of [cards] AnkiDroid would show, or null when none of them is due yet.
- *
- * The queue is in the order AnkiDroid would serve it, so the first due card is the one to show.
- */
-internal fun firstDueIndex(cards: List<QueuedCard>, nowSeconds: Long): Int? =
-    cards.indexOfFirst { dueNow(it.type, it.dueEpochSeconds, nowSeconds) }.takeIf { it >= 0 }
-
-/**
  * How a provider call failed, from the exception that reached this process.
  *
  * AnkiDroid rewrites its own "storage not configured" failure into an [IllegalStateException]
@@ -189,35 +181,42 @@ private fun jsonInts(raw: String?): List<Int> {
 /**
  * The card AnkiDroid has queued, under a token that changes on every queue read.
  *
- * AnkiDroid has no idempotency of its own — a repeated grade really does reschedule — so a grade is
- * only ever sent for the token the card was loaded under, and the token is spent when the grade is
- * attempted, before AnkiDroid is called. Spending it first is what makes a reply that never arrives
- * safe: the provider cannot undo an answer, so the answer must not be sendable a second time.
+ * AnkiDroid has no idempotency of its own — a repeated grade really does reschedule — so a rating is
+ * only ever accepted for the token the card was loaded under, and the token is spent by the first
+ * rating that reaches it. A second tap therefore holds nothing, and [HeldRatings] refuses a card it
+ * already holds, so one showing of a card can never be sent twice.
  *
  * A token stops matching on the next queue read, so a stale screen cannot answer the card that has
  * taken the old one's place — the same note and card ordinal coming back after "Again" included.
  */
 internal class ReviewGate {
 
-    /** The card a token was issued for, the deck it was read from, and its answer button count. */
-    data class Armed(val token: Long, val deckId: Long, val noteId: Long, val ord: Int, val buttonCount: Int)
+    /** The card a token was issued for, with what holding its rating needs. */
+    data class Card(
+        val deckId: Long,
+        val noteId: Long,
+        val ord: Int,
+        val buttonLabels: List<String>,
+        val mediaFiles: List<String>,
+        val schedule: QueuedCard
+    )
 
     private var issued = 0L
-    private var armed: Armed? = null
+    private var armed: Card? = null
 
-    /** Issues a token for the card just read from AnkiDroid, replacing any earlier one. */
+    /** Issues a token for the card just handed to the screen, replacing any earlier one. */
     @Synchronized
-    fun arm(deckId: Long, noteId: Long, ord: Int, buttonCount: Int): Long {
+    fun arm(card: Card): Long {
         issued += 1
-        armed = Armed(issued, deckId, noteId, ord, buttonCount)
+        armed = card
         return issued
     }
 
     /** Spends [token] and returns the card it was issued for, or null when it is not the live one. */
     @Synchronized
-    fun take(token: Long): Armed? {
-        val current = armed ?: return null
-        if (current.token != token) return null
+    fun take(token: Long): Card? {
+        if (token != issued) return null
+        val current = armed
         armed = null
         return current
     }
