@@ -62,7 +62,7 @@ import {
 } from "./review/provider-setup-help";
 import {WaniKaniPanel} from "./wanikani/WaniKaniPanel";
 import {RtkKanjiPanel} from "./rtk/RtkKanjiPanel";
-import {ReferenceSection, ReferenceValue} from "./reference/ReferenceText";
+import {MeaningSenses, ReferenceSection, splitAnkiSenses} from "./reference/ReferenceText";
 import {kanjiReferenceLabel, useKanjiReferenceSource} from "./kanjiReference";
 import {
   shouldConfirmLeaving,
@@ -1184,8 +1184,10 @@ function StructuredAnkiAnswer({
   const {colors} = theme;
   const [glossHtml, posHtml] = fields.meaning.split(/<br\s*\/?><small>/i, 2);
   const partOfSpeech = posHtml?.replace(/<\/small>.*$/i, "") ?? "";
+  const glossText = displayAnkiField(glossHtml ?? "");
+  const senses = splitAnkiSenses(glossText);
   return (
-    <View accessible accessibilityLabel={`${displayAnkiField(fields.expression)}, ${displayAnkiField(fields.reading)}, ${displayAnkiField(glossHtml ?? "")}`}>
+    <View accessible accessibilityLabel={`${displayAnkiField(fields.expression)}, ${displayAnkiField(fields.reading)}, ${glossText}`}>
       <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
         {displayAnkiField(fields.expression)}
       </Text>
@@ -1193,7 +1195,7 @@ function StructuredAnkiAnswer({
         {displayAnkiField(fields.reading)}
       </Text>
       <ReferenceSection title="Meaning" topGap={spacing.l}>
-        <ReferenceValue>{displayAnkiField(glossHtml ?? "")}</ReferenceValue>
+        <MeaningSenses senses={senses} />
         {partOfSpeech.trim() !== "" && (
           <Text
             style={[

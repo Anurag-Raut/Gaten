@@ -684,8 +684,7 @@ const styles = StyleSheet.create({
   // A reading keeps its two kinds apart when both exist: a small caption, its value, then the next.
   readingCaption: {marginBottom: spacing.xs},
   readingGroup: {marginTop: spacing.m},
-  // The radical breakdown is a vertical list of tiles, the way the lesson draws a composition.
-  componentList: {gap: spacing.s},
+  componentList: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {
     paddingVertical: spacing.s,
