@@ -21,7 +21,7 @@
  * reference lookup the kanji pages use and cached on the device. That is the only way such a subject
  * can be asked about at all — its name is the answer, so the name cannot be the prompt.
  */
-import React, {useEffect, useMemo, useRef, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -40,7 +40,6 @@ import {
   typeScale,
 } from "../tokens";
 import {useTheme} from "../theme";
-import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {PressableScale} from "../PressableScale";
 import {
   ActionFooter,
@@ -57,54 +56,9 @@ import {RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
-import {ReferenceBody, ReferenceReading, ReferenceSection} from "../reference/ReferenceText";
-import {ReferenceMeanings} from "../reference/ReferenceMeanings";
-import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {useJudgedAnswer} from "./useJudgedAnswer";
-import {PronunciationButton} from "./PronunciationButton";
-import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
 import type {WaniKaniSession} from "./review-store";
-import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-detail-tabs";
-
-/**
- * The expanded answer behind "Show answer": the meaning or reading the subject carries, its mnemonic,
- * or its example sentences. Only what the subject actually has is offered, so a radical never grows a
- * fabricated reading and a subject without examples never grows a context tab.
- */
-function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) {
-  if (tab === "reading") {
-    return (
-      <View style={styles.detailBlock}>
-        <ReferenceSection title="Reading" topGap={0}>
-          <ReferenceReading readings={item.readings}>
-            <PronunciationButton
-              subjectId={item.subjectId}
-              reading={item.primaryReading}
-              audios={item.audios}
-            />
-          </ReferenceReading>
-          {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
-        </ReferenceSection>
-      </View>
-    );
-  }
-  if (tab === "context") {
-    return (
-      <View style={styles.detailBlock}>
-        <ReferenceExampleList examples={item.contextSentences} />
-      </View>
-    );
-  }
-  const alternates = item.meanings.filter((meaning) => meaning !== item.primaryMeaning);
-  return (
-    <View style={styles.detailBlock}>
-      <ReferenceSection title="Meaning" topGap={0}>
-        <ReferenceMeanings meanings={[item.primaryMeaning, ...alternates]} />
-        {item.meaningMnemonic !== "" && <ReferenceBody>{item.meaningMnemonic}</ReferenceBody>}
-      </ReferenceSection>
-    </View>
-  );
-}
+import {AnswerRefusal, WaniKaniAnswerDetails} from "./WaniKaniAnswerDetails";
 
 export function WaniKaniReview({
   session,
@@ -137,18 +91,8 @@ export function WaniKaniReview({
   const correct = session.phase === "correct";
   const failed = session.phase === "submitFailed";
 
-  const [revealed, setRevealed] = useState(false);
-  const [activeTab, setActiveTab] = useState<DetailTab>("meaning");
   const inputRef = useRef<TextInput>(null);
 
-  // A new part or a new subject starts with the answer hidden; the reader opens `Show answer` when
-  // they want it, and a wrong answer never opens it for them. When they do open it, the details open
-  // on the part being asked — Reading for a reading prompt — and a manual tab choice then holds
-  // until the next subject or part resets the panel.
-  useEffect(() => {
-    setRevealed(false);
-    setActiveTab(defaultDetailTab(session.part, item));
-  }, [session.index, session.part]);
   // Continue re-arms the same card; the field it cleared is the one the reader now needs.
   useEffect(() => {
     if (session.phase === "answering" && session.retrying) inputRef.current?.focus();
@@ -157,13 +101,6 @@ export function WaniKaniReview({
   // returns is what the answer field's shake is pinned to. A refused reading is not a judgement, but
   // it earns the same shake and the same buzz: the tap did not go through.
   const shakeKey = useJudgedAnswer(reviewCue, session);
-
-  const tabs = useMemo<DetailTab[]>(() => {
-    const list: DetailTab[] = ["meaning"];
-    if (item != null && item.readings.length > 0) list.push("reading");
-    if (item != null && item.contextSentences.length > 0) list.push("context");
-    return list;
-  }, [item]);
 
   if (item == null) return null;
 
@@ -286,62 +223,17 @@ export function WaniKaniReview({
                 />
               </AnswerShake>
             </View>
-            {session.entryRefused && (
-              <Text accessibilityLiveRegion="polite" style={[styles.refused, {color: colors.onSurfaceVariant}]}>
-                {session.refusalText ?? "Remove invalid characters"}
-              </Text>
-            )}
+            {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
             {session.feedback != null && (
               <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
             )}
+            {/* Keyed by the prompt, so a new part or subject starts with the answer hidden. */}
             {session.feedback != null && (
-              <>
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityState={{expanded: revealed}}
-                  accessibilityLabel={revealed ? "Hide answer" : "Show answer"}
-                  onPress={() => setRevealed((open) => !open)}
-                  style={[styles.revealRow, {borderTopColor: colors.outlineVariant}]}
-                >
-                  <Text style={[styles.revealLabel, {color: colors.onSurface}]}>
-                    {revealed ? "Hide answer" : "Show answer"}
-                  </Text>
-                  <DisclosureChevron expanded={revealed} size={20} color={colors.onSurfaceVariant} />
-                </PressableScale>
-                <Collapsible expanded={revealed}>
-                  {tabs.length > 1 && (
-                    <View style={[styles.tabRow, {borderBottomColor: colors.outlineVariant}]}>
-                      {tabs.map((tab) => {
-                        const selected = tab === activeTab;
-                        return (
-                          <PressableScale
-                            key={tab}
-                            accessibilityRole="tab"
-                            accessibilityState={{selected}}
-                            onPress={() => setActiveTab(tab)}
-                            style={styles.tabCell}
-                          >
-                            <Text
-                              style={[
-                                styles.tabLabel,
-                                {
-                                  color: selected ? colors.onSurface : colors.onSurfaceVariant,
-                                  fontWeight: selected ? "700" : "500",
-                                },
-                              ]}
-                            >
-                              {DETAIL_TAB_LABELS[tab]}
-                            </Text>
-                            {selected && <View style={[styles.tabUnderline, {backgroundColor: colors.accent}]} />}
-                          </PressableScale>
-                        );
-                      })}
-                    </View>
-                  )}
-                  {/* Keyed by subject so the next one starts with its meanings collapsed. */}
-                  <ReviewDetails key={item.subjectId} item={item} tab={activeTab} />
-                </Collapsible>
-              </>
+              <WaniKaniAnswerDetails
+                key={`${session.index}:${session.part}`}
+                item={item}
+                part={session.part}
+              />
             )}
             {failed && (
               <Text accessibilityLiveRegion="polite" style={[styles.failure, {color: colors.error}]}>
@@ -409,20 +301,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     textAlignVertical: "center",
   },
-  revealRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    minHeight: 52,
-    borderTopWidth: 1,
-  },
-  revealLabel: {...typeScale.labelMedium},
-  refused: {...typeScale.bodySmall, marginTop: spacing.s, textAlign: "center"},
-  tabRow: {flexDirection: "row", alignItems: "stretch", minHeight: 50, borderBottomWidth: 1},
-  tabCell: {flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center"},
-  tabLabel: {...typeScale.bodySmall},
-  tabUnderline: {position: "absolute", bottom: 0, width: "70%", height: 3, borderRadius: 2},
-  detailBlock: {paddingVertical: spacing.l},
   failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
   pending: {marginTop: spacing.m},
 });
