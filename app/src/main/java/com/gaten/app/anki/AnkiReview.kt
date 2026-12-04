@@ -276,8 +276,8 @@ object AnkiReview {
      *
      * Held ratings are all sent here when another deck is asked for. All but the newest are sent
      * when more than [MAX_HELD] have piled up and when the read has no unheld due card left, so the
-     * last rating can still be undone: see [nextToRate]. [AnkiQueue.Empty] can therefore leave that
-     * one rating held.
+     * last rating can still be undone — except at the deck's end, when that rating could bring its
+     * card back today: see [nextToRate]. [AnkiQueue.Empty] can leave one rating held.
      */
     suspend fun nextCard(context: Context, deckId: Long): AnkiQueue = withContext(Dispatchers.IO) {
         reviewLock.withLock {

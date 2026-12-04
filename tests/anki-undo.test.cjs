@@ -48,6 +48,8 @@ function fakeAnki(count) {
       if (anki.broken) throw rejection();
       const rating = anki.held.shift();
       anki.queue.splice(anki.queue.indexOf(rating.noteId), 1);
+      // Again keeps the card due, at the end of the queue.
+      if (rating.ease === 1) anki.queue.push(rating.noteId);
       anki.sent.push([rating.noteId, rating.ease]);
     }
   };
@@ -61,6 +63,8 @@ function fakeAnki(count) {
       const unheld = () => anki.queue.slice(0, MAX_BATCH).find((id) => !anki.held.some((r) => r.noteId === id));
       if (anki.held.length > MAX_BATCH) send(1);
       if (unheld() == null && anki.held.length > 1) send(1);
+      // At the deck's end an Again is sent too, so its card comes back (these are review cards).
+      if (unheld() == null && anki.held.at(-1)?.ease === 1) send();
       const noteId = unheld();
       return noteId == null
         ? {kind: 'empty', flushedThrough: through()}
@@ -195,13 +199,23 @@ test('a finished deck keeps the last rating, which can still be undone', async (
   assert.deepEqual(view(), {note: 2, answered: 1, total: 2, revealed: false});
   assert.equal(canUndo(), false);
 
-  await rate(1);
+  await rate(3);
   assert.equal(step().kind, 'done');
   assert.deepEqual(anki.sent, [[1, 2]]);
   store.changeDeck();
   await settle();
-  assert.deepEqual(anki.sent, [[1, 2], [2, 1]]);
+  assert.deepEqual(anki.sent, [[1, 2], [2, 3]]);
   assert.equal(step().kind, 'decks');
+  assert.equal(canUndo(), false);
+});
+
+test('Again on the last card sends it and shows it again, with nothing to undo', async () => {
+  const {anki, view, rate, start, canUndo} = load(2);
+  await start();
+  await rate(3);
+  await rate(1);
+  assert.deepEqual(anki.sent, [[1, 3], [2, 1]]);
+  assert.deepEqual(view(), {note: 2, answered: 2, total: 3, revealed: false});
   assert.equal(canUndo(), false);
 });
 
