@@ -191,15 +191,25 @@ export function ReferenceExample({
 export function ReferenceTile({
   glyph,
   name,
+  accessory,
+  flat = false,
+  selected,
   onPress,
   accessibilityLabel,
+  accessibilityHint,
 }: {
   glyph?: string | null;
   name?: string | null;
+  accessory?: React.ReactNode;
+  flat?: boolean;
+  selected?: boolean;
   onPress?: () => void;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
 }) {
   const { colors } = useTheme();
+  const isSelected = selected ?? false;
+  const textColor = isSelected ? colors.onPrimaryContainer : colors.onSurface;
   const hasGlyph = glyph != null && glyph !== "";
   const hasName = name != null && name !== "";
   const content = (
@@ -209,35 +219,41 @@ export function ReferenceTile({
           style={[
             typeScale.valueLarge,
             KANJI_LETTERING,
-            { color: colors.onSurface },
+            { color: textColor },
           ]}
         >
           {glyph}
         </Text>
       )}
-      {hasName && (
-        <Text
-          style={[
-            typeScale.bodyMedium,
-            { color: colors.onSurface, flexShrink: 1 },
-          ]}
-        >
-          {name}
-        </Text>
+      {(hasName || accessory != null) && (
+        <View style={tileStyles.detail}>
+          {hasName && (
+            <Text
+              style={[
+                typeScale.bodyMedium,
+                { color: textColor },
+              ]}
+            >
+              {name}
+            </Text>
+          )}
+          {accessory}
+        </View>
       )}
     </>
   );
-  const style = {
-    minHeight: 48,
-    maxWidth: "100%" as const,
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    gap: spacing.s,
-    paddingHorizontal: spacing.m,
-    paddingVertical: spacing.xs,
-    borderRadius: shape.small,
-    backgroundColor: colors.surfaceVariant,
-  };
+  const style = [
+    tileStyles.tile,
+    {
+      backgroundColor: isSelected
+        ? colors.primaryContainer
+        : flat
+          ? "transparent"
+          : colors.surfaceVariant,
+      borderWidth: isSelected || flat ? 1 : 0,
+      borderColor: isSelected ? colors.primary : colors.outlineVariant,
+    },
+  ];
   return onPress == null ? (
     <View style={style}>{content}</View>
   ) : (
@@ -245,12 +261,32 @@ export function ReferenceTile({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={selected !== undefined ? { selected: isSelected } : undefined}
       style={style}
     >
       {content}
     </PressableScale>
   );
 }
+
+const tileStyles = StyleSheet.create({
+  tile: {
+    minHeight: 48,
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.s,
+    paddingHorizontal: spacing.m,
+    paddingVertical: spacing.xs,
+    borderRadius: shape.small,
+  },
+  detail: {
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+});
 
 /** A word a kanji is used in: the characters, their reading, and the meaning under them. */
 export function ReferenceWord({
