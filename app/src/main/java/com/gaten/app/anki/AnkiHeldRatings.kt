@@ -29,6 +29,12 @@ internal const val MAX_HELD = 8
 /** How many ratings stay held when the session has to send mid-way, so one can still be undone. */
 private const val KEPT_FOR_UNDO = 1
 
+/** Anki's first button. */
+private const val AGAIN_EASE = 1
+
+/** AnkiDroid's type codes for the cards that run on same-day steps: new, learning, relearning. */
+private val SAME_DAY_CARD_TYPES = setOf(0, 1, 3)
+
 /** What names a card to AnkiDroid's provider. */
 internal data class CardKey(val noteId: Long, val ord: Int)
 
@@ -94,6 +100,7 @@ internal class HeldRatings(private val storage: HeldRatingStorage) {
     val size: Int get() = held.size
     val isEmpty: Boolean get() = held.isEmpty()
     val oldest: HeldRating? get() = held.firstOrNull()
+    val newest: HeldRating? get() = held.lastOrNull()
     val entries: List<HeldRating> get() = held.toList()
 
     /** Every rating up to and including this [HeldRating.seq] has left the buffer. */
@@ -241,11 +248,26 @@ internal fun flushHeld(
 }
 
 /**
+ * Whether sending [rating] could make its card due again today: Again always, and anything short of
+ * Easy on a card that was served new, learning or relearning, which runs on same-day steps. Easy is
+ * the last of three or more buttons. A card whose type could not be read is judged by the rating
+ * alone.
+ */
+internal fun bringsCardBackToday(rating: HeldRating): Boolean {
+    if (rating.ease == AGAIN_EASE) return true
+    val buttons = rating.buttonLabels.size
+    val easy = buttons >= 3 && rating.ease == buttons
+    return !easy && rating.schedule.type in SAME_DAY_CARD_TYPES
+}
+
+/**
  * The next card to rate, as [read] finds one among the cards not in [HeldRatings.keys].
  *
  * Ratings are sent, all but the newest, when more than [MAX_HELD] have piled up and when [read] finds
  * nothing, after which it reads again. The newest is still held then, so it can still be undone, and
- * its card is still skipped. Null means the deck has nothing else to rate. [send] sends the oldest
+ * its card is still skipped. When that read finds nothing either, the deck is at its end: a newest
+ * rating that [bringsCardBackToday] is sent too, giving up its undo so the card can come back as
+ * AnkiDroid would serve it. Null means the deck has nothing else to rate. [send] sends the oldest
  * ratings until its argument remain.
  */
 internal fun <T> nextToRate(
@@ -255,8 +277,12 @@ internal fun <T> nextToRate(
 ): T? {
     if (held.size > MAX_HELD) send(KEPT_FOR_UNDO)
     read(held.keys())?.let { return it }
-    if (held.size <= KEPT_FOR_UNDO) return null
-    send(KEPT_FOR_UNDO)
+    if (held.size > KEPT_FOR_UNDO) {
+        send(KEPT_FOR_UNDO)
+        read(held.keys())?.let { return it }
+    }
+    if (held.newest?.let(::bringsCardBackToday) != true) return null
+    send(0)
     return read(held.keys())
 }
 

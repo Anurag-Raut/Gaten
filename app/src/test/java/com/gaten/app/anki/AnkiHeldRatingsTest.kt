@@ -37,6 +37,7 @@ class AnkiHeldRatingsTest {
 
     private val now = 1_000_000L
     private val newCard = QueuedCard(type = 0, dueEpochSeconds = 5)
+    private val reviewCard = QueuedCard(type = 2, dueEpochSeconds = 5)
 
     private fun HeldRatings.rate(
         noteId: Long,
@@ -125,17 +126,23 @@ class AnkiHeldRatingsTest {
         assertEquals(MAX_HELD, held.size)
     }
 
-    /** [nextToRate] over a queue of notes `1..count` read [SCHEDULE_LIMIT] deep; sends take cards off it. */
+    /**
+     * [nextToRate] over a queue of notes `1..count` read [SCHEDULE_LIMIT] deep. A send takes its card
+     * off the queue, and Again puts it back at the end.
+     */
     private class Session(val held: HeldRatings, count: Long) {
         val queue = (1L..count).toMutableList()
         val sent = mutableListOf<Long>()
+        var failing = false
 
         fun next(): Long? = nextToRate(
             held,
             send = { keep ->
                 flushHeld(held, keep) {
+                    check(!failing) { "provider down" }
                     sent += it.noteId
                     queue.remove(it.noteId)
+                    if (it.ease == 1) queue.add(it.noteId)
                     SendOutcome.SENT
                 }
             },
@@ -158,13 +165,86 @@ class AnkiHeldRatingsTest {
     @Test
     fun theEndOfTheDeckKeepsTheNewestRatingHeld() {
         val session = Session(HeldRatings(MemoryStorage()), count = 3)
-        repeat(3) { session.held.rate(session.next()!!) }
+        repeat(3) { session.held.rate(session.next()!!, schedule = reviewCard) }
 
         assertNull(session.next())
         assertNull("asking again sends nothing more", session.next())
 
         assertEquals(listOf(1L, 2L), session.sent)
         assertEquals(listOf(3L), session.held.entries.map { it.noteId })
+    }
+
+    @Test
+    fun anAgainAtTheEndOfTheDeckIsSentSoItsCardComesBack() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 2)
+        session.held.rate(session.next()!!, schedule = reviewCard)
+        session.held.rate(session.next()!!, ease = 1, schedule = reviewCard)
+
+        assertEquals(2L, session.next())
+
+        assertEquals(listOf(1L, 2L), session.sent)
+        assertTrue("nothing is left to undo", session.held.isEmpty)
+    }
+
+    @Test
+    fun theOnlyCardLeftKeepsComingBackWhileItIsRatedAgain() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 1)
+
+        repeat(3) {
+            assertEquals(1L, session.next())
+            session.held.rate(1, ease = 1, schedule = reviewCard)
+        }
+        assertEquals(1L, session.next())
+        assertEquals(listOf(1L, 1L, 1L), session.sent)
+    }
+
+    @Test
+    fun aSameDayStepAtTheEndOfTheDeckIsSentEvenWhenItsCardIsNotDueYet() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 1)
+        session.held.rate(session.next()!!, ease = 3, schedule = newCard)
+
+        assertNull(session.next())
+
+        assertEquals(listOf(1L), session.sent)
+        assertTrue(session.held.isEmpty)
+    }
+
+    @Test
+    fun anAgainMidSessionStaysHeldAndUndoable() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 3)
+        session.held.rate(session.next()!!, ease = 1)
+
+        assertEquals(2L, session.next())
+        assertEquals(emptyList<Long>(), session.sent)
+        assertEquals(1, session.held.size)
+    }
+
+    @Test
+    fun aNewestRatingThatCannotBeSentAtTheEndStaysHeld() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 1)
+        session.held.rate(session.next()!!, ease = 1)
+        session.failing = true
+
+        assertThrows(IllegalStateException::class.java) { session.next() }
+        assertEquals(1, session.held.size)
+    }
+
+    @Test
+    fun againAndShortOfEasyOnASameDayCardCanBringACardBackToday() {
+        fun back(ease: Int, type: Int?, buttons: Int = 4) = bringsCardBackToday(
+            HeldRating(1, 1, 5, 0, ease, 0, List(buttons) { "" }, emptyList(), QueuedCard(type, 0))
+        )
+
+        listOf(0, 1, 2, 3, null).forEach { assertTrue("Again, type $it", back(1, it)) }
+        listOf(0, 1, 3).forEach { type ->
+            assertTrue("Hard, type $type", back(2, type))
+            assertTrue("Good, type $type", back(3, type))
+            assertFalse("Easy, type $type", back(4, type))
+        }
+        listOf(2, 3, 4).forEach { assertFalse("review card, ease $it", back(it, 2)) }
+        assertFalse("an unreadable card", back(3, null))
+        assertFalse("Easy of three", back(3, 1, buttons = 3))
+        assertTrue("Good of two", back(2, 1, buttons = 2))
     }
 
     @Test
