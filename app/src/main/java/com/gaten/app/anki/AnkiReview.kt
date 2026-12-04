@@ -272,7 +272,8 @@ object AnkiReview {
      *
      * AnkiDroid's queue lists an intraday learning card ahead of its due time, so its head can be a
      * card its own reviewer is still waiting for. Each queued card is therefore checked against its
-     * due time, which is why the queue is read several cards deep.
+     * due time, which is why the queue is read several cards deep. Only when none is due is a
+     * learning card taken early, as AnkiDroid's learn-ahead limit does: see [withinLearnAhead].
      *
      * Held ratings are all sent here when another deck is asked for. All but the newest are sent
      * when more than [MAX_HELD] have piled up and when the read has no unheld due card left, so the
@@ -295,7 +296,7 @@ object AnkiReview {
                 val card = nextToRate(
                     held,
                     send = { keep -> flushLocked(context, keep) },
-                    read = { keys -> readNext(resolver, deckId, keys) }
+                    read = { keys, learnAhead -> readNext(resolver, deckId, keys, learnAhead) }
                 ) ?: return@withLock AnkiQueue.Empty(held.flushedThrough)
                 AnkiQueue.Due(
                     token = gate.arm(card),
@@ -546,14 +547,15 @@ object AnkiReview {
         return if (updated > 0) SendOutcome.SENT else SendOutcome.NOT_FOUND
     }
 
-    /** The first due card of [deckId] whose rating is not in [held], or null when there is none. */
+    /** [nextUnheld] of [deckId]'s queue, or null when there is none. */
     private fun readNext(
         resolver: ContentResolver,
         deckId: Long,
-        held: Set<CardKey>
+        held: Set<CardKey>,
+        learnAhead: Boolean
     ): ReviewGate.Card? {
         val rows = readQueue(resolver, deckId, SCHEDULE_LIMIT)
-        val (index, schedule) = firstUnheldDue(rows.map { it.key }, held, nowSeconds()) {
+        val (index, schedule) = nextUnheld(rows.map { it.key }, held, nowSeconds(), learnAhead) {
             queuedCard(resolver, it.noteId, it.ord)
         } ?: return null
         val row = rows[index]
