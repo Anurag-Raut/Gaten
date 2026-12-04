@@ -164,11 +164,12 @@ details and the lookup sheet alike. The colours are the theme's own roles, not n
 | Kind of text | Role | Colour |
 | --- | --- | --- |
 | Headword (word being studied: Anki answer, Word details, lookup sheet) | `displayMedium` 40 / 48 | onSurface |
-| Kanji glyph in chip / tile / panel heading | `displaySmall` 34 / 44 (+ `KANJI_LETTERING`) | onSurface |
+| Kanji glyph in a pill (`ReferenceTile`) | `valueLarge` 20 / 28 (+ `KANJI_LETTERING`) | onSurface (onPrimaryContainer when selected) |
+| Kanji panel heading | `displaySmall` 34 / 44 (+ `KANJI_LETTERING`) | onSurface |
 | Lesson/review hero (single kanji) / (word) | `glyphHero` 64 / 80 / `displayMedium` 40 / 48 | onSurface |
 | Kana reading line under a headword | `readingLine` 17 / 24 | onSurfaceVariant |
 | Metadata line (Common, part of speech summary) | `bodyMedium` | onSurfaceVariant, POS word in `colors.primary` |
-| Field caption (Meaning, Reading, Meanings, Part of speech, Keyword, Heisig’s story, Radical composition…) | `labelMedium` 12 / 18 600 | onSurfaceVariant |
+| Field caption (Meaning, Reading, Meanings for several senses, Part of speech, Keyword, Heisig’s story, Radical composition…) | `labelMedium` 12 / 18 600 | onSurfaceVariant |
 | Primary value (the meaning / the reading / the keyword) | `valueLarge` 20 / 28 600 | `colors.accent` (the reader's accent, never a fixed colour) |
 | Secondary senses, mnemonics, story text | `bodyMedium` | onSurfaceVariant for mnemonics/story; onSurface for 2nd+ dictionary senses |
 | Example sentence JA / EN | `bodyMedium` / `bodySmall` | onSurface / onSurfaceVariant |
@@ -178,6 +179,24 @@ details and the lookup sheet alike. The colours are the theme's own roles, not n
 | Small print | `micro` | onSurfaceVariant |
 
 The Meaning of anything is always a caption plus the accent-coloured `valueLarge`.
+
+### Shared reference components
+
+One concept has one component, in `src/rn/ui/reference/`, on every surface that shows it:
+
+| Concept | Component |
+| --- | --- |
+| Dictionary word senses and part of speech (Word details, lookup sheet, Anki vocabulary answer) | `MeaningSection` (`ReferenceSenses`): numbered senses, a lead with its synonyms as bullet rows; above 4 senses it shows 3 |
+| WaniKani subject meanings (panel, lesson, review details) | `ReferenceMeanings`: lead plus bulleted alternatives; above 5 alternatives it shows 5 |
+| Bullet rows, dimmed bracketed notes, readings | `ReferenceBulletList` / `ReferenceBulletRow`, `GlossText`, `ReferenceReading` |
+| Opening the rest of a long list | `ReferenceExpandToggle`: `Show N more` / `Show fewer`, 48 dp, 16 dp chevron, `onSurface` |
+| Kanji of a word | `KanjiPillList` (pill, meaning, WaniKani progress pips) |
+| Pills and their wrapping row | `ReferenceTile`, `ReferenceTileGroup` |
+| Example sentences and their loading / empty / failed states | `ReferenceExampleList`, `ExampleSentencesBody`, `useExampleSentences` |
+| Captioned section, state with no page | `ReferenceSection` (optional trailing count), `ReferenceNotice` |
+
+A page's first captioned section uses `FIRST_SECTION_GAP` (8 dp); later ones keep 24 dp. Section
+boundaries on Word details and the lookup sheet are 1 dp `outlineVariant` rules with 16 dp padding.
 
 The roles are the only place a size or a weight is written as a number, and
 `tests/typography-guard.test.cjs` enforces it: the test walks `src/rn/ui/**/*.ts(x)` and fails on any
@@ -565,11 +584,14 @@ A figure the source did not answer is an em dash with a reason, never a zero.
 ### 9.1 Anki review
 
 An Anki question renders the note's own template and deck context. Revealing changes the step title to
-**Answer** and presents the known Gaten fields in a scalable **40 / 48 dp** expression, then 17 / 24 dp
-reading and meaning; other and imported templates keep Anki's HTML renderer. Example sentences sit
+**Answer** and presents the known Gaten fields in a scalable **40 / 48 dp** expression, then the 17 / 24 dp
+reading (omitted when it is empty or repeats the expression) and the same meaning and part-of-speech
+sections Word details draws; other and imported templates keep Anki's HTML renderer. Example sentences sit
 behind a **56 dp** accessible disclosure row and are read from the bundled Tanaka Corpus — no network.
 Up to three are shown shortest-first; a word the corpus lacks falls back to the note's own `Sentence`
-field, then to a quiet no-examples line. The rating footer stays pinned above the native system insets,
+field, then to a quiet no-examples line, and a failed read says so. Below them the word's kanji are
+pills under the selected reference's name; a word without kanji, or WaniKani without a stored token,
+has no such section. The rating footer stays pinned above the native system insets,
 and saving shows `Saving to AnkiDroid`.
 
 ### 9.2 WaniKani review and lessons
@@ -589,8 +611,8 @@ underline beneath it stays the accent.
 
 - **A wrong answer stops on its own card** behind **Continue**: it marks the answer incorrect in red
   and never reveals the correct one for the reader. **Show answer** is a disclosure that opens on the
-  part being asked (Reading for a reading prompt); **Primary meaning** is the hero and **Other
-  meanings** sit quiet under it, with mnemonic and context tabs. The reader can edit the held answer:
+  part being asked (Reading for a reading prompt), with Meaning, Reading and Context tabs: the
+  captioned meanings or readings with their mnemonic, and the example sentences. The reader can edit the held answer:
   **Done** / **Continue** rejudges changed, non-empty text in place, while unchanged or emptied text
   clears to re-arm the retry. The incorrect count and the same prompt are kept and nothing is
   submitted prematurely.
@@ -618,7 +640,7 @@ underline beneath it stays the accent.
 
 A lesson flow teaches a batch of subjects one card at a time, then quizzes them. A teach card carries
 the kind and level, the character (or the radical drawing), the meanings and readings with their
-mnemonics, and up to two example sentences for vocabulary; Meaning and Reading keep their review
+mnemonics, and up to three example sentences for vocabulary; Meaning and Reading keep their review
 colours. The quiz reuses the review's field, placeholder, feedback and pinned footer exactly.
 
 A finished lesson is sent with **`PUT /assignments/<id>/start`**, never as a review, which WaniKani's
@@ -780,11 +802,10 @@ the entry it belongs to, never a bar pinned to the panel's bottom.
 - **Word tabs** are transparent, 0 dp radius, selected = `primary` text +
   a **2 dp `primary` bottom rule** + a check in a reserved slot, unselected `onSurfaceVariant`. They
   live in the body scroller and are omitted when only one word can be selected.
-- **Entry**: headword `displaySmall` in **`onSurface`** (never accent — the word is content), reading
-  `titleMedium` `onSurfaceVariant`, metadata as plain text (`Common · {short POS}`), optional
-  `Also written:` / `From {}` lines in `bodySmall`, then a 1 dp rule and a **Meaning** caption with
-  numbered glosses in `bodyLarge` and **neutral** numbering, then the full part-of-speech line, then
-  the kanji strip as **bare `primary` glyph actions** (no tiles, borders or radii).
+- **Entry**: the Word details sections themselves — headword `displayMedium` in **`onSurface`** (never
+  accent — the word is content), `readingLine` reading, metadata as plain text (`Common · {short POS}`),
+  then the shared meaning and part-of-speech sections, **Other spellings**, the kanji as **flat
+  outlined pills** (transparent fill) and the example sentences, split by 1 dp rules and never boxed.
 - **Footer**: a tappable deck row with a change glyph plus one full-width **52 dp / 13 dp radius** accent action above the bottom
   inset, with 24 dp breathing room below the action and a 1 dp rule above the footer. Completion labels stay honest (`Added`, `Already in Anki`).
   The footer appears only while AnkiDroid is connected, and only an explicit activation ever writes to Anki.
