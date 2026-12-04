@@ -1,0 +1,285 @@
+/*
+ * Gaten
+ * Copyright (C) 2026 Anurag Raut
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.gaten.app.anki
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+
+class AnkiHeldRatingsTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private class MemoryStorage : HeldRatingStorage {
+        var text: String? = null
+        var failing = false
+
+        override fun read(): String? = text
+
+        override fun write(text: String) {
+            if (failing) throw IOException("disk full")
+            this.text = text
+        }
+    }
+
+    private val now = 1_000_000L
+    private val newCard = QueuedCard(type = 0, dueEpochSeconds = 5)
+
+    private fun HeldRatings.rate(
+        noteId: Long,
+        ease: Int = 3,
+        deckId: Long = 1,
+        schedule: QueuedCard = newCard
+    ) = push(
+        deckId = deckId,
+        noteId = noteId,
+        ord = 0,
+        ease = ease,
+        timeTakenMs = noteId * 100,
+        buttonLabels = listOf("1m", "6m", "10m", "4d"),
+        mediaFiles = listOf("a.mp3"),
+        schedule = schedule
+    )
+
+    @Test
+    fun heldRatingsAreSentOldestFirstWithTheirOwnEaseAndTime() {
+        val held = HeldRatings(MemoryStorage())
+        held.rate(1, ease = 1)
+        held.rate(2, ease = 4)
+        held.rate(3, ease = 2)
+        val sent = mutableListOf<Triple<Long, Int, Long>>()
+
+        flushHeld(held) {
+            sent += Triple(it.noteId, it.ease, it.timeTakenMs)
+            SendOutcome.SENT
+        }
+
+        assertEquals(listOf(Triple(1L, 1, 100L), Triple(2L, 4, 200L), Triple(3L, 2, 300L)), sent)
+        assertTrue(held.isEmpty)
+        assertEquals(3L, held.flushedThrough)
+    }
+
+    @Test
+    fun aRefusedSendKeepsThatRatingAndEveryLaterOneForRetry() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        (1L..3L).forEach { held.rate(it) }
+
+        assertThrows(IllegalStateException::class.java) {
+            flushHeld(held) {
+                check(it.noteId != 2L) { "provider down" }
+                SendOutcome.SENT
+            }
+        }
+
+        assertEquals(listOf(2L, 3L), held.entries.map { it.noteId })
+        assertEquals(listOf(2L, 3L), HeldRatings(storage).entries.map { it.noteId })
+        assertEquals(1L, held.flushedThrough)
+
+        val retried = mutableListOf<Long>()
+        flushHeld(held) { retried += it.noteId; SendOutcome.SENT }
+        assertEquals(listOf(2L, 3L), retried)
+    }
+
+    @Test
+    fun aRatingWhoseCardIsNoLongerQueuedOrFoundIsDroppedAndTheRestAreSent() {
+        val held = HeldRatings(MemoryStorage())
+        (1L..3L).forEach { held.rate(it) }
+        val asked = mutableListOf<Long>()
+
+        flushHeld(held) {
+            asked += it.noteId
+            when (it.noteId) {
+                1L -> SendOutcome.NOT_QUEUED
+                2L -> SendOutcome.NOT_FOUND
+                else -> SendOutcome.SENT
+            }
+        }
+
+        assertEquals(listOf(1L, 2L, 3L), asked)
+        assertTrue(held.isEmpty)
+    }
+
+    @Test
+    fun flushingDownToACountSendsOnlyTheOldest() {
+        val held = HeldRatings(MemoryStorage())
+        (1L..(MAX_HELD + 1L)).forEach { held.rate(it) }
+        val sent = mutableListOf<Long>()
+
+        flushHeld(held, keep = MAX_HELD) { sent += it.noteId; SendOutcome.SENT }
+
+        assertEquals(listOf(1L), sent)
+        assertEquals(MAX_HELD, held.size)
+    }
+
+    @Test
+    fun undoTakesTheNewestRatingBackOneAtATime() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1)
+        held.rate(2)
+
+        assertEquals(2L, held.popNewest()?.noteId)
+        assertEquals(listOf(1L), HeldRatings(storage).entries.map { it.noteId })
+        assertEquals(1L, held.popNewest()?.noteId)
+        assertNull(held.popNewest())
+    }
+
+    @Test
+    fun aCardIsNeverHeldTwice() {
+        val held = HeldRatings(MemoryStorage())
+        assertNotNull(held.rate(1))
+
+        assertNull(held.rate(1, ease = 1))
+        assertEquals(1, held.size)
+    }
+
+    @Test
+    fun aRatingThatCannotBeWrittenDownIsNotTaken() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        storage.failing = true
+
+        assertThrows(IOException::class.java) { held.rate(1) }
+        assertTrue(held.isEmpty)
+    }
+
+    @Test
+    fun anUndoThatCannotBeWrittenDownKeepsTheRating() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1)
+        storage.failing = true
+
+        assertThrows(IOException::class.java) { held.popNewest() }
+        assertEquals(1, held.size)
+    }
+
+    @Test
+    fun ratingsSurviveTheProcessInTheirOrderWithEverythingNeededToSendThem() {
+        val file = File(folder.root, "held.json")
+        val first = HeldRatings(FileHeldRatingStorage(file))
+        first.rate(1, ease = 1, deckId = 7, schedule = QueuedCard(type = 1, dueEpochSeconds = 999))
+        first.rate(2, schedule = QueuedCard(type = null, dueEpochSeconds = null))
+
+        val restored = HeldRatings(FileHeldRatingStorage(file))
+
+        assertEquals(first.entries, restored.entries)
+        assertFalse(File(file.path + ".tmp").exists())
+    }
+
+    @Test
+    fun numbersAreNotReusedAfterARestart() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1)
+        flushHeld(held) { SendOutcome.SENT }
+
+        val restored = HeldRatings(storage)
+
+        assertEquals(1L, restored.flushedThrough)
+        assertEquals(2L, restored.rate(2)?.seq)
+    }
+
+    @Test
+    fun aDamagedFileHoldsNothingRatherThanFailing() {
+        val storage = MemoryStorage().apply { text = "{not json" }
+
+        assertTrue(HeldRatings(storage).isEmpty)
+    }
+
+    @Test
+    fun ratingsFromAnotherDeckAreNoticed() {
+        val held = HeldRatings(MemoryStorage())
+        assertFalse(held.holdsOtherDeck(1))
+        held.rate(1, deckId = 1)
+
+        assertFalse(held.holdsOtherDeck(1))
+        assertTrue(held.holdsOtherDeck(2))
+    }
+
+    @Test
+    fun theNextCardIsTheFirstDueOneNotAlreadyHeld() {
+        val queued = listOf(CardKey(1, 0), CardKey(2, 0), CardKey(3, 0), CardKey(4, 0))
+        val asked = mutableListOf<CardKey>()
+
+        val next = firstUnheldDue(queued, setOf(CardKey(1, 0)), now) {
+            asked += it
+            if (it.noteId == 2L) QueuedCard(type = 1, dueEpochSeconds = now + 600) else newCard
+        }
+
+        assertEquals(2 to newCard, next)
+        assertEquals("held cards and cards past the answer are not read", listOf(CardKey(2, 0), CardKey(3, 0)), asked)
+    }
+
+    @Test
+    fun aSiblingOfAHeldCardIsADifferentCard() {
+        val next = firstUnheldDue(listOf(CardKey(1, 0), CardKey(1, 1)), setOf(CardKey(1, 0)), now) { newCard }
+
+        assertEquals(1, next?.first)
+    }
+
+    @Test
+    fun thereIsNoNextCardWhenEveryDueOneIsHeld() {
+        val queued = listOf(CardKey(1, 0), CardKey(2, 0))
+
+        assertNull(firstUnheldDue(queued, setOf(CardKey(1, 0)), now) {
+            QueuedCard(type = 1, dueEpochSeconds = now + 600)
+        })
+        assertNull(firstUnheldDue(emptyList(), emptySet(), now) { newCard })
+    }
+
+    private fun rating(schedule: QueuedCard = newCard) =
+        HeldRatings(MemoryStorage()).rate(5, schedule = schedule)!!
+
+    @Test
+    fun aCardStillAmongTheDueRowsAwaitsItsRatingEvenWhenNotFirst() {
+        val queued = listOf(CardKey(1, 0), CardKey(2, 0), CardKey(5, 0))
+
+        assertTrue(awaitsRating(rating(), queued, now) { newCard })
+    }
+
+    @Test
+    fun aCardThatLeftTheQueueDoesNotAwaitItsRating() {
+        assertFalse(awaitsRating(rating(), listOf(CardKey(1, 0), CardKey(5, 1)), now) { newCard })
+        assertFalse(awaitsRating(rating(), emptyList(), now) { newCard })
+    }
+
+    @Test
+    fun aQueuedCardThatIsNotDueDoesNotAwaitItsRating() {
+        val later = QueuedCard(type = 1, dueEpochSeconds = now + 600)
+
+        assertFalse(awaitsRating(rating(later), listOf(CardKey(5, 0)), now) { later })
+    }
+
+    @Test
+    fun aCardRescheduledSinceItWasServedIsNotRatedAgain() {
+        val served = QueuedCard(type = 1, dueEpochSeconds = now - 100)
+        // Answered Again elsewhere, or by a send whose reply was lost: due once more, but moved.
+        val moved = QueuedCard(type = 1, dueEpochSeconds = now + 30)
+
+        assertFalse(awaitsRating(rating(served), listOf(CardKey(5, 0)), now) { moved })
+        assertFalse(awaitsRating(rating(newCard), listOf(CardKey(5, 0)), now) { served })
+    }
+
+    @Test
+    fun aCardWhoseScheduleCannotBeReadIsJudgedByTheQueueAlone() {
+        val unreadable = QueuedCard(type = null, dueEpochSeconds = null)
+
+        assertTrue(awaitsRating(rating(unreadable), listOf(CardKey(5, 0)), now) { newCard })
+        assertTrue(awaitsRating(rating(newCard), listOf(CardKey(5, 0)), now) { unreadable })
+    }
+}

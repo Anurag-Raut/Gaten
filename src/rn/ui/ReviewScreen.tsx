@@ -90,6 +90,7 @@ import {
   StateBlock,
   StepEnter,
   SubHeader,
+  UndoButton,
 } from "./review/review-ui";
 import type {WaniKaniFailure} from "../native/GatenWaniKani";
 
@@ -165,8 +166,8 @@ function leaveQuestion(step: ConfirmableStep): {title: string; body: string} {
       return {
         title: "Leave the review session?",
         body:
-          "Nothing is graded by leaving. The card you are on stays unanswered, and you go back to " +
-          "the deck list.",
+          "Ratings you have given are sent to Anki. The card you are on stays unanswered, and you " +
+          "go back to the deck list.",
       };
     case "wkReview":
       return {
@@ -383,6 +384,9 @@ export function ReviewScreen({
             busy={review.busy}
             expandedKanji={review.expandedKanji}
             expandedRadical={review.expandedRadical}
+            canUndo={review.canUndo}
+            undoing={review.undoing}
+            onUndo={() => reviewActions.undo()}
             onBack={leave}
             onReveal={() => reviewActions.reveal()}
             onGrade={(ease) => reviewActions.grade(step, ease)}
@@ -610,6 +614,9 @@ function AnkiSession({
   busy,
   expandedKanji,
   expandedRadical,
+  canUndo,
+  undoing,
+  onUndo,
   onBack,
   onReveal,
   onGrade,
@@ -624,6 +631,11 @@ function AnkiSession({
   busy: boolean;
   expandedKanji: string | null;
   expandedRadical: number | null;
+  /** Whether a rating is still held on the device, and so can be taken back. */
+  canUndo: boolean;
+  /** An undo is in flight, so busy is not a rating being saved. */
+  undoing: boolean;
+  onUndo: () => void;
   onBack: () => void;
   onReveal: () => void;
   onGrade: (ease: number) => void;
@@ -758,6 +770,7 @@ function AnkiSession({
       <SubHeader
         title={session.revealed ? "Answer" : card.deckName}
         right={`${place} of ${total}`}
+        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
         onBack={onBack}
       />
       <View style={{paddingHorizontal: contentInset}}>
@@ -935,7 +948,7 @@ function AnkiSession({
             }}
           />
         )}
-        {busy && (
+        {busy && !undoing && (
           <View style={styles.gapS}>
             <BusyRow message="Saving to Anki" />
           </View>
@@ -1355,13 +1368,13 @@ function FailedView({
           title="Something went wrong"
           body={failureMessage(step.failure, step.detail)}
           note={
-            step.afterGrade
-              ? "Anki may or may not have saved that answer, so Gaten will not send it again."
+            step.unsent > 0
+              ? "Ratings not yet sent to Anki are saved on this phone. Gaten will try them again."
               : undefined
           }
         >
           <FilledAction
-            label={step.afterGrade ? "Next card" : "Try again"}
+            label="Try again"
             disabled={busy}
             onPress={onRetry}
           />

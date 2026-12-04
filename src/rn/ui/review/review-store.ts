@@ -285,7 +285,8 @@ export type ReviewStep =
       kind: "failed";
       failure: ReviewFailure;
       detail?: string;
-      afterGrade: boolean;
+      /** Ratings still held on the device because they could not be sent. */
+      unsent: number;
     }
   | { kind: "wkConnect"; rejected: boolean }
   | WaniKaniHubState
@@ -306,6 +307,10 @@ export interface ReviewState {
   busy: boolean;
   expandedKanji: string | null;
   expandedRadical: number | null;
+  /** Whether an Anki rating is still held on the device, and so can be taken back. */
+  canUndo: boolean;
+  /** An undo is in flight. */
+  undoing: boolean;
 }
 
 /** What connecting from the connection screen answered, for that screen to say. */
@@ -379,6 +384,15 @@ function failureOf(error: unknown): { failure: ReviewFailure; detail?: string } 
     return { failure, detail };
   }
   return { failure: "PROVIDER", detail };
+}
+
+/** What a bridge rejection said about the held ratings: how many are unsent, and how far they got. */
+function heldInfoOf(error: unknown): { unsent: number; flushedThrough: number } {
+  const info =
+    typeof error === "object" && error != null && "userInfo" in error
+      ? (error.userInfo as { unsent?: number; flushedThrough?: number } | null | undefined)
+      : null;
+  return { unsent: info?.unsent ?? 0, flushedThrough: info?.flushedThrough ?? 0 };
 }
 
 /** The WaniKani failure a bridge rejection carried; a bridge-level error is the network's own. */
@@ -717,6 +731,20 @@ export function restoreLessonSession(
   };
 }
 
+/** How long without a rating before the held ones are sent. */
+const HELD_IDLE_FLUSH_MS = 60_000;
+
+/**
+ * What it takes to show a held rating's card again: the card, and the session's progress as it stood
+ * while that card was on screen. `seq` is the number the rating is held under.
+ */
+interface HeldSnapshot {
+  seq: number;
+  card: ReviewCard;
+  answered: number;
+  total: number;
+}
+
 /** A fresh lesson batch over [batch], at the first teaching card. */
 function startWaniKaniLessonSession(
   batch: WaniKaniLessonItem[],
@@ -751,6 +779,8 @@ class ReviewStore {
     busy: false,
     expandedKanji: null,
     expandedRadical: null,
+    canUndo: false,
+    undoing: false,
   };
 
   private stepListeners = new Set<StepListener>();
@@ -782,6 +812,14 @@ class ReviewStore {
   /** When the app went to the background with a card on screen, so the time spent away can be
    *  taken back out of AnkiDroid's answer time. */
   private pausedAt: number | null = null;
+  /**
+   * The ratings of this session still held on the device, oldest first. The bridge keeps the ratings
+   * themselves; this mirrors which are left, with what it takes to draw their cards again.
+   */
+  private held: HeldSnapshot[] = [];
+  private idleFlush: ReturnType<typeof setTimeout> | null = null;
+  /** The session's progress at the last card asked for, so a retry does not start counting again. */
+  private progress = { answered: 0, total: 0 };
 
   getState(): ReviewState {
     return this.state;
@@ -904,6 +942,14 @@ class ReviewStore {
     this.setBusy(true);
     this.collapseDetails();
     try {
+      // The session is over, so its ratings go now, and the counts are read after they have.
+      let unsent: unknown = null;
+      try {
+        await this.sendHeld();
+      } catch (error) {
+        unsent = error;
+      }
+      this.forgetUndo();
       await loadAnkiDecks();
       const {failure, decks, studyDecks, configuredDeckName} = getAnkiDecks();
       if (failure === "NOT_INSTALLED" || failure === "PERMISSION" || failure === "NOT_SET_UP") {
@@ -913,7 +959,12 @@ class ReviewStore {
         return;
       }
       if (failure != null || decks == null || studyDecks == null) {
-        this.set({step: {kind: "failed", failure: failure ?? "PROVIDER", afterGrade: false}});
+        this.set({step: {kind: "failed", failure: failure ?? "PROVIDER",
+          unsent: heldInfoOf(unsent).unsent}});
+        return;
+      }
+      if (unsent != null) {
+        this.set({step: {kind: "failed", ...failureOf(unsent), unsent: heldInfoOf(unsent).unsent}});
         return;
       }
       this.set({step: {kind: "decks", decks: studyDecks, configuredDeckName,
@@ -980,6 +1031,9 @@ class ReviewStore {
   /** A deck removed in Settings must not resume through an old session retained by the store. */
   studyDeckSelectionChanged(ids: number[] | null) {
     if (ids != null && this.state.deck != null && !ids.includes(this.state.deck.id)) {
+      // A failure here keeps the ratings held; opening the deck list tries them again.
+      void this.sendHeld().catch(() => {});
+      this.forgetUndo();
       this.set({deck: null, step: {kind: "opening", source: "anki"}});
     }
   }
@@ -2203,8 +2257,10 @@ class ReviewStore {
   startDeck(deck: AnkiDeckResult) {
     if (deck.newCount + deck.learnCount + deck.reviewCount <= 0) return;
     this.ifIdle(() => {
+      this.forgetUndo();
       this.set({ deck });
-      this.nextCard();
+      // Ratings an earlier session could not send go before the queue is read.
+      this.nextCard(undefined, 0, 0, true);
     });
   }
 
@@ -2220,7 +2276,7 @@ class ReviewStore {
   retry() {
     this.ifIdle(() => {
       if (this.state.deck == null) this.openDecks();
-      else this.nextCard();
+      else this.nextCard(undefined, this.progress.answered, this.progress.total, true);
     });
   }
 
@@ -2231,33 +2287,145 @@ class ReviewStore {
     this.set({ step: { ...step, revealed: true } });
   }
 
-  /** Sends one rating for `session`'s card. Guarded: a card is answered once, never twice. */
+  /**
+   * Rates `session`'s card. The rating is held on the device, not sent, so it can be undone.
+   * Guarded: a card is rated once, never twice.
+   */
   grade(session: Extract<ReviewStep, { kind: "session" }>, ease: number) {
     if (this.state.busy) return;
     this.setBusy(true);
     void (async () => {
       const taken = Date.now() - session.startedAt;
       try {
-        await Anki.grade(session.token, ease, taken);
-        // Whatever the provider answered, the card is off the deck it came from, so the counts
-        // Home's card and the picker share are read again — one read, joined with anything already
-        // in flight — and the card behind this page is right by the time the reader is back on it.
-        void loadAnkiDecks();
-        // Submitted: AnkiDroid took the answer, and the next read only serves cards that are
-        // actually due. NotFound/Ignored: the card is gone, or nothing was sent at all — the
-        // queue is read as it is either way. All three end this card, and busy stays set
-        // through the hand-off, so two taps cannot answer two.
-        this.nextCard(undefined, session.answered + 1, session.total);
+        const outcome = await Anki.grade(session.token, ease, taken);
+        this.trimHeld(outcome.flushedThrough);
+        // Ignored: nothing was taken, so the count stays where the session has got to.
+        let answered = this.progress.answered;
+        if (outcome.result === "held") {
+          this.held.push({
+            seq: outcome.seq,
+            card: session.card,
+            answered: session.answered,
+            total: session.total,
+          });
+          this.set({ canUndo: true });
+          this.armIdleFlush();
+          answered = session.answered + 1;
+        }
+        // Busy stays set through the hand-off, so two taps cannot rate two.
+        this.nextCard(undefined, answered, session.total);
       } catch (error) {
-        // The answer may have landed anyway, and the provider cannot undo one, so the only way
-        // on is a fresh read from the scheduler.
-        const { failure, detail } = failureOf(error);
+        // Nothing was written down, so the card is still unrated.
         this.set({
-          step: { kind: "failed", failure, detail, afterGrade: true },
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
         });
         this.setBusy(false);
       }
     })();
+  }
+
+  /** Discards the newest held rating and shows its card's question again. */
+  undo() {
+    const { step } = this.state;
+    if (this.state.busy || step.kind !== "session" || this.held.length === 0) return;
+    this.set({ busy: true, undoing: true });
+    this.collapseDetails();
+    void (async () => {
+      try {
+        const outcome = await Anki.undo();
+        this.trimHeld(outcome.flushedThrough);
+        if (outcome.kind === "nothing") {
+          this.forgetUndo();
+          this.set({ busy: false, undoing: false });
+          return;
+        }
+        const index = this.held.findIndex((entry) => entry.seq === outcome.seq);
+        const snapshot = this.held[index];
+        if (snapshot == null) {
+          // A flush answered first and took the mirror with it: the card is unrated again, so the
+          // queue hands it out.
+          this.forgetUndo();
+          this.set({ undoing: false });
+          this.nextCard(undefined, Math.max(0, step.answered - 1), step.total);
+          return;
+        }
+        this.held = this.held.slice(0, index);
+        this.progress = { answered: snapshot.answered, total: snapshot.total };
+        this.set({
+          busy: false,
+          undoing: false,
+          canUndo: this.held.length > 0,
+          step: {
+            kind: "session",
+            card: snapshot.card,
+            token: outcome.token,
+            buttonLabels: outcome.buttonLabels,
+            mediaFiles: outcome.mediaFiles,
+            startedAt: Date.now(),
+            revealed: false,
+            answered: snapshot.answered,
+            total: snapshot.total,
+          },
+        });
+        this.armIdleFlush();
+      } catch (error) {
+        this.set({
+          busy: false,
+          undoing: false,
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
+        });
+      }
+    })();
+  }
+
+  /** Drops the mirrored ratings that have left the buffer; true when any had. */
+  private trimHeld(flushedThrough: number): boolean {
+    const left = this.held.filter((entry) => entry.seq > flushedThrough);
+    if (left.length === this.held.length) return false;
+    this.held = left;
+    this.set({ canUndo: left.length > 0 });
+    return true;
+  }
+
+  /** Ends the chance to undo: the ratings left, if any, stay held by the bridge until sent. */
+  private forgetUndo() {
+    this.cancelIdleFlush();
+    this.held = [];
+    if (this.state.canUndo) this.set({ canUndo: false });
+  }
+
+  /** Sends every held rating. Rejects as the bridge does, the unsent ones staying held. */
+  private async sendHeld(): Promise<void> {
+    this.cancelIdleFlush();
+    try {
+      const { flushedThrough } = await Anki.flush();
+      this.trimHeld(flushedThrough);
+    } catch (error) {
+      this.trimHeld(heldInfoOf(error).flushedThrough);
+      throw error;
+    }
+    // The cards are off their decks now, so the counts Home's card and the picker share are read
+    // again.
+    void loadAnkiDecks();
+  }
+
+  private cancelIdleFlush() {
+    if (this.idleFlush != null) clearTimeout(this.idleFlush);
+    this.idleFlush = null;
+  }
+
+  /** Restarts the wait after which a reader who has stopped rating has their ratings sent. */
+  private armIdleFlush() {
+    this.cancelIdleFlush();
+    this.idleFlush = setTimeout(() => {
+      this.idleFlush = null;
+      void this.sendHeld().catch((error) => {
+        if (this.state.busy || this.state.step.kind !== "session") return;
+        this.set({
+          step: { kind: "failed", ...failureOf(error), unsent: heldInfoOf(error).unsent },
+        });
+      });
+    }, HELD_IDLE_FLUSH_MS);
   }
 
   /** Toggles the inline details: the open kanji closes them, another one swaps them, and the
@@ -2279,9 +2447,15 @@ class ReviewStore {
     this.set({ expandedKanji: null, expandedRadical: null });
   }
 
-  /** The app went to the background, so the time it spends there is not answer time. */
+  /**
+   * The app went to the background, or the page was left: the time away is not answer time, and the
+   * held ratings are sent now, while the process is still sure to be running.
+   */
   onPaused() {
-    if (this.state.step.kind === "session") this.pausedAt = Date.now();
+    const inSession = this.state.step.kind === "session";
+    if (inSession) this.pausedAt = Date.now();
+    // A failure keeps them held; coming back to the session tries again and says so.
+    if (inSession || this.held.length > 0) void this.sendHeld().catch(() => {});
   }
 
   /**
@@ -2333,7 +2507,8 @@ class ReviewStore {
     this.nextCard(
       { ...step, startedAt: step.startedAt + (away ?? 0) },
       step.answered,
-      step.total
+      step.total,
+      true
     );
   }
 
@@ -2346,11 +2521,14 @@ class ReviewStore {
    * `answered` and `total` are the session's own progress, carried across the hand-off: the deck's
    * due count when it started, and how many cards of it are done. A deck can hand back a card that
    * was rated Again, so the total is raised to meet the count rather than being left behind by it.
+   *
+   * `sendFirst` sends the held ratings before the queue is read.
    */
   private nextCard(
     keep?: Extract<ReviewStep, { kind: "session" }>,
     answered = 0,
-    total = 0
+    total = 0,
+    sendFirst = false
   ) {
     const deck = this.state.deck;
     if (deck == null) return;
@@ -2359,12 +2537,17 @@ class ReviewStore {
       answered + 1,
       deck.newCount + deck.learnCount + deck.reviewCount
     );
+    this.progress = { answered, total };
     this.setBusy(true);
     this.collapseDetails();
     void (async () => {
       try {
+        if (sendFirst) await this.sendHeld();
         const queue = await Anki.nextCard(deck.id);
+        // The bridge sends ratings itself when the queue has nothing else to offer.
+        if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
         if (queue.kind === "empty") {
+          this.forgetUndo();
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {
           const [card, preferences] = await Promise.all([
@@ -2392,9 +2575,10 @@ class ReviewStore {
           });
         }
       } catch (error) {
-        const { failure, detail } = failureOf(error);
+        const { unsent, flushedThrough } = heldInfoOf(error);
+        this.trimHeld(flushedThrough);
         this.set({
-          step: { kind: "failed", failure, detail, afterGrade: false },
+          step: { kind: "failed", ...failureOf(error), unsent },
         });
       } finally {
         this.setBusy(false);

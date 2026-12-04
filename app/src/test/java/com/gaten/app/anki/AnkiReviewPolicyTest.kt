@@ -190,45 +190,6 @@ class AnkiReviewPolicyTest {
     }
 
     @Test
-    fun theFirstDueCardOfTheQueueIsTheOneToShow() {
-        val now = 1_000_000L
-        val queued = listOf(
-            QueuedCard(type = 1, dueEpochSeconds = now + 600),
-            QueuedCard(type = 0, dueEpochSeconds = 5)
-        )
-
-        assertEquals(1, firstDueIndex(queued, now))
-    }
-
-    @Test
-    fun aDueLearningCardBehindOneStillWaitingIsShown() {
-        val now = 1_000_000L
-        val queued = listOf(
-            QueuedCard(type = 1, dueEpochSeconds = now + 600),
-            QueuedCard(type = 1, dueEpochSeconds = now + 60),
-            QueuedCard(type = 0, dueEpochSeconds = 5)
-        )
-
-        assertEquals(1, firstDueIndex(queued, now))
-    }
-
-    @Test
-    fun aQueueWithNothingDueYetHasNoCardToShow() {
-        val now = 1_000_000L
-        val queued = listOf(
-            QueuedCard(type = 1, dueEpochSeconds = now + 600),
-            QueuedCard(type = 1, dueEpochSeconds = now + 120)
-        )
-
-        assertNull(firstDueIndex(queued, now))
-    }
-
-    @Test
-    fun anEmptyQueueHasNoCardToShow() {
-        assertNull(firstDueIndex(emptyList(), 1_000_000))
-    }
-
-    @Test
     fun aRefusedCallIsReportedAsAMissingPermission() {
         assertEquals(AnkiReviewFailure.PERMISSION, reviewFailureOf(SecurityException("denied")))
     }
@@ -282,30 +243,22 @@ class AnkiReviewPolicyTest {
     @Test
     fun aTokenIsSpentWhenItIsTaken() {
         val gate = ReviewGate()
-        val token = gate.arm(deckId = 1, noteId = 5, ord = 0, buttonCount = 4)
+        val token = gate.arm(card())
 
-        assertEquals(ReviewGate.Armed(token, 1, 5, 0, 4), gate.take(token))
+        assertEquals(card(), gate.take(token))
         assertNull("a token answers one card once", gate.take(token))
-    }
-
-    @Test
-    fun aTokenRemembersTheDeckItWasReadFrom() {
-        val gate = ReviewGate()
-        val token = gate.arm(deckId = 42, noteId = 5, ord = 1, buttonCount = 3)
-
-        assertEquals(42L, gate.take(token)?.deckId)
     }
 
     @Test
     fun aTokenFromABeforeAnAgainReappearanceCannotAnswerTheNewCard() {
         val gate = ReviewGate()
-        val first = gate.arm(deckId = 1, noteId = 5, ord = 0, buttonCount = 4)
+        val first = gate.arm(card())
         // The same card is queued again: the screen holding the old token must not answer it.
-        val second = gate.arm(deckId = 1, noteId = 5, ord = 0, buttonCount = 4)
+        val second = gate.arm(card())
 
         assertNotEquals(first, second)
         assertNull(gate.take(first))
-        assertEquals(ReviewGate.Armed(second, 1, 5, 0, 4), gate.take(second))
+        assertEquals(card(), gate.take(second))
     }
 
     @Test
@@ -313,8 +266,17 @@ class AnkiReviewPolicyTest {
         val gate = ReviewGate()
         assertNull(gate.take(1))
 
-        val token = gate.arm(deckId = 1, noteId = 5, ord = 0, buttonCount = 4)
+        val token = gate.arm(card())
         gate.clear()
         assertNull(gate.take(token))
     }
+
+    private fun card() = ReviewGate.Card(
+        deckId = 1,
+        noteId = 5,
+        ord = 0,
+        buttonLabels = listOf("1m", "10m", "1d", "4d"),
+        mediaFiles = emptyList(),
+        schedule = QueuedCard(type = 0, dueEpochSeconds = 3)
+    )
 }

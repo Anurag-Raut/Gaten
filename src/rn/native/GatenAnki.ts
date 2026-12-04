@@ -22,18 +22,26 @@ export interface AnkiDeckResult {
   filtered: boolean;
 }
 
-/** What the queue answered: the next due card with its answer token, or nothing due. */
-export type NextCard =
-  | {
-      kind: "due";
-      /** The only thing grade() may answer with; spent by the first grade that reaches it. */
-      token: number;
-      noteId: number;
-      ord: number;
-      buttonLabels: string[];
-      mediaFiles: string[];
-    }
-  | { kind: "empty" };
+/**
+ * Ratings are held on the device before AnkiDroid is told, each under a growing number. Every answer
+ * about them says that those numbered up to `flushedThrough` have left the buffer.
+ */
+export interface HeldState {
+  flushedThrough: number;
+}
+
+/** The card a token answers, as the queue described it. */
+export interface ServedCard {
+  /** The only thing grade() may answer with; spent by the first grade that reaches it. */
+  token: number;
+  noteId: number;
+  ord: number;
+  buttonLabels: string[];
+  mediaFiles: string[];
+}
+
+/** What the queue answered: the next card to rate, or nothing due and nothing held. */
+export type NextCard = HeldState & (({ kind: "due" } & ServedCard) | { kind: "empty" });
 
 /** One card of the collection as AnkiDroid rendered it. */
 export interface AnkiCardResult {
@@ -53,8 +61,12 @@ export interface AnkiCardResult {
   typedAnswer: boolean;
 }
 
-/** What answering a card did. */
-export type GradeResult = "submitted" | "notFound" | "ignored";
+/** What rating a card did: held under `seq`, or nothing (a stale screen or a second tap). */
+export type GradeResult = HeldState & ({ result: "held"; seq: number } | { result: "ignored" });
+
+/** What undo did: the newest held rating discarded and its card armed again, or nothing to undo. */
+export type UndoResult = HeldState &
+  (({ kind: "undone"; seq: number } & ServedCard) | { kind: "nothing" });
 
 /** One note a removal would delete. */
 export interface RemovableNote {
@@ -108,6 +120,8 @@ interface GatenAnkiNative {
   nextCard(deckId: number): Promise<NextCard>;
   card(noteId: number, ord: number): Promise<AnkiCardResult>;
   grade(token: number, ease: number, timeTakenMs: number): Promise<GradeResult>;
+  undo(): Promise<UndoResult>;
+  flush(): Promise<HeldState>;
   collection(): Promise<AnkiCollectionResult>;
   modelFields(modelId: number): Promise<string[]>;
   addNote(card: { expression: string; reading: string; meaning: string }): Promise<
@@ -162,7 +176,10 @@ export function counts(queries: string[]): Promise<Array<number | null>> {
   return GatenAnki.counts(queries);
 }
 
-/** The card AnkiDroid has queued for the deck, or nothing due. */
+/**
+ * The next card to rate in the deck, or nothing due. May send held ratings first; a rejection's
+ * `userInfo` then says how many are still `unsent`.
+ */
 export function nextCard(deckId: number): Promise<NextCard> {
   return GatenAnki.nextCard(deckId);
 }
@@ -173,8 +190,8 @@ export function card(noteId: number, ord: number): Promise<AnkiCardResult> {
 }
 
 /**
- * Answers the card the token was issued for with `ease` (1..the card's own button count), after
- * `timeTakenMs` spent on it. `ignored` means nothing was sent — a stale screen or a second tap.
+ * Holds a rating of the card the token was issued for: `ease` (1..the card's own button count), after
+ * `timeTakenMs` spent on it. Nothing is sent to AnkiDroid until a flush.
  */
 export function grade(
   token: number,
@@ -182,6 +199,16 @@ export function grade(
   timeTakenMs: number
 ): Promise<GradeResult> {
   return GatenAnki.grade(token, ease, timeTakenMs);
+}
+
+/** Discards the newest held rating. */
+export function undo(): Promise<UndoResult> {
+  return GatenAnki.undo();
+}
+
+/** Sends every held rating, oldest first; a rejection leaves the unsent ones held. */
+export function flush(): Promise<HeldState> {
+  return GatenAnki.flush();
 }
 
 /** Every deck name and standard note type the collection offers. */

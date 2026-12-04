@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
@@ -26,6 +27,7 @@ import com.gaten.app.anki.AnkiDeck
 import com.gaten.app.anki.AnkiDecks
 import com.gaten.app.anki.AnkiExporter
 import com.gaten.app.anki.AnkiField
+import com.gaten.app.anki.AnkiFlush
 import com.gaten.app.anki.AnkiGrade
 import com.gaten.app.anki.AnkiPreferences
 import com.gaten.app.anki.AddResult
@@ -36,6 +38,7 @@ import com.gaten.app.anki.AnkiReviewFailure
 import com.gaten.app.anki.AnkiSettings
 import com.gaten.app.anki.AnkiStats
 import com.gaten.app.anki.AnkiStatus
+import com.gaten.app.anki.AnkiUndo
 import com.gaten.app.anki.RemovalPlan
 import com.gaten.app.anki.RemoveResult
 import com.gaten.app.dict.DictEntry
@@ -53,23 +56,38 @@ import kotlinx.coroutines.launch
  * (NOT_INSTALLED, PERMISSION, NOT_SET_UP, NOT_FOUND, PROVIDER, MALFORMED) with the wrapped detail
  * as the message, and a failed add carries its localised message under `E_ANKI_ADD`.
  *
- * The queue is read the way the ViewModel reads it: [nextCard] answers the card AnkiDroid has
- * scheduled (with the answer token only it accepts), [card] renders it, and [grade] sends the
- * answer for that token — a token is spent by the first grade that reaches it, so a stale screen
- * gets `ignored` rather than an error.
+ * [nextCard] answers the next card to rate (with the answer token only it accepts), [card] renders
+ * it, and [grade] holds a rating for that token — a token is spent by the first grade that reaches
+ * it, so a stale screen gets `ignored` rather than an error. Held ratings are sent by [flush] (and by
+ * [nextCard] when it has to), and until then [undo] takes the newest one back. Every answer carries
+ * `flushedThrough`: ratings numbered up to it have left the buffer.
  */
 class GatenAnkiModule(
     reactContext: com.facebook.react.bridge.ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactContext) {
     private val scope = bridgeScope()
 
+    /** The safety net under the screen's own flushes: the app leaving the foreground sends. */
+    private val lifecycle = object : LifecycleEventListener {
+        override fun onHostResume() = Unit
+
+        override fun onHostPause() = AnkiReview.flushInBackground(reactApplicationContext)
+
+        override fun onHostDestroy() = AnkiReview.flushInBackground(reactApplicationContext)
+    }
+
     init {
         GatenBridgeEmitter.attach(reactContext)
+        reactContext.addLifecycleEventListener(lifecycle)
+        // Ratings an earlier process was killed before sending go out as soon as the app is up.
+        AnkiReview.flushInBackground(reactContext)
     }
 
     override fun getName(): String = NAME
 
     override fun invalidate() {
+        reactApplicationContext.removeLifecycleEventListener(lifecycle)
+        AnkiReview.flushInBackground(reactApplicationContext)
         scope.cancel()
     }
 
@@ -186,7 +204,7 @@ class GatenAnkiModule(
     }
 
     /**
-     * The card AnkiDroid has queued for [deckId].
+     * The next card to rate in [deckId].
      *
      * Resolves `{ kind: "due", token, noteId, ord, buttonLabels, mediaFiles }` — the token is the
      * only thing [grade] may answer with — or `{ kind: "empty" }` when nothing is due. Anything
@@ -205,14 +223,20 @@ class GatenAnkiModule(
                             putInt("ord", queue.ord)
                             putArray("buttonLabels", queue.buttonLabels.toJsArray())
                             putArray("mediaFiles", queue.mediaFiles.toJsArray())
+                            putDouble("flushedThrough", queue.flushedThrough.toDouble())
                         }
                     )
 
                     is AnkiQueue.Empty -> promise.resolve(
-                        Arguments.createMap().apply { putString("kind", "empty") }
+                        Arguments.createMap().apply {
+                            putString("kind", "empty")
+                            putDouble("flushedThrough", queue.flushedThrough.toDouble())
+                        }
                     )
 
-                    is AnkiQueue.Failed -> rejectFailure(promise, queue.failure, queue.detail)
+                    is AnkiQueue.Failed -> rejectHeld(
+                        promise, queue.failure, queue.detail, queue.unsent, queue.flushedThrough
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -243,12 +267,11 @@ class GatenAnkiModule(
     }
 
     /**
-     * Answers the card [token] was issued for with [ease] (1..the card's own button count), after
-     * [timeTakenMs] spent on it.
+     * Holds a rating of the card [token] was issued for: [ease] (1..the card's own button count),
+     * after [timeTakenMs] spent on it. Nothing is sent to AnkiDroid yet.
      *
-     * Resolves `submitted` (acknowledged — the card may still come back), `notFound` (the card is
-     * gone) or `ignored` (nothing was sent: a stale screen or a second tap, not an error to
-     * report). A refusal rejects with the grade's own failure.
+     * Resolves `{ result: "held", seq, flushedThrough }`, or `{ result: "ignored", flushedThrough }`
+     * for a stale screen or a second tap. Rejects when the rating could not be written down.
      */
     @ReactMethod
     fun grade(token: Double, ease: Int, timeTakenMs: Double, promise: Promise) {
@@ -262,9 +285,21 @@ class GatenAnkiModule(
                         timeTakenMs.toLong()
                     )
                 ) {
-                    is AnkiGrade.Submitted -> promise.resolve("submitted")
-                    is AnkiGrade.NotFound -> promise.resolve("notFound")
-                    is AnkiGrade.Ignored -> promise.resolve("ignored")
+                    is AnkiGrade.Held -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("result", "held")
+                            putDouble("seq", result.seq.toDouble())
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiGrade.Ignored -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("result", "ignored")
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
                     is AnkiGrade.Failed -> rejectFailure(promise, result.failure, result.detail)
                 }
             } catch (e: CancellationException) {
@@ -273,6 +308,90 @@ class GatenAnkiModule(
                 promise.reject(CODE_PROVIDER, e.message ?: "Anki failed", e)
             }
         }
+    }
+
+    /**
+     * Takes the newest held rating back. Resolves `{ kind: "undone", seq, token, noteId, ord,
+     * buttonLabels, mediaFiles, flushedThrough }`, or `{ kind: "nothing", flushedThrough }`.
+     */
+    @ReactMethod
+    fun undo(promise: Promise) {
+        scope.launch {
+            try {
+                when (val result = AnkiReview.undo(reactApplicationContext)) {
+                    is AnkiUndo.Undone -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("kind", "undone")
+                            putDouble("seq", result.seq.toDouble())
+                            putDouble("token", result.token.toDouble())
+                            putDouble("noteId", result.noteId.toDouble())
+                            putInt("ord", result.ord)
+                            putArray("buttonLabels", result.buttonLabels.toJsArray())
+                            putArray("mediaFiles", result.mediaFiles.toJsArray())
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiUndo.Nothing -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("kind", "nothing")
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiUndo.Failed -> rejectFailure(promise, result.failure, result.detail)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_PROVIDER, e.message ?: "Anki failed", e)
+            }
+        }
+    }
+
+    /**
+     * Sends every held rating, oldest first. Resolves `{ flushedThrough }`; rejects with the failure
+     * and `userInfo { unsent, flushedThrough }`, the unsent ratings staying held.
+     */
+    @ReactMethod
+    fun flush(promise: Promise) {
+        scope.launch {
+            try {
+                when (val result = AnkiReview.flush(reactApplicationContext)) {
+                    is AnkiFlush.Flushed -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiFlush.Failed -> rejectHeld(
+                        promise, result.failure, result.detail, result.unsent, result.flushedThrough
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_PROVIDER, e.message ?: "Anki failed", e)
+            }
+        }
+    }
+
+    /** [rejectFailure], saying how many ratings are still held. */
+    private fun rejectHeld(
+        promise: Promise,
+        failure: AnkiReviewFailure,
+        detail: String?,
+        unsent: Int,
+        flushedThrough: Long
+    ) {
+        promise.reject(
+            "ANKI_${failure.name}",
+            detail ?: failure.name,
+            Arguments.createMap().apply {
+                putInt("unsent", unsent)
+                putDouble("flushedThrough", flushedThrough.toDouble())
+            }
+        )
     }
 
     /**

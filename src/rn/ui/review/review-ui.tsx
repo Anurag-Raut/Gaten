@@ -276,10 +276,13 @@ export function SourceRow({
 export function SubHeader({
   title,
   right,
+  action,
   onBack,
 }: {
   title: string;
   right?: string | null;
+  /** A control sitting just before the count. */
+  action?: React.ReactNode;
   onBack: () => void;
 }) {
   const {colors} = useTheme();
@@ -288,13 +291,35 @@ export function SubHeader({
       title={title}
       onBack={onBack}
       trailing={
-        right != null ? (
-          <Text numberOfLines={1} style={[styles.subHeaderRight, {color: colors.onSurfaceVariant}]}>
-            {right}
-          </Text>
+        action != null || right != null ? (
+          <>
+            {action}
+            {right != null && (
+              <Text numberOfLines={1} style={[styles.subHeaderRight, {color: colors.onSurfaceVariant}]}>
+                {right}
+              </Text>
+            )}
+          </>
         ) : undefined
       }
     />
+  );
+}
+
+/** The Anki session's way back one rating: a 48 dp header icon, greyed when nothing is held. */
+export function UndoButton({disabled, onPress}: {disabled: boolean; onPress: () => void}) {
+  const {colors} = useTheme();
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel="Undo last rating"
+      accessibilityState={{disabled}}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.headerAction}
+    >
+      <Icon name="undo" size={24} color={disabled ? colors.onDisabled : colors.iconSecondary} />
+    </PressableScale>
   );
 }
 
@@ -1015,6 +1040,7 @@ const styles = StyleSheet.create({
   // The review's own count/state on the shared app bar's trailing edge, in the flow's quiet tone. It
   // shrinks and ellipsizes rather than pushing the title off at a large font or a long count.
   subHeaderRight: {...typeScale.micro, flexShrink: 1},
+  headerAction: {width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center"},
   progressArea: {marginTop: 2},
   progressTrack: {height: 2, width: "100%", overflow: "hidden"},
   progressFill: {height: 2},

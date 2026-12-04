@@ -420,6 +420,8 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   const anki = new Proxy(ankiOverrides, {get: (target, name) => {
     if (name in target) return target[name];
     if (name === 'status') return async () => 'ready';
+    // Entering or leaving the Anki flow sends held ratings; most cases hold none.
+    if (name === 'flush') return async () => ({flushedThrough: 0});
     return async () => { throw new Error(`Unexpected Anki call: ${String(name)}`); };
   }});
   // The stores the flow reads its numbers through, loaded for real over the same mocked bridges: the
@@ -1099,32 +1101,37 @@ async function openAnkiPicker(studyDeckIds) {
 async function finishSingleAnkiCard(gradeResult) {
   let visibleDeck = deck(7);
   let queueReads = 0;
+  let held = false;
   const store = mockStore({}, {
     status: async () => 'ready',
     decks: async () => [visibleDeck],
     getConfiguredDeckName: async () => 'Deck 7',
     getStudyDeckIds: async () => null,
-    nextCard: async () => ++queueReads === 1
-      ? {kind: 'due', noteId: 71, ord: 0, token: 1, buttonLabels: ['Again', 'Good'], mediaFiles: []}
-      : {kind: 'empty'},
+    nextCard: async () => {
+      if (++queueReads === 1) {
+        return {kind: 'due', noteId: 71, ord: 0, token: 1, buttonLabels: ['Again', 'Good'],
+          mediaFiles: [], flushedThrough: 0};
+      }
+      // The batch is exhausted, so the bridge sends what it holds, and AnkiDroid takes the card off
+      // the deck it came from.
+      if (held) visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
+      return {kind: 'empty', flushedThrough: held ? 1 : 0};
+    },
     card: async () => ({
       noteId: 71, modelId: 1, ord: 0, deckName: 'Deck 7', question: 'Q', answer: 'A', css: '',
       fieldNames: [], fields: [], typedAnswer: false,
     }),
     getPreferences: async () => null,
-    // AnkiDroid's own answer: a submitted grade takes the card off the deck it came from.
     grade: async () => {
-      if (gradeResult === 'submitted') {
-        visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
-      }
-      return gradeResult;
+      held = gradeResult === 'held';
+      return held ? {result: 'held', seq: 1, flushedThrough: 0} : {result: 'ignored', flushedThrough: 0};
     },
   });
   store.openAnki();
   await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'Anki deck picker');
   store.startDeck(deck(7));
   await until(() => store.getState().step.kind === 'session' && !store.getState().busy, 'Anki card');
-  store.grade(store.getState().step, 3);
+  store.grade(store.getState().step, 2);
   await until(() => store.getState().step.kind === 'done' && !store.getState().busy, 'empty Anki queue');
   return {store, setVisibleDeck: (value) => { visibleDeck = value; }};
 }
@@ -1203,8 +1210,8 @@ test('resuming while the Anki picker is open refreshes its deck list', async () 
   assert.equal(store.getState().step.decks.length, 2);
 });
 
-test('a fresh Anki deck read replaces its rows after a submitted grade', async () => {
-  const {store, setVisibleDeck} = await finishSingleAnkiCard('submitted');
+test('a fresh Anki deck read replaces its rows after a sent rating', async () => {
+  const {store, setVisibleDeck} = await finishSingleAnkiCard('held');
   store.openDecks();
   await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'empty Anki deck');
   assert.equal(store.getState().step.decks[0].newCount, 0);
@@ -1215,13 +1222,11 @@ test('a fresh Anki deck read replaces its rows after a submitted grade', async (
   assert.equal(store.getState().step.decks[0].newCount, 7);
 });
 
-test('ignored or missing Anki grades leave the freshly read deck counts unchanged', async () => {
-  for (const gradeResult of ['ignored', 'notFound']) {
-    const {store} = await finishSingleAnkiCard(gradeResult);
-    store.openDecks();
-    await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, `${gradeResult} Anki result`);
-    assert.equal(store.getState().step.decks[0].newCount, 7);
-  }
+test('an ignored Anki rating leaves the freshly read deck counts unchanged', async () => {
+  const {store} = await finishSingleAnkiCard('ignored');
+  store.openDecks();
+  await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'ignored Anki result');
+  assert.equal(store.getState().step.decks[0].newCount, 7);
 });
 
 test('changing study decks preserves an included Anki session and clears an excluded one', async () => {
