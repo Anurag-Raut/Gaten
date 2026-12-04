@@ -33,6 +33,11 @@ const {
   splitParentheticals,
   MEANING_PREVIEW_SENSES,
   MEANING_COLLAPSE_ABOVE,
+  ALTERNATE_PREVIEW,
+  hiddenSenseCount,
+  hiddenAlternateCount,
+  sensesCaption,
+  expandToggleLabel,
 } = loadTypeScript('src/rn/ui/search/meaningList.ts');
 
 /** A run as the tests state it: the text, and whether it is a note. */
@@ -163,4 +168,34 @@ test('a whole sense splits into lines that each split into runs', () => {
     'to go to and from (a place), to go back and forth between, to run between (e.g. bus, train, etc.), to ply between',
   );
   assert.deepEqual(splitParentheticals(first), [plain('to go to and from '), note('(a place)')]);
+});
+
+test('the caption is singular for one sense or none, plural for several', () => {
+  assert.equal(sensesCaption(0), 'Meaning');
+  assert.equal(sensesCaption(1), 'Meaning');
+  assert.equal(sensesCaption(2), 'Meanings');
+  assert.equal(sensesCaption(9), 'Meanings');
+});
+
+test('senses collapse only above four, to three', () => {
+  assert.equal(hiddenSenseCount(0), 0);
+  assert.equal(hiddenSenseCount(MEANING_COLLAPSE_ABOVE), 0);
+  assert.equal(hiddenSenseCount(5), 5 - MEANING_PREVIEW_SENSES);
+  assert.equal(hiddenSenseCount(12), 9);
+});
+
+test('alternatives collapse only above five, to five', () => {
+  assert.equal(ALTERNATE_PREVIEW, 5);
+  assert.equal(hiddenAlternateCount(0), 0);
+  assert.equal(hiddenAlternateCount(5), 0);
+  assert.equal(hiddenAlternateCount(6), 1);
+  assert.equal(hiddenAlternateCount(11), 6);
+});
+
+test('every expand toggle words itself the same way', () => {
+  assert.equal(expandToggleLabel(false, 4), 'Show 4 more');
+  assert.equal(expandToggleLabel(true, 4), 'Show fewer');
+  assert.equal(expandToggleLabel(false, 4, ['meaning', 'meanings']), 'Show 4 more meanings');
+  assert.equal(expandToggleLabel(false, 1, ['story', 'stories']), 'Show 1 more story');
+  assert.equal(expandToggleLabel(true, 1, ['story', 'stories']), 'Show fewer stories');
 });

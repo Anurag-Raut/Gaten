@@ -6,46 +6,69 @@
 
 /**
  * The shared text language of a reference page: a titled section, the accent-coloured value it states, the
- * prose that explains it, an example sentence, and the two shapes a related item takes — a tile for
- * a component and a word for the vocabulary an ideograph appears in.
+ * prose that explains it, a gloss with its notes dimmed, the bulleted rows under a value, and the two
+ * shapes a related item takes — a tile for a component and a word for the vocabulary an ideograph
+ * appears in. Example sentences live beside it in `ReferenceExamples`.
  *
  * The lesson page's teaching card is the approved reference this copies, so the WaniKani and RTK
- * panels, the lesson and the Anki answer all state a meaning the same way. The roles come from
+ * panels, the lesson, the Anki answer and the word page all state a meaning the same way. The roles come from
  * `typeScale`, never from numbers here.
  */
 import React from "react";
 import { StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { PressableScale } from "../PressableScale";
+import { splitParentheticals } from "../search/meaningList";
 import { useTheme } from "../theme";
 import { parseMnemonic, type MnemonicKind } from "./mnemonic-markup";
 import { KANJI_LETTERING, shape, spacing, typeScale } from "../tokens";
 
+/**
+ * The top gap of a page's first section. The page's own padding is already above it, so the full
+ * between-sections gap would stack a second one on top.
+ */
+export const FIRST_SECTION_GAP = spacing.s;
+
 /** A titled block: the caption and whatever it introduces, spaced from what is above it. */
 export function ReferenceSection({
   title,
+  trailing,
   children,
   topGap = spacing.xl,
 }: {
   title: string;
+  /** Sits at the far end of the caption's line: a count of what the section lists. */
+  trailing?: React.ReactNode;
   children: React.ReactNode;
   topGap?: number;
 }) {
   const { colors } = useTheme();
   return (
     <View style={{ marginTop: topGap }}>
-      <Text
-        accessibilityRole="header"
-        style={[
-          typeScale.labelMedium,
-          { color: colors.onSurfaceVariant, marginBottom: spacing.s },
-        ]}
-      >
-        {title}
-      </Text>
+      <View style={sectionStyles.heading}>
+        <Text
+          accessibilityRole="header"
+          style={[typeScale.labelMedium, { color: colors.onSurfaceVariant }]}
+        >
+          {title}
+        </Text>
+        {trailing}
+      </View>
       {children}
     </View>
   );
 }
+
+const sectionStyles = StyleSheet.create({
+  // Wraps rather than clips: at a large font scale the trailing count takes its own line.
+  heading: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    columnGap: spacing.s,
+    marginBottom: spacing.s,
+  },
+});
 
 /** The value a section states — a meaning or a reading — in the reader's accent colour, as every surface does. */
 export function ReferenceValue({
@@ -62,6 +85,84 @@ export function ReferenceValue({
     </Text>
   );
 }
+
+/** A reading as the value of its section, with whatever plays or qualifies it beside it. */
+export function ReferenceReading({
+  readings,
+  children,
+}: {
+  readings: readonly string[];
+  children?: React.ReactNode;
+}) {
+  return (
+    <View style={readingStyles.row}>
+      <ReferenceValue style={readingStyles.value}>{readings.join("・")}</ReferenceValue>
+      {children}
+    </View>
+  );
+}
+
+const readingStyles = StyleSheet.create({
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.s },
+  value: { flexShrink: 1 },
+});
+
+/**
+ * One gloss as spans: its plain text, and each parenthetical note dimmed and taken back to the body
+ * weight in place — "To go to and from" keeps the ink around it, "(a place)" turns quiet. Place it
+ * inside the Text that states the gloss.
+ */
+export function GlossText({ children }: { children: string }) {
+  const { colors } = useTheme();
+  return (
+    <>
+      {splitParentheticals(children).map((run, index) =>
+        run.note ? (
+          <Text
+            key={index}
+            style={{ color: colors.onSurfaceVariant, fontWeight: typeScale.bodyMedium.fontWeight }}
+          >
+            {run.text}
+          </Text>
+        ) : (
+          run.text
+        ),
+      )}
+    </>
+  );
+}
+
+/** The alternatives under a value, one bulleted row each. */
+export function ReferenceBulletList({ children }: { children: React.ReactNode }) {
+  return <View style={bulletStyles.list}>{children}</View>;
+}
+
+/** An alternative and its dot, the dot centred on the first line of the text rather than the block. */
+export function ReferenceBulletRow({ children }: { children: React.ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <View style={bulletStyles.row}>
+      <View style={[bulletStyles.dot, { backgroundColor: `${colors.primary}80` }]} />
+      <Text style={[typeScale.bodyMedium, bulletStyles.text, { color: colors.onSurface }]}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+const BULLET_SIZE = 5;
+
+const bulletStyles = StyleSheet.create({
+  list: { marginTop: spacing.s },
+  row: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 3 },
+  dot: {
+    width: BULLET_SIZE,
+    height: BULLET_SIZE,
+    borderRadius: BULLET_SIZE,
+    marginTop: (typeScale.bodyMedium.lineHeight - BULLET_SIZE) / 2,
+  },
+  text: { flex: 1, minWidth: 0 },
+});
 
 /**
  * WaniKani's highlight colours, as its own site shows them: radicals blue, kanji pink, vocabulary
@@ -162,30 +263,9 @@ export function ReferenceBody({
   );
 }
 
-/** One example sentence: the Japanese, then its English under it. */
-export function ReferenceExample({
-  japanese,
-  english,
-}: {
-  japanese: string;
-  english: string;
-}) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ marginTop: spacing.m }}>
-      <Text style={[typeScale.bodyMedium, { color: colors.onSurface }]}>
-        {japanese}
-      </Text>
-      <Text
-        style={[
-          typeScale.bodySmall,
-          { color: colors.onSurfaceVariant, marginTop: 2 },
-        ]}
-      >
-        {english}
-      </Text>
-    </View>
-  );
+/** The wrapping row a set of tiles sits in. */
+export function ReferenceTileGroup({ children }: { children: React.ReactNode }) {
+  return <View style={tileStyles.group}>{children}</View>;
 }
 
 export function ReferenceTile({
@@ -271,6 +351,7 @@ export function ReferenceTile({
 }
 
 const tileStyles = StyleSheet.create({
+  group: { flexDirection: "row", flexWrap: "wrap", gap: spacing.s },
   tile: {
     minHeight: 48,
     maxWidth: "100%",

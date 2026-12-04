@@ -45,11 +45,10 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {Collapsible, DisclosureChevron} from "./Collapsible";
 import * as Anki from "../native/GatenAnki";
 import {downloadAnkiDroid} from "./anki/anki-actions";
-import * as GatenDict from "../native/GatenDict";
 import * as GatenWaniKani from "../native/GatenWaniKani";
 import * as GatenHaptics from "../native/GatenHaptics";
 import {GatenCardWebView} from "../native/GatenCardWebView";
-import {distinctIdeographs, Icon, KanjiStrip} from "./components";
+import {distinctIdeographs, Icon} from "./components";
 import {PressableScale} from "./PressableScale";
 import {CONTENT_COLUMN, APP_FONT, contentInsetFor, spacing, typeScale} from "./tokens";
 import {useTheme, type Theme} from "./theme";
@@ -62,10 +61,16 @@ import {
 } from "./review/provider-setup-help";
 import {WaniKaniPanel} from "./wanikani/WaniKaniPanel";
 import {RtkKanjiPanel} from "./rtk/RtkKanjiPanel";
-import {ReferenceSection} from "./reference/ReferenceText";
-import {ReferenceMeanings} from "./reference/ReferenceMeanings";
-import {splitAnkiMeanings} from "./reference/anki-senses";
-import {kanjiReferenceLabel, useKanjiReferenceSource} from "./kanjiReference";
+import {KanjiPillList} from "./reference/KanjiPillList";
+import {MeaningSection} from "./reference/ReferenceSenses";
+import {
+  ExampleSentencesBody,
+  ReferenceExampleList,
+  useExampleSentences,
+} from "./reference/ReferenceExamples";
+import {splitAnkiSenses} from "./reference/anki-senses";
+import {senseLines} from "./search/meaningList";
+import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "./kanjiReference";
 import {
   shouldConfirmLeaving,
   stepDepth,
@@ -85,7 +90,6 @@ import {WaniKaniReview} from "./review/WaniKaniReview";
 import {
   ActionFooter,
   BusyRow,
-  LoadingLine,
   FilledAction,
   ProgressLine,
   RatingBar,
@@ -675,41 +679,27 @@ function AnkiSession({
     : null;
   const [expandedExamples, setExpandedExamples] = useState<{token: number; expanded: boolean} | null>(null);
   const examplesExpanded = expandedExamples?.token === session.token && expandedExamples.expanded;
-  const [exampleState, setExampleState] = useState<{
-    token: number;
-    examples: GatenDict.SentenceExample[] | null;
-  } | null>(null);
+  const showExamples = session.revealed && (exampleTerm != null || storedSentence != null);
 
+  // The kanji of the word, in first-occurrence order: from the expression when the card's fields are
+  // known, and from every field of an arbitrary template. The pills are drawn after the reveal only,
+  // so a tap can never reveal part of the answer.
+  const kanji = useMemo(
+    () => distinctIdeographs(card.answerFields?.expression ?? card.fields.join("\n")),
+    [card.answerFields, card.fields]
+  );
+  // WaniKani's pills only have somewhere to go while a token is stored; read again on each card and
+  // when the reader comes back to this page, which covers connecting in Settings.
+  const [wanikaniConfigured, setWanikaniConfigured] = useState(false);
   useEffect(() => {
-    if (exampleTerm == null || exampleTerm === "") return;
     let cancelled = false;
-    setExampleState({token: session.token, examples: null});
-    void GatenDict.lookupExamples(exampleTerm)
-      .then((examples) => {
-        if (!cancelled) setExampleState({token: session.token, examples});
-      })
-      .catch(() => {
-        if (!cancelled) setExampleState({token: session.token, examples: []});
-      });
+    void GatenWaniKani.isConfigured().then((configured) => {
+      if (!cancelled) setWanikaniConfigured(configured);
+    });
     return () => {
       cancelled = true;
     };
-  }, [exampleTerm, session.token]);
-  const corpusExamples = exampleState?.token === session.token ? exampleState.examples : null;
-  const showExamples = session.revealed && (exampleTerm != null || storedSentence != null);
-
-  // The kanji the note's own fields hold, in first-occurrence order across all of them. The
-  // strip is drawn after the reveal only, so a tap can never reveal part of the answer.
-  const kanji = useMemo(() => {
-    const seen = new Set<string>();
-    return card.fields
-      .flatMap((field) => distinctIdeographs(field))
-      .filter((character) => {
-        if (seen.has(character)) return false;
-        seen.add(character);
-        return true;
-      });
-  }, [card.fields]);
+  }, [session.token, referenceReload]);
 
   // The rating just sent, from the card it was sent for on: a new card starts with nothing
   // flashing, and the sweep is half FLASH_MS fading in and half fading out.
@@ -809,7 +799,8 @@ function AnkiSession({
             through. The box is only there for the flash to sit over. */}
         <View style={styles.cardBox}>
           {session.revealed && card.answerFields != null ? (
-            <StructuredAnkiAnswer theme={theme} fields={card.answerFields} />
+            // Keyed per card so the next one starts with its meanings collapsed.
+            <StructuredAnkiAnswer key={session.token} theme={theme} fields={card.answerFields} />
           ) : (
             <CardHtml theme={theme} card={card} revealed={session.revealed} />
           )}
@@ -827,31 +818,31 @@ function AnkiSession({
 
         {showExamples && (
           <ExampleSentences
+            key={session.token}
             theme={theme}
-            examples={corpusExamples}
+            term={exampleTerm}
             storedSentence={storedSentence}
             expanded={Boolean(examplesExpanded)}
             onToggle={() => setExpandedExamples({token: session.token, expanded: !examplesExpanded})}
           />
         )}
 
-        {/* Answer side only: before the reveal there is no strip to tap. */}
-        {session.revealed && (
+        {/* Answer side only: before the reveal there is no strip to tap. A word with no kanji has
+            no section, and neither does WaniKani without an account to answer it. */}
+        {session.revealed && kanji.length > 0 && showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <View
-            style={[styles.waniKaniSection, {borderTopColor: colors.outlineVariant}]}
+            style={styles.waniKaniSection}
             onLayout={(e) => {
               stripY.current = e.nativeEvent.layout.y;
             }}
           >
-            <Text style={[typeScale.titleSmall, styles.waniKaniTitle, {color: colors.onSurface}]}>
+            <Text
+              accessibilityRole="header"
+              style={[typeScale.titleSmall, styles.waniKaniTitle, {color: colors.onSurface}]}
+            >
               {kanjiReferenceLabel(kanjiReference)}
             </Text>
-            <KanjiStrip
-              characters={kanji}
-              selected={expandedKanji}
-              onKanji={onKanji}
-              label={null}
-            />
+            <KanjiPillList characters={kanji} selected={expandedKanji} onSelect={onKanji} />
             {/* The details open by growing to their own height and closing by collapsing it, with
                 the page inside fading in: the strip above is what was tapped, so nothing here
                 moves sideways under it. */}
@@ -1131,28 +1122,31 @@ function stripMediaTags(html: string): string {
 }
 
 /**
- * The example sentences the note itself carries, shown as quiet rows behind one accessible
- * disclosure. It reads straight from the note, so it never needs a connection.
+ * The word's example sentences behind one accessible disclosure, so the answer stays short until
+ * they are asked for. The corpus is the source; the note's own sentence stands in while the corpus
+ * is being read, when it has nothing for the word, and when it cannot be read. Both are on the
+ * device, so this never needs a connection.
  */
 function ExampleSentences({
   theme,
-  examples,
+  term,
   storedSentence,
   expanded,
   onToggle,
 }: {
   theme: Theme;
-  examples: GatenDict.SentenceExample[] | null;
+  term: string | null;
   storedSentence: string | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
   const {colors} = theme;
-  const corpus = examples ?? [];
-  const loading = examples === null && storedSentence == null;
-  // The note's own sentence is the fallback for a word the corpus does not carry.
-  const noteLines = corpus.length === 0 && storedSentence != null
-    ? displayAnkiField(storedSentence).split("\n").map((line) => line.trim()).filter((line) => line !== "")
+  const {examples, failed} = useExampleSentences(term);
+  const noteLines = (examples == null || examples.length === 0) && storedSentence != null
+    ? displayAnkiField(storedSentence)
+        .split("\n")
+        .map((line) => ({japanese: line.trim()}))
+        .filter((line) => line.japanese !== "")
     : [];
 
   return (
@@ -1169,26 +1163,14 @@ function ExampleSentences({
       </PressableScale>
       <Collapsible expanded={expanded}>
         <View>
-          {loading && (
-            <LoadingLine text="Finding examples" style={styles.exampleState} />
-          )}
-          {corpus.map((example, index) => (
-            <View key={index} style={[styles.exampleRow, {borderBottomColor: colors.outlineVariant}]}>
-              <Text style={[typeScale.bodyLarge, {color: colors.onSurface}]}>{example.japanese}</Text>
-              <Text style={[typeScale.bodySmall, styles.exampleEnglish, {color: colors.onSurfaceVariant}]}>
-                {example.english}
-              </Text>
-            </View>
-          ))}
-          {noteLines.map((line, index) => (
-            <View key={index} style={[styles.exampleRow, {borderBottomColor: colors.outlineVariant}]}>
-              <Text style={[typeScale.bodyLarge, {color: colors.onSurface}]}>{line}</Text>
-            </View>
-          ))}
-          {!loading && corpus.length === 0 && noteLines.length === 0 && (
-            <Text style={[typeScale.bodySmall, styles.exampleState, {color: colors.onSurfaceVariant}]}>
-              No example sentences found for this word.
-            </Text>
+          {noteLines.length > 0 ? (
+            <ReferenceExampleList examples={noteLines} />
+          ) : (
+            <ExampleSentencesBody
+              examples={examples}
+              failed={failed}
+              failedMessage="Could not read example sentences."
+            />
           )}
         </View>
       </Collapsible>
@@ -1205,38 +1187,41 @@ function StructuredAnkiAnswer({
 }) {
   const {colors} = theme;
   const [glossHtml, posHtml] = fields.meaning.split(/<br\s*\/?><small>/i, 2);
-  const partOfSpeech = posHtml?.replace(/<\/small>.*$/i, "") ?? "";
-  const glossText = displayAnkiField(glossHtml ?? "");
-  const meanings = splitAnkiMeanings(glossText);
-  const collapsible = meanings.length > 6;
+  const partOfSpeech = displayAnkiField(posHtml?.replace(/<\/small>.*$/i, "") ?? "");
+  const senses = splitAnkiSenses(displayAnkiField(glossHtml ?? ""));
+  const expression = displayAnkiField(fields.expression);
+  const reading = displayAnkiField(fields.reading);
+  // A kana word's reading is the word itself, which is not said twice.
+  const showReading = reading !== "" && reading !== expression;
   return (
-    <View
-      accessible={!collapsible}
-      accessibilityLabel={
-        collapsible
-          ? undefined
-          : `${displayAnkiField(fields.expression)}, ${displayAnkiField(fields.reading)}, ${glossText}`
-      }
-    >
-      <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
-        {displayAnkiField(fields.expression)}
-      </Text>
-      <Text style={[typeScale.readingLine, styles.answerHeadword, {color: colors.onSurfaceVariant}]}>
-        {displayAnkiField(fields.reading)}
-      </Text>
-      <ReferenceSection title="Meaning" topGap={spacing.l}>
-        <ReferenceMeanings meanings={meanings} />
-        {partOfSpeech.trim() !== "" && (
+    <View>
+      <View accessible accessibilityLabel={showReading ? `${expression}, ${reading}` : expression}>
+        <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
+          {expression}
+        </Text>
+        {showReading && (
           <Text
             style={[
-              typeScale.bodySmall,
-              {color: colors.onSurfaceVariant, marginTop: spacing.xs},
+              typeScale.readingLine,
+              styles.answerHeadword,
+              styles.answerReading,
+              {color: colors.onSurfaceVariant},
             ]}
           >
-            {displayAnkiField(partOfSpeech)}
+            {reading}
           </Text>
         )}
-      </ReferenceSection>
+      </View>
+      {/* The card holds a dictionary word, so its meanings are the word page's own section. */}
+      {senseLines(senses).length > 0 && (
+        <View style={styles.answerMeanings}>
+          <MeaningSection
+            glosses={senses}
+            partsOfSpeech={partOfSpeech !== "" ? [partOfSpeech] : []}
+            ruled={false}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -1453,15 +1438,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   examplesTitle: {flex: 1},
-  // The body is clipped and driven by the animated height; the inner view keeps its natural height
-  // so `onLayout` reports what to open to, even while the outer frame is shut.
-  exampleState: {marginTop: spacing.s},
-  exampleRow: {paddingVertical: spacing.s, borderBottomWidth: 1},
-  exampleEnglish: {marginTop: spacing.xs},
   waniKaniSection: {marginTop: spacing.xl},
   waniKaniTitle: {marginBottom: spacing.s},
   // The answer's headword block mirrors the question side, which centres the front word: the
   // expression and its reading are centred together, and the meaning below stays left-aligned.
   answerHeadword: {textAlign: "center"},
+  answerReading: {marginTop: spacing.s},
+  answerMeanings: {marginTop: spacing.l},
   gapS: {height: spacing.s},
 });

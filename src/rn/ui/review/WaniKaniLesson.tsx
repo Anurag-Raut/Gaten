@@ -55,13 +55,15 @@ import {atTeachStart, lessonStepsOf, teachForward, type LessonStep} from "./wani
 import {revealEntering} from "../reference/reveal";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {
+  FIRST_SECTION_GAP,
   ReferenceBody,
-  ReferenceExample,
+  ReferenceReading,
   ReferenceSection,
   ReferenceTile,
-  ReferenceValue,
+  ReferenceTileGroup,
   ReferenceWord,
 } from "../reference/ReferenceText";
+import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import type {WaniKaniLessonSession} from "./review-store";
 import type {WaniKaniLessonItem} from "../../native/GatenWaniKani";
 
@@ -74,15 +76,14 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
   switch (step) {
     case "reading":
       return (
-        <ReferenceSection title="Reading">
-          <View style={styles.readingRow}>
-            <ReferenceValue>{item.readings.join(", ")}</ReferenceValue>
+        <ReferenceSection title="Reading" topGap={FIRST_SECTION_GAP}>
+          <ReferenceReading readings={item.readings}>
             <PronunciationButton
               subjectId={item.subjectId}
               reading={item.primaryReading}
               audios={item.audios}
             />
-          </View>
+          </ReferenceReading>
           {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
         </ReferenceSection>
       );
@@ -90,8 +91,9 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
       return (
         <ReferenceSection
           title={item.type === "kanji" ? "Radical composition" : "Kanji composition"}
+          topGap={FIRST_SECTION_GAP}
         >
-          <View style={styles.composition}>
+          <ReferenceTileGroup>
             {item.components
               .filter((component) => component.character != null || component.name != null)
               .map((component) => (
@@ -101,24 +103,18 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
                   name={component.name ?? ""}
                 />
               ))}
-          </View>
+          </ReferenceTileGroup>
         </ReferenceSection>
       );
     case "examples":
       // WaniKani gives a kanji no sentences, only the words it appears in, so a kanji's examples are
       // those words and a vocabulary subject's are its sentences.
       return item.contextSentences.length > 0 ? (
-        <ReferenceSection title="Example sentences">
-          {item.contextSentences.slice(0, 3).map((sentence, index) => (
-            <ReferenceExample
-              key={index}
-              japanese={sentence.japanese}
-              english={sentence.english}
-            />
-          ))}
+        <ReferenceSection title="Example sentences" topGap={FIRST_SECTION_GAP}>
+          <ReferenceExampleList examples={item.contextSentences.slice(0, 3)} />
         </ReferenceSection>
       ) : (
-        <ReferenceSection title="Used in">
+        <ReferenceSection title="Used in" topGap={FIRST_SECTION_GAP}>
           {item.relatedWords.map((word, index) => (
             <ReferenceWord
               key={index}
@@ -131,7 +127,7 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
       );
     case "meaning":
       return (
-        <ReferenceSection title="Meaning">
+        <ReferenceSection title="Meaning" topGap={FIRST_SECTION_GAP}>
           <ReferenceMeanings meanings={item.meanings} />
           {item.meaningMnemonic !== "" && <ReferenceBody>{item.meaningMnemonic}</ReferenceBody>}
         </ReferenceSection>
@@ -344,8 +340,6 @@ const styles = StyleSheet.create({
   hero: {alignItems: "center", marginTop: spacing.l, marginBottom: spacing.xl},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
   taskPillWrap: {marginTop: spacing.m},
-  composition: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s},
-  readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   stepActions: {flexDirection: "row", alignItems: "center", gap: spacing.m},
   stepBack: {flex: 1},
   stepNext: {flex: 2},

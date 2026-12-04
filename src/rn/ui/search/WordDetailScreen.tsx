@@ -10,7 +10,7 @@
  * bottom (the lookup sheet reads the same way). The entry is resolved by id from the shared search
  * store so a restored route never carries stale result data.
  */
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import React, {useCallback, useMemo, useRef, useState} from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -22,25 +22,24 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useFocusEffect} from "@react-navigation/native";
 import {Button, Icon, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
-import {ReferenceSection, ReferenceTile, ReferenceValue} from "../reference/ReferenceText";
-import {kanjiPillAccessibilityLabel} from "../reference/kanji-meanings";
-import {useKanjiMeanings} from "../reference/useKanjiMeanings";
+import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
+import {KanjiPillList} from "../reference/KanjiPillList";
+import {MeaningSection} from "../reference/ReferenceSenses";
 import {PressableScale, heldTone} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
-import {useTheme, type ThemeColors} from "../theme";
-import {CONTENT_COLUMN, contentInsetFor, shape, spacing, typeScale} from "../tokens";
+import {useTheme} from "../theme";
+import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import {BusySpinner, LoadingLine} from "../review/review-ui";
 import * as GatenAnki from "../../native/GatenAnki";
 import type {AnkiDeckResult} from "../../native/GatenAnki";
 import * as GatenDict from "../../native/GatenDict";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
-import {MEANING_COLLAPSE_ABOVE, MEANING_PREVIEW_SENSES, splitParentheticals, splitSense} from "./meaningList";
 import {hitFor, useSearchState} from "./searchStore";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
-import {ProgressLine, ProgressPips} from "../wanikani/LookupProgressMark";
-import {describeWithProgress, lookupRequests, requestKey, showsMark} from "../wanikani/lookupProgressModel";
+import {ProgressLine} from "../wanikani/LookupProgressMark";
+import {lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
@@ -49,11 +48,6 @@ export interface SearchWordScreenProps {
   entryId: number;
   onBack: () => void;
   onOpenKanji: (character: string) => void;
-}
-
-/** Section boundaries: the muted ink at a third, so they read apart from the row rules' hairline. */
-function sectionRule(colors: ThemeColors): string {
-  return `${colors.onSurfaceVariant}52`;
 }
 
 export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScreenProps) {
@@ -183,7 +177,7 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
     : null;
 
   return (
-    <View style={[styles.headwordSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.headwordSection, {borderBottomColor: colors.outlineVariant}]}>
       {/* The headword is the page's anchor: the same role the Anki answer and the lookup sheet's
           entry wear, so a word does not change size as the reader moves between them. */}
       <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{headword}</Text>
@@ -206,167 +200,6 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
   );
 }
 
-/**
- * The meanings as a tidy list: one row per sense, the sense's first synonym as the row's lead in
- * the reader's accent, its other synonyms as a bulleted sub-list under that lead, and any
- * parenthetical note inside a gloss dimmed in place. A parenthetical is a remark about the meaning,
- * not the meaning, so it reads quieter without being moved out of the sentence it belongs to.
- *
- * Rows are numbered, and the sense count is stated, only when the entry has more than one sense: a
- * single-sense word is its own definition, so it drops the number and the indent with it. Up to
- * four senses show in full; a longer list shows the first three and puts the rest behind the toggle
- * that ends the list.
- */
-export function MeaningSection({glosses, partsOfSpeech}: {
-  glosses: string[];
-  partsOfSpeech: string[];
-}) {
-  const {colors} = useTheme();
-  const [expanded, setExpanded] = useState(false);
-  // A sense the bridge left blank has no lines to show, so it is not a row — and not counted by the
-  // count or the toggle, which count what the section actually lists.
-  const senses = glosses.map(splitSense).filter((synonyms) => synonyms.length > 0);
-  // The count and the number column answer the same question, so they share one answer.
-  const numbered = senses.length > 1;
-  const collapsible = senses.length > MEANING_COLLAPSE_ABOVE;
-  const toggleLabel = expanded
-    ? "Show fewer"
-    : `Show ${senses.length - MEANING_PREVIEW_SENSES} more meanings`;
-  const meaningRows = senses.map((synonyms, senseIndex) => (
-    <View
-      key={`sense-${senseIndex}`}
-      accessible
-      // The row reads as one statement: its number when it has one, then the synonyms as the
-      // dictionary joins them.
-      accessibilityLabel={numbered ? `${senseIndex + 1}. ${synonyms.join(", ")}` : synonyms.join(", ")}
-      style={[
-        styles.meaningRow,
-        // The heading already separates the list from what is above it, so only the rows after the
-        // first carry a hairline.
-        senseIndex === 0
-          ? styles.meaningRowFirst
-          : {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
-      ]}
-    >
-      {numbered && (
-        <Text
-          style={[typeScale.labelMedium, styles.meaningNumber, {color: colors.onSurfaceVariant}]}
-        >
-          {senseIndex + 1}
-        </Text>
-      )}
-      <View style={styles.meaningContent}>
-        {/* The first synonym is the row's value, drawn in the accent as every meaning in the app
-            is; the others are the dictionary's alternatives to it, so they sit under it. */}
-        <ReferenceValue style={numbered ? styles.meaningLeadNumbered : undefined}>
-          {meaningRuns(capitaliseGloss(synonyms[0]), colors)}
-        </ReferenceValue>
-        {synonyms.length > 1 && (
-          <View style={styles.meaningSynonyms}>
-            {synonyms.slice(1).map((synonym, synonymIndex) => (
-              <View key={`${senseIndex}-${synonymIndex}`} style={styles.meaningSynonym}>
-                <View style={[styles.meaningBullet, {backgroundColor: `${colors.primary}80`}]} />
-                <Text
-                  style={[
-                    typeScale.bodyMedium,
-                    styles.meaningSynonymText,
-                    {color: colors.onSurface},
-                  ]}
-                >
-                  {meaningRuns(synonym, colors)}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-      </View>
-    </View>
-  ));
-  return (
-    <View style={[styles.meaningSection, {borderBottomColor: sectionRule(colors)}]}>
-      {/* The section's own heading row: `ReferenceSection`'s title, with the sense count beside it
-          when there is more than one sense to count. */}
-      <View style={styles.meaningHeader}>
-        <Text
-          accessibilityRole="header"
-          style={[typeScale.labelMedium, {color: colors.onSurfaceVariant}]}
-        >
-          Meanings
-        </Text>
-        {numbered && (
-          <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-            {`${senses.length} meanings`}
-          </Text>
-        )}
-      </View>
-      {senses.length === 0 ? (
-        <Text
-          style={[typeScale.bodyMedium, styles.meaningFallback, {color: colors.onSurfaceVariant}]}
-        >
-          The dictionary has no gloss for this entry.
-        </Text>
-      ) : (
-        <>
-          {/* Four senses or fewer show whole; only a longer list is worth opening. */}
-          {collapsible ? meaningRows.slice(0, MEANING_PREVIEW_SENSES) : meaningRows}
-          {collapsible && (
-            <Collapsible expanded={expanded}>
-              {meaningRows.slice(MEANING_PREVIEW_SENSES)}
-            </Collapsible>
-          )}
-        </>
-      )}
-      {collapsible && (
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={toggleLabel}
-          accessibilityState={{expanded}}
-          onPress={() => setExpanded((value) => !value)}
-          style={[styles.meaningToggle, {borderTopColor: colors.outlineVariant}]}
-        >
-          <Text style={[typeScale.labelLarge, styles.meaningToggleLabel, {color: colors.onSurface}]}>
-            {toggleLabel}
-          </Text>
-          <DisclosureChevron expanded={expanded} color={colors.onSurface} size={18} />
-        </PressableScale>
-      )}
-      {partsOfSpeech.length > 0 && (
-        <ReferenceSection title="Part of speech" topGap={spacing.l}>
-          <Text
-            style={[
-              typeScale.bodyMedium,
-              styles.partsOfSpeechValue,
-              {color: colors.onSurfaceVariant},
-            ]}
-          >
-            {partsOfSpeech.join(" / ")}
-          </Text>
-        </ReferenceSection>
-      )}
-    </View>
-  );
-}
-
-/**
- * One gloss line as spans: its plain text, and each parenthetical note dimmed and taken back to
- * normal weight in place — "To go to and from" stays bold in the accent, "(a place)" turns quiet.
- */
-function meaningRuns(text: string, colors: ThemeColors): React.ReactNode {
-  return splitParentheticals(text).map((run, index) => (
-    <Text
-      key={index}
-      style={run.note ? [styles.meaningNote, {color: colors.onSurfaceVariant}] : undefined}
-    >
-      {run.text}
-    </Text>
-  ));
-}
-
-/** The dictionary states senses in lower case; each is presented as its own line, as before. */
-function capitaliseGloss(gloss: string): string {
-  return gloss.length > 0 ? `${gloss[0].toUpperCase()}${gloss.slice(1)}` : gloss;
-}
-
 function compactPartOfSpeech(label: string): string {
   const shortLabel = label.split("(")[0].trim();
   return /^expressions?$/i.test(shortLabel) ? "Expression / phrase" : shortLabel;
@@ -385,7 +218,7 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
       accessibilityHint={expanded ? "Collapse other spellings" : "Expand other spellings"}
       accessibilityState={{expanded}}
       onPress={() => setExpanded((value) => !value)}
-      style={[styles.spellingsRow, {borderBottomColor: sectionRule(colors)}]}
+      style={[styles.spellingsRow, {borderBottomColor: colors.outlineVariant}]}
     >
       <View style={styles.detailRowContent}>
         <Text style={[typeScale.labelLarge, styles.detailLabel, {color: colors.onSurface}]}>
@@ -434,45 +267,20 @@ export function WordKanjiSection({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
-  const source = useKanjiReferenceSource();
-  const meanings = useKanjiMeanings(characters, source);
-  const requests = useMemo(() => lookupRequests(null, characters), [characters.join("")]);
-  const progress = useLookupProgress(requests);
   if (characters.length === 0) return null;
 
   return (
-    <View style={[styles.kanjiSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.kanjiSection, {borderBottomColor: colors.outlineVariant}]}>
       <View style={styles.kanjiHeading}>
         <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
           {label}
         </Text>
-        <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>
+        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
           {characters.length} {characters.length === 1 ? "character" : "characters"}
         </Text>
       </View>
       <View style={styles.kanjiTiles}>
-        {characters.map((character) => {
-          const meaning = meanings.get(character) ?? null;
-          const itemProgress = progress.items.get(requestKey({kind: "kanji", text: character}))?.progress;
-          const showPips = itemProgress != null && showsMark(itemProgress);
-          return (
-            <ReferenceTile
-              key={character}
-              glyph={character}
-              name={meaning}
-              flat={flat}
-              accessory={
-                showPips ? <ProgressPips progress={itemProgress} size={4} gap={2} /> : undefined
-              }
-              accessibilityLabel={describeWithProgress(
-                kanjiPillAccessibilityLabel(character, meaning),
-                itemProgress,
-              )}
-              accessibilityHint="Opens the kanji details"
-              onPress={() => onOpenKanji(character)}
-            />
-          );
-        })}
+        <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
       </View>
     </View>
   );
@@ -481,87 +289,22 @@ export function WordKanjiSection({
 /**
  * The bundled Tanaka Corpus's sentences for `term`, shortest first — read from the on-device
  * corpus, never the network. The word detail page and the lookup sheet's entry both render this,
- * so the overlay offers the same detail as the full page. Three states: the lookup is unanswered
- * (a muted line, not an empty section), no sentence carries the word, or the sentences themselves.
+ * so the overlay offers the same detail as the full page.
  */
-export function ExampleSentencesSection({
-  term,
-  boxed = false,
-}: {
-  term: string;
-  /** Draws the list inside an outlined box, rows split by hairlines (the lookup sheet). */
-  boxed?: boolean;
-}) {
+export function ExampleSentencesSection({term}: {term: string}) {
   const {colors} = useTheme();
-  const [examples, setExamples] = useState<GatenDict.SentenceExample[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setExamples(null);
-    setFailed(false);
-    if (term.length === 0) {
-      setExamples([]);
-      return;
-    }
-    void GatenDict.lookupExamples(term)
-      .then((found) => {
-        if (!cancelled) setExamples(found);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setFailed(true);
-          console.warn("Could not read example sentences", error);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [term]);
+  const {examples, failed} = useExampleSentences(term);
 
   return (
-    <View style={[styles.examplesSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.examplesSection, {borderBottomColor: colors.outlineVariant}]}>
       <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
         Example sentences
       </Text>
-      {failed ? (
-        // A read failure is not an empty corpus: it says so, and what to do, rather than claiming
-        // the word has no examples.
-        <Text style={[typeScale.bodyMedium, styles.examplesState, {color: colors.error}]}>
-          Could not read example sentences. Reopen the word to try again.
-        </Text>
-      ) : examples === null ? (
-        <LoadingLine text="Finding examples" size="medium" style={styles.examplesState} />
-      ) : examples.length === 0 ? (
-        <Text style={[typeScale.bodyMedium, styles.examplesState, {color: colors.onSurfaceVariant}]}>
-          No example sentences found for this word.
-        </Text>
-      ) : (
-        <View
-          style={[
-            styles.examplesList,
-            boxed && [styles.examplesBox, {borderColor: colors.outlineVariant}],
-          ]}
-        >
-          {examples.map((example, index) => (
-            <View
-              key={`${index}-${example.japanese}`}
-              style={[
-                styles.exampleRow,
-                boxed && styles.exampleRowBoxed,
-                index > 0 && {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
-              ]}
-            >
-              <Text style={[typeScale.bodyLarge, {color: colors.onSurface}]}>{example.japanese}</Text>
-              <Text
-                style={[typeScale.bodySmall, styles.exampleEnglish, {color: colors.onSurfaceVariant}]}
-              >
-                {example.english}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
+      <ExampleSentencesBody
+        examples={examples}
+        failed={failed}
+        failedMessage="Could not read example sentences. Reopen the word to try again."
+      />
     </View>
   );
 }
@@ -658,7 +401,7 @@ export function AddToAnkiBar({
 
   return (
     // The entry's last section. It draws no rule of its own: the section above always ends on one
-    // (Meanings is unconditional), and the deck row keeps the page's detail-row height and padding,
+    // (Meaning is unconditional), and the deck row keeps the page's detail-row height and padding,
     // so it sits on the same rhythm as the rows above it. The 24 dp under the action, above the
     // bottom inset, keep the button off the screen's edge.
     <View style={{paddingBottom: insets.bottom + spacing.xl}}>
@@ -827,63 +570,12 @@ export function AddToAnkiBar({
   );
 }
 
-/** The meaning list's bullet, in dp: a dot centred on the first line of the synonym beside it. */
-const MEANING_BULLET_SIZE = 5;
-
 const styles = StyleSheet.create({
   root: {flex: 1},
   body: {flex: 1},
   scrollContent: {...CONTENT_COLUMN, paddingTop: spacing.xl, paddingBottom: spacing.xl},
-  headwordSection: {paddingBottom: spacing.xl, borderBottomWidth: 1},
+  headwordSection: {paddingBottom: spacing.l, borderBottomWidth: 1},
   metadata: {...typeScale.bodyMedium, marginTop: spacing.m},
-  meaningSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
-  // The heading row: `ReferenceSection`'s title, with the sense count beside it on the same baseline.
-  meaningHeader: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: spacing.s,
-    marginBottom: spacing.m,
-  },
-  // A sense: a hairline over every row (the first one included), then the number and the content
-  // side by side. The 14 dp rhythm is the list's own, between the spacing scale's 12 and 16.
-  meaningRow: {flexDirection: "row", gap: 14, paddingVertical: 12},
-  // The first row hangs straight off the heading, with no rule between them.
-  meaningRowFirst: {paddingTop: 0},
-  // The number column: a fixed gutter so every lead starts on the same edge, the digits set on the
-  // line's own baseline rather than its box.
-  meaningNumber: {width: 20, paddingTop: 3, fontVariant: ["tabular-nums"]},
-  // The content column shrinks instead of widening the row. React Native has no `overflow-wrap`, so
-  // a long gloss wraps inside this column rather than pushing past the section's edge.
-  meaningContent: {flex: 1, minWidth: 0},
-  // The lead of a numbered row: the value role's semi-bold at titleLarge's smaller size, so a lead
-  // reads at one weight whether the entry has one sense or many.
-  meaningLeadNumbered: {...typeScale.titleLarge, fontWeight: typeScale.valueLarge.fontWeight},
-  // A parenthetical note is a remark, so it goes back to the body weight under a bold lead.
-  meaningNote: {fontWeight: typeScale.bodyMedium.fontWeight},
-  meaningSynonyms: {marginTop: 6},
-  // A synonym and its dot, centred on the first line of the text rather than on the wrapped block.
-  meaningSynonym: {flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 3},
-  meaningBullet: {
-    width: MEANING_BULLET_SIZE,
-    height: MEANING_BULLET_SIZE,
-    borderRadius: MEANING_BULLET_SIZE,
-    marginTop: (typeScale.bodyMedium.lineHeight - MEANING_BULLET_SIZE) / 2,
-  },
-  meaningSynonymText: {flex: 1, minWidth: 0},
-  // The toggle ends the list: its own hairline, then the label and its chevron centred in a 48 dp
-  // row.
-  meaningToggle: {
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.s,
-    borderTopWidth: 1,
-  },
-  meaningToggleLabel: {flexShrink: 1},
-  partsOfSpeechValue: {marginTop: spacing.xs},
-  meaningFallback: {marginTop: spacing.m},
   detailLabel: {flex: 1},
   spellingsRow: {borderBottomWidth: 1},
   detailRowContent: {
@@ -898,16 +590,10 @@ const styles = StyleSheet.create({
   alternativeRow: {minHeight: 40, justifyContent: "center", paddingVertical: spacing.s},
   // Ends on the section rule like the sections above, so the entry's last boundary is drawn once by
   // whichever section is last.
-  kanjiSection: {paddingVertical: spacing.xl, borderBottomWidth: 1},
-  kanjiHeading: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
-  kanjiTiles: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s, marginTop: spacing.m},
+  kanjiSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
+  kanjiHeading: {flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
+  kanjiTiles: {marginTop: spacing.m},
   examplesSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
-  examplesState: {marginTop: spacing.m},
-  examplesList: {marginTop: spacing.s},
-  exampleRow: {paddingVertical: spacing.l},
-  examplesBox: {borderWidth: 1, borderRadius: shape.empty, overflow: "hidden", marginTop: spacing.m},
-  exampleRowBoxed: {paddingHorizontal: spacing.l},
-  exampleEnglish: {marginTop: spacing.xs},
   // The section's own rhythm is the detail rows' (`detailRowContent`): the same 58 dp box with the
   // same vertical padding, so the deck row does not carry air the rows above it do not.
   ankiContent: {...CONTENT_COLUMN, gap: spacing.s},

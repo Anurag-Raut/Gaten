@@ -7,7 +7,7 @@ const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
 
-function loadTypeScript(relativePath, mockedRequire) {
+function loadTypeScript(relativePath) {
   const source = fs.readFileSync(path.join(root, relativePath), 'utf8');
   const javascript = ts.transpileModule(source, {
     compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020},
@@ -17,65 +17,44 @@ function loadTypeScript(relativePath, mockedRequire) {
     filename: relativePath,
   }).runInThisContext();
   run(
-    mockedRequire ??
-      (() => {
-        throw new Error(`Unexpected import: ${relativePath}`);
-      }),
+    () => {
+      throw new Error(`Unexpected import: ${relativePath}`);
+    },
     module,
     module.exports,
   );
   return module.exports;
 }
 
-const {splitAnkiSenses, splitAnkiMeanings, capitaliseGloss} = loadTypeScript(
-  'src/rn/ui/reference/anki-senses.ts',
-  (name) => {
-    if (name === '../search/meaningList') {
-      return loadTypeScript('src/rn/ui/search/meaningList.ts');
-    }
-    throw new Error(`Unexpected import: ${name}`);
-  },
-);
+const {splitAnkiSenses} = loadTypeScript('src/rn/ui/reference/anki-senses.ts');
+const {senseLines, capitaliseGloss} = loadTypeScript('src/rn/ui/search/meaningList.ts');
 
-test('flattens 訓練 into four capitalised rows', () => {
-  assert.deepEqual(splitAnkiMeanings('Training, drill, practice, discipline'), [
-    'Training',
-    'Drill',
-    'Practice',
-    'Discipline',
+/** The rows the meaning section draws for a card's gloss text. */
+const ankiRows = (text) => senseLines(splitAnkiSenses(text));
+
+test('訓練 is one sense: a lead and three synonyms', () => {
+  assert.deepEqual(ankiRows('training, drill, practice, discipline'), [
+    ['training', 'drill', 'practice', 'discipline'],
   ]);
 });
 
-test('flattens 襲う into seven rows while keeping parenthetical commas intact', () => {
-  assert.deepEqual(
-    splitAnkiMeanings(
-      'to attack, to assail, to make an assault, to strike, to hunt down; to succeed (someone in a post, role, etc.); to make a sudden visit',
-    ),
-    [
-      'To attack',
-      'To assail',
-      'To make an assault',
-      'To strike',
-      'To hunt down',
-      'To succeed (someone in a post, role, etc.)',
-      'To make a sudden visit',
-    ],
+test('襲う is three senses, the first with five synonyms and bracketed commas intact', () => {
+  const rows = ankiRows(
+    'to attack, to assail, to make an assault, to strike, to hunt down; to succeed (someone in a post, role, etc.); to make a sudden visit',
   );
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].length, 5);
+  assert.deepEqual(rows, [
+    ['to attack', 'to assail', 'to make an assault', 'to strike', 'to hunt down'],
+    ['to succeed (someone in a post, role, etc.)'],
+    ['to make a sudden visit'],
+  ]);
 });
 
-test('deduplicates flattened meanings case-insensitively while preserving order', () => {
+test('newline-separated custom notes keep bracketed commas and semicolons intact', () => {
   assert.deepEqual(
-    splitAnkiMeanings('Training, drill; training, Practice, DRILL, study'),
-    ['Training', 'Drill', 'Practice', 'Study'],
-  );
-});
-
-test('flattens newline-separated custom notes and keeps bracketed commas and semicolons intact', () => {
-  assert.deepEqual(
-    splitAnkiMeanings(
-      'first note (a, b; c), second note\n\n  third note [x, y]; fourth note  \r\n  ; ',
-    ),
-    ['First note (a, b; c)', 'Second note', 'Third note [x, y]', 'Fourth note'],
+    ankiRows('first note (a, b; c), second note\n\n  third note [x, y]; fourth note  \r\n  ; '),
+    [['first note (a, b; c)', 'second note'], ['third note [x, y]'], ['fourth note']],
   );
 });
 
@@ -90,8 +69,8 @@ test('splitAnkiSenses splits on depth-0 semicolons and newlines while keeping br
 });
 
 test('returns an empty list for empty or whitespace-only input', () => {
-  assert.deepEqual(splitAnkiMeanings(''), []);
-  assert.deepEqual(splitAnkiMeanings('   \n  '), []);
+  assert.deepEqual(ankiRows(''), []);
+  assert.deepEqual(ankiRows('   \n  '), []);
   assert.deepEqual(splitAnkiSenses(''), []);
   assert.deepEqual(splitAnkiSenses('   \n  '), []);
 });

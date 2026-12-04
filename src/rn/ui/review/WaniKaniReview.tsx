@@ -57,7 +57,9 @@ import {RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
-import {MnemonicText} from "../reference/ReferenceText";
+import {ReferenceBody, ReferenceReading, ReferenceSection} from "../reference/ReferenceText";
+import {ReferenceMeanings} from "../reference/ReferenceMeanings";
+import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {useJudgedAnswer} from "./useJudgedAnswer";
 import {PronunciationButton} from "./PronunciationButton";
 import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
@@ -70,68 +72,36 @@ import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-de
  * fabricated reading and a subject without examples never grows a context tab.
  */
 function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) {
-  const {colors} = useTheme();
   if (tab === "reading") {
     return (
       <View style={styles.detailBlock}>
-        <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary reading</Text>
-        <View style={styles.readingRow}>
-          <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
-          <PronunciationButton
-            subjectId={item.subjectId}
-            reading={item.primaryReading}
-            audios={item.audios}
-          />
-        </View>
-        {item.readingMnemonic !== "" && (
-          <>
-            <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-              Mnemonic
-            </Text>
-            <MnemonicText style={[styles.detailText, {color: colors.onSurface}]}>{item.readingMnemonic}</MnemonicText>
-          </>
-        )}
+        <ReferenceSection title="Reading" topGap={0}>
+          <ReferenceReading readings={item.readings}>
+            <PronunciationButton
+              subjectId={item.subjectId}
+              reading={item.primaryReading}
+              audios={item.audios}
+            />
+          </ReferenceReading>
+          {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
+        </ReferenceSection>
       </View>
     );
   }
   if (tab === "context") {
     return (
       <View style={styles.detailBlock}>
-        {item.contextSentences.map((sentence, index) => (
-          <View key={index} style={index > 0 ? styles.contextSpaced : undefined}>
-            <Text style={[styles.detailText, {color: colors.onSurface}]}>{sentence.japanese}</Text>
-            <Text style={[styles.contextEnglish, {color: colors.onSurfaceVariant}]}>{sentence.english}</Text>
-          </View>
-        ))}
+        <ReferenceExampleList examples={item.contextSentences} />
       </View>
     );
   }
-  // What WaniKani marks primary is the one big line of this tab, wearing the same hero lettering the
-  // primary reading does; every other accepted meaning follows in the quiet ink, so a word with a
-  // dozen of them still reads as one answer.
   const alternates = item.meanings.filter((meaning) => meaning !== item.primaryMeaning);
   return (
     <View style={styles.detailBlock}>
-      <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary meaning</Text>
-      <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryMeaning}</Text>
-      {alternates.length > 0 && (
-        <>
-          <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-            Other meanings
-          </Text>
-          <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}>
-            {alternates.join(" · ")}
-          </Text>
-        </>
-      )}
-      {item.meaningMnemonic !== "" && (
-        <>
-          <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-            Mnemonic
-          </Text>
-          <MnemonicText style={[styles.detailText, {color: colors.onSurface}]}>{item.meaningMnemonic}</MnemonicText>
-        </>
-      )}
+      <ReferenceSection title="Meaning" topGap={0}>
+        <ReferenceMeanings meanings={[item.primaryMeaning, ...alternates]} />
+        {item.meaningMnemonic !== "" && <ReferenceBody>{item.meaningMnemonic}</ReferenceBody>}
+      </ReferenceSection>
     </View>
   );
 }
@@ -368,7 +338,8 @@ export function WaniKaniReview({
                       })}
                     </View>
                   )}
-                  <ReviewDetails item={item} tab={activeTab} />
+                  {/* Keyed by subject so the next one starts with its meanings collapsed. */}
+                  <ReviewDetails key={item.subjectId} item={item} tab={activeTab} />
                 </Collapsible>
               </>
             )}
@@ -406,7 +377,7 @@ export function WaniKaniReview({
   );
 }
 
-/** Lettering of the card's big hero character; the primary reading echoes it so they can't drift. */
+/** Lettering of the card's big hero character. */
 const HERO_LETTERING = KANJI_LETTERING;
 
 const styles = StyleSheet.create({
@@ -452,13 +423,6 @@ const styles = StyleSheet.create({
   tabLabel: {...typeScale.bodySmall},
   tabUnderline: {position: "absolute", bottom: 0, width: "70%", height: 3, borderRadius: 2},
   detailBlock: {paddingVertical: spacing.l},
-  detailLabel: {...typeScale.labelMedium},
-  detailLabelSpaced: {marginTop: spacing.l},
-  detailText: {...typeScale.bodyMedium, marginTop: spacing.xs},
-  detailJapanese: {...typeScale.glyphMedium, marginTop: spacing.xs, ...HERO_LETTERING},
-  readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
-  contextSpaced: {marginTop: spacing.l},
-  contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
   failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
   pending: {marginTop: spacing.m},
 });

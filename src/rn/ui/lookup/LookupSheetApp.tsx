@@ -63,10 +63,10 @@ import {
   AddToAnkiBar,
   ExampleSentencesSection,
   HeadwordSection,
-  MeaningSection,
   OtherSpellingsRow,
   WordKanjiSection,
 } from "../search/WordDetailScreen";
+import {MeaningSection} from "../reference/ReferenceSenses";
 import {SearchKanjiScreen, SearchRadicalScreen} from "../search/ReferenceScreen";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useAnkiExport} from "../search/useAnkiExport";
@@ -607,8 +607,13 @@ function EntryDetail({
         showsVerticalScrollIndicator={false}
       >
         <HeadwordSection hit={entry} />
-        <MeaningSection glosses={entry.glosses} partsOfSpeech={entry.pos} />
-        <OtherSpellingsRow primary={displayHeadword(entry)} spellings={entry.kanji} />
+        {/* Keyed by entry so another word starts with its lists collapsed. */}
+        <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
+        <OtherSpellingsRow
+          key={`spellings-${entry.id}`}
+          primary={displayHeadword(entry)}
+          spellings={entry.kanji}
+        />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             flat
@@ -619,7 +624,7 @@ function EntryDetail({
         )}
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
-        <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} boxed />
+        <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} />
         {/* The Anki action ends the entry's content in both orientations, so the reader scrolls to
             it with the entry it belongs to, drawn as the entry's own last section. */}
         <AddToAnkiBar
@@ -679,7 +684,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: spacing.s,
     minHeight: 52,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
   },
   toolbarTitle: {flex: 1, marginHorizontal: spacing.s},
   spacer: {flex: 1},
