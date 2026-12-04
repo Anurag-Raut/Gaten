@@ -18,7 +18,7 @@ import {useSyncExternalStore} from "react";
 import * as GatenAnki from "../../native/GatenAnki";
 import type {AnkiPreferencesResult, AnkiStatus, RemovalPlan} from "../../native/GatenAnki";
 import * as GatenHaptics from "../../native/GatenHaptics";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 
 /** How long the "Added ✓" cue stays on the button after a note was written. */
 export const CELEBRATION_MS = 1600;
@@ -54,6 +54,7 @@ export interface ExportProgress {
 export interface ExportEntry {
   id: number;
   primary: string;
+  headword?: string;
   kana: string[];
   glosses: string[];
   pos: string[];
@@ -193,7 +194,7 @@ export function buildAnkiCard(entry: ExportEntry): {
         ? `<small>${pos}</small>`
         : `${glosses}<br><small>${pos}</small>`;
   return {
-    expression: escapeHtml(entry.primary),
+    expression: escapeHtml(displayHeadword(entry)),
     reading: escapeHtml(entry.kana[0] ?? ""),
     meaning,
   };

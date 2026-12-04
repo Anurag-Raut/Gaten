@@ -15,6 +15,7 @@ export interface SearchResult {
   id: number;
   /** The display form: the first kanji form when there is one, otherwise the first kana form. */
   primary: string;
+  headword?: string;
   kanji: string[];
   kana: string[];
   /** The first senses' English glosses. */
@@ -42,6 +43,10 @@ interface GatenDictNative {
   rememberLookup(entry: SearchResult): Promise<void>;
   recentSearches(): Promise<string[]>;
   rememberSearch(query: string): Promise<void>;
+}
+
+export function displayHeadword(hit: Pick<SearchResult, "primary" | "headword">): string {
+  return hit.headword || hit.primary;
 }
 
 const GatenDict = NativeModules.GatenDict as GatenDictNative;

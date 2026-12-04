@@ -6,6 +6,8 @@
 
 package com.gaten.app.dict
 
+import com.gaten.app.ui.lookup.LookupSheetHost
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -107,5 +109,96 @@ class HeadwordTest {
         val word = word("事", "事")
         val entry = entry("こと", kana = listOf("こと"))
         assertEquals("こと", alternativeHeadwordFor(word, entry))
+    }
+
+    @Test
+    fun unmatchedSurfaceFallsBackToEntryPrimary() {
+        val entry = entry("食べる", kanji = listOf("食べる"), kana = listOf("たべる"))
+        assertEquals("食べる", headword(word("なにか", "なにか", entry), entry))
+    }
+
+    @Test
+    fun lookupSheetJsonUsesSelectedHeadwordAndKeepsPrimary() {
+        val shimaru = DictEntry(
+            id = 1436560,
+            primary = "閉まる",
+            kanji = listOf("閉まる", "締まる", "緊まる"),
+            kana = listOf("しまる"),
+            glosses = listOf("to be shut", "to be locked"),
+            pos = listOf("v5r"),
+            common = true
+        )
+        val direct = word("締まる", "締まる", shimaru)
+        val deinflected = word("締まった", "締まる", shimaru)
+        val kanaOnly = entry("こと", kana = listOf("こと"))
+        val kanaWord = word("こと", "こと", kanaOnly)
+        val foldedOnly = entry("こーひー", kana = listOf("こーひー"))
+        val foldedWord = word("コーヒー", "こーひー", foldedOnly)
+
+        val json = JSONArray(LookupSheetHost.wordsToJson(listOf(direct, deinflected, kanaWord, foldedWord)))
+
+        val directEntry = json.getJSONObject(0).getJSONArray("entries").getJSONObject(0)
+        assertEquals("締まる", directEntry.getString("headword"))
+        assertEquals("閉まる", directEntry.getString("primary"))
+        assertEquals("締まる", directEntry.getString("form"))
+
+        val deinflectedEntry = json.getJSONObject(1).getJSONArray("entries").getJSONObject(0)
+        assertEquals("締まる", deinflectedEntry.getString("headword"))
+        assertEquals("閉まる", deinflectedEntry.getString("primary"))
+        assertEquals("締まった", deinflectedEntry.getString("form"))
+
+        val kanaEntry = json.getJSONObject(2).getJSONArray("entries").getJSONObject(0)
+        assertEquals("こと", kanaEntry.getString("headword"))
+
+        val foldedEntry = json.getJSONObject(3).getJSONArray("entries").getJSONObject(0)
+        assertEquals("コーヒー", foldedEntry.getString("headword"))
+    }
+
+    @Test
+    fun searchHeadwordKeepsMatchedKanjiAndFallsBackToPrimaryForKanaOrRomaji() {
+        val shimaru = DictEntry(
+            id = 1436560,
+            primary = "閉まる",
+            kanji = listOf("閉まる", "締まる", "緊まる"),
+            kana = listOf("しまる"),
+            glosses = listOf("to be shut"),
+            pos = listOf("v5r"),
+            common = true
+        )
+        val tokyo = DictEntry(
+            id = 1445420,
+            primary = "東京",
+            kanji = listOf("東京"),
+            kana = listOf("とうきょう"),
+            glosses = listOf("Tokyo"),
+            pos = listOf("n"),
+            common = true
+        )
+        val lookup: (String, Int) -> List<DictEntry> = { term, _ ->
+            when (term) {
+                "閉まる", "締まる", "緊まる", "しまる" -> listOf(shimaru)
+                else -> emptyList()
+            }
+        }
+        val empty: (String, Int) -> List<DictEntry> = { _, _ -> emptyList() }
+        val loose: (String, Int) -> List<DictEntry> = { reading, _ ->
+            if (reading == "ときょ") listOf(tokyo) else emptyList()
+        }
+
+        val kanjiHit = DictionarySearch.search("締まる", lookup, empty, loose).single()
+        assertEquals("締まる", searchHeadwordFor(kanjiHit))
+        assertEquals("閉まる", kanjiHit.entry.primary)
+
+        val deinflectedKanjiHit = DictionarySearch.search("締まった", lookup, empty, loose).single()
+        assertEquals("締まる", searchHeadwordFor(deinflectedKanjiHit))
+
+        val kanaHit = DictionarySearch.search("しまる", lookup, empty, loose).single()
+        assertEquals("閉まる", searchHeadwordFor(kanaHit))
+
+        val romajiHit = DictionarySearch.search("shimaru", lookup, empty, loose).single()
+        assertEquals("閉まる", searchHeadwordFor(romajiHit))
+
+        val looseRomajiHit = DictionarySearch.search("tokyo", lookup, empty, loose).single()
+        assertEquals("東京", searchHeadwordFor(looseRomajiHit))
     }
 }

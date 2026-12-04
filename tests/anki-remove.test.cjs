@@ -57,6 +57,9 @@ function load() {
   const store = loadTypeScript('src/rn/ui/search/useAnkiExport.ts', (name) => {
     if (name === 'react') return {useSyncExternalStore: () => undefined};
     if (name === '../../native/GatenAnki') return bridge;
+    if (name === '../../native/GatenDict') {
+      return {displayHeadword: (item) => item.headword || item.primary};
+    }
     if (name === '../../native/GatenHaptics') return {play: async () => {}};
     throw new Error(`Unexpected import: ${name}`);
   });

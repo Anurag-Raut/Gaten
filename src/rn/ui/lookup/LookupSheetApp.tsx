@@ -71,7 +71,7 @@ import {SearchKanjiScreen, SearchRadicalScreen} from "../search/ReferenceScreen"
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useAnkiExport} from "../search/useAnkiExport";
 import {distinctIdeographs} from "../components";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import * as GatenDict from "../../native/GatenDict";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import * as store from "../search/searchStore";
@@ -584,7 +584,7 @@ function EntryDetail({
                   {color: index === selected ? colors.primary : colors.onSurfaceVariant},
                 ]}
               >
-                {word.entries[0]?.primary ?? word.surface}
+                {word.entries[0] ? displayHeadword(word.entries[0]) : word.surface}
               </Text>
             </PressableScale>
           ))}
@@ -608,18 +608,18 @@ function EntryDetail({
       >
         <HeadwordSection hit={entry} />
         <MeaningSection glosses={entry.glosses} partsOfSpeech={entry.pos} />
-        <OtherSpellingsRow primary={entry.primary} spellings={entry.kanji} />
+        <OtherSpellingsRow primary={displayHeadword(entry)} spellings={entry.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             flat
             label={kanjiReferenceLabel(kanjiReference)}
-            characters={distinctIdeographs(entry.primary)}
+            characters={distinctIdeographs(displayHeadword(entry))}
             onOpenKanji={onOpenKanji}
           />
         )}
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
-        <ExampleSentencesSection key={entry.id} term={entry.primary} boxed />
+        <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} boxed />
         {/* The Anki action ends the entry's content in both orientations, so the reader scrolls to
             it with the entry it belongs to, drawn as the entry's own last section. */}
         <AddToAnkiBar

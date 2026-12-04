@@ -17,6 +17,7 @@ import com.facebook.react.bridge.WritableArray
 import com.gaten.app.data.SearchHistory
 import com.gaten.app.dict.DictionarySearch
 import com.gaten.app.dict.SearchHit
+import com.gaten.app.dict.searchHeadwordFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -225,6 +226,7 @@ class GatenDictModule(
     private fun SearchHit.toJsMap() = Arguments.createMap().apply {
         putInt("id", entry.id)
         putString("primary", entry.primary)
+        putString("headword", searchHeadwordFor(this@toJsMap))
         putArray("kanji", entry.kanji.toJsStrings())
         putArray("kana", entry.kana.toJsStrings())
         putArray("glosses", entry.glosses.toJsStrings())
@@ -247,6 +249,12 @@ class GatenDictModule(
     private fun JSONObject.toJsMap() = Arguments.createMap().apply {
         putInt("id", this@toJsMap.getInt("id"))
         putString("primary", this@toJsMap.getString("primary"))
+        val headword = if (this@toJsMap.has("headword") && !this@toJsMap.isNull("headword")) {
+            this@toJsMap.optString("headword").trim()
+        } else {
+            ""
+        }
+        if (headword.isNotEmpty()) putString("headword", headword)
         putArray("kanji", this@toJsMap.getJSONArray("kanji").toJsStrings())
         putArray("kana", this@toJsMap.getJSONArray("kana").toJsStrings())
         putArray("glosses", this@toJsMap.getJSONArray("glosses").toJsStrings())
@@ -263,6 +271,11 @@ class GatenDictModule(
     private fun ReadableMap.toHistoryJson(): JSONObject {
         val id = if (hasKey("id") && !isNull("id")) getInt("id") else 0
         val primary = if (hasKey("primary") && !isNull("primary")) getString("primary")?.trim() else null
+        val headword = if (hasKey("headword") && !isNull("headword")) {
+            getString("headword")?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         val match = if (hasKey("match") && !isNull("match")) getString("match") else null
         val form = if (hasKey("form") && !isNull("form")) getString("form") else null
         require(id != 0) { "Entry id is missing" }
@@ -273,6 +286,7 @@ class GatenDictModule(
         return JSONObject()
             .put("id", id)
             .put("primary", primary)
+            .apply { if (headword != null) put("headword", headword) }
             .put("kanji", getStringList("kanji"))
             .put("kana", getStringList("kana"))
             .put("glosses", getStringList("glosses"))
