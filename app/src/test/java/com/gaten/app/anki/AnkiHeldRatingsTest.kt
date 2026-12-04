@@ -125,6 +125,75 @@ class AnkiHeldRatingsTest {
         assertEquals(MAX_HELD, held.size)
     }
 
+    /** [nextToRate] over a queue of notes `1..count` read [SCHEDULE_LIMIT] deep; sends take cards off it. */
+    private class Session(val held: HeldRatings, count: Long) {
+        val queue = (1L..count).toMutableList()
+        val sent = mutableListOf<Long>()
+
+        fun next(): Long? = nextToRate(
+            held,
+            send = { keep ->
+                flushHeld(held, keep) {
+                    sent += it.noteId
+                    queue.remove(it.noteId)
+                    SendOutcome.SENT
+                }
+            },
+            read = { keys -> queue.take(SCHEDULE_LIMIT).firstOrNull { CardKey(it, 0) !in keys } }
+        )
+    }
+
+    @Test
+    fun anExhaustedBatchSendsAllButTheNewestAndReadsPastIt() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 20)
+        repeat(SCHEDULE_LIMIT) { session.held.rate(session.next()!!) }
+        assertEquals(emptyList<Long>(), session.sent)
+
+        assertEquals(9L, session.next())
+
+        assertEquals((1L..7L).toList(), session.sent)
+        assertEquals(listOf(8L), session.held.entries.map { it.noteId })
+    }
+
+    @Test
+    fun theEndOfTheDeckKeepsTheNewestRatingHeld() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 3)
+        repeat(3) { session.held.rate(session.next()!!) }
+
+        assertNull(session.next())
+        assertNull("asking again sends nothing more", session.next())
+
+        assertEquals(listOf(1L, 2L), session.sent)
+        assertEquals(listOf(3L), session.held.entries.map { it.noteId })
+    }
+
+    @Test
+    fun moreThanEightHeldSendsAllButTheNewestEvenWithACardToShow() {
+        val held = HeldRatings(MemoryStorage())
+        (1L..(MAX_HELD + 1L)).forEach { held.rate(it) }
+        val kept = mutableListOf<Int>()
+
+        val next = nextToRate(held, send = { keep -> kept += keep; flushHeld(held, keep) { SendOutcome.SENT } }) { 99L }
+
+        assertEquals(99L, next)
+        assertEquals(listOf(1), kept)
+        assertEquals(listOf(MAX_HELD + 1L), held.entries.map { it.noteId })
+    }
+
+    @Test
+    fun aCardFarDownTheQueueStillAwaitsItsRating() {
+        val queued = (100L until 160L).map { CardKey(it, 0) } + CardKey(5, 0)
+
+        assertTrue(awaitsRating(rating(), queued.take(SEND_CHECK_LIMIT), now) { newCard })
+        assertTrue(queued.size > SCHEDULE_LIMIT)
+    }
+
+    @Test
+    fun theSendCheckReadsTheScheduleDeeperThanTheNextCard() {
+        assertEquals("limit=8, deckID=?", scheduleSelection(SCHEDULE_LIMIT))
+        assertEquals("limit=100, deckID=?", scheduleSelection(SEND_CHECK_LIMIT))
+    }
+
     @Test
     fun undoTakesTheNewestRatingBackOneAtATime() {
         val storage = MemoryStorage()

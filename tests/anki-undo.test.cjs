@@ -43,8 +43,8 @@ function fakeAnki(count) {
   const rejection = () => Object.assign(new Error('boom'), {
     code: 'ANKI_PROVIDER', userInfo: {unsent: anki.held.length, flushedThrough: through()},
   });
-  const send = () => {
-    while (anki.held.length) {
+  const send = (keep = 0) => {
+    while (anki.held.length > keep) {
       if (anki.broken) throw rejection();
       const rating = anki.held.shift();
       anki.queue.splice(anki.queue.indexOf(rating.noteId), 1);
@@ -59,7 +59,8 @@ function fakeAnki(count) {
     nextCard: async () => {
       anki.calls.push('nextCard');
       const unheld = () => anki.queue.slice(0, MAX_BATCH).find((id) => !anki.held.some((r) => r.noteId === id));
-      if (unheld() == null) send();
+      if (anki.held.length > MAX_BATCH) send(1);
+      if (unheld() == null && anki.held.length > 1) send(1);
       const noteId = unheld();
       return noteId == null
         ? {kind: 'empty', flushedThrough: through()}
@@ -163,7 +164,7 @@ test('startDeck sends what an earlier session left before reading the queue', as
   assert.deepEqual(anki.sent, [[1, 2]]);
 });
 
-test('undo steps back eight ratings, and the end of the batch sends them all', async () => {
+test('undo steps back through the batch, and one rating stays undoable past its end', async () => {
   const {anki, view, rate, undo, start, canUndo} = load(12);
   await start();
   for (let i = 0; i < 7; i += 1) await rate();
@@ -172,21 +173,56 @@ test('undo steps back eight ratings, and the end of the batch sends them all', a
   assert.equal(canUndo(), false);
 
   for (let i = 0; i < 8; i += 1) await rate();
-  assert.equal(anki.sent.length, 8);
-  assert.deepEqual(anki.sent.map(([id]) => id), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(anki.sent.map(([id]) => id), [1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(view(), {note: 9, answered: 8, total: 12, revealed: false});
+  assert.equal(canUndo(), true);
+
+  await undo();
+  assert.deepEqual(view(), {note: 8, answered: 7, total: 12, revealed: false});
   assert.equal(canUndo(), false);
 });
 
-test('the last card sends everything before the session is done', async () => {
-  const {anki, step, rate, start, canUndo} = load(2);
+test('a finished deck keeps the last rating, which can still be undone', async () => {
+  const {store, anki, step, view, rate, undo, start, canUndo} = load(2);
   await start();
   await rate(2);
   await rate(4);
   assert.equal(step().kind, 'done');
-  assert.deepEqual(anki.sent, [[1, 2], [2, 4]]);
+  assert.deepEqual(anki.sent, [[1, 2]]);
+  assert.equal(canUndo(), true);
+
+  await undo();
+  assert.deepEqual(view(), {note: 2, answered: 1, total: 2, revealed: false});
+  assert.equal(canUndo(), false);
+
+  await rate(1);
+  assert.equal(step().kind, 'done');
+  assert.deepEqual(anki.sent, [[1, 2]]);
+  store.changeDeck();
+  await settle();
+  assert.deepEqual(anki.sent, [[1, 2], [2, 1]]);
+  assert.equal(step().kind, 'decks');
   assert.equal(canUndo(), false);
 });
+
+for (const [trigger, run] of [
+  ['leaving the app', (store) => store.onPaused()],
+  ['a minute idle', () => mock.timers.tick(60_000)],
+]) {
+  test(`${trigger} on a finished deck sends the last rating and ends its undo`, async () => {
+    const {store, anki, step, rate, start, canUndo} = load(1);
+    await start();
+    await rate();
+    assert.equal(step().kind, 'done');
+    assert.deepEqual(anki.sent, []);
+
+    run(store);
+    await settle();
+    assert.deepEqual(anki.sent, [[1, 3]]);
+    assert.equal(step().kind, 'done');
+    assert.equal(canUndo(), false);
+  });
+}
 
 test('leaving the app sends; coming back keeps the card and the count, with nothing to undo', async () => {
   const {store, anki, view, rate, start, canUndo} = load(5);

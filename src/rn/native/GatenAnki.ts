@@ -40,7 +40,7 @@ export interface ServedCard {
   mediaFiles: string[];
 }
 
-/** What the queue answered: the next card to rate, or nothing due and nothing held. */
+/** What the queue answered: the next card to rate, or none, the newest rating maybe still held. */
 export type NextCard = HeldState & (({ kind: "due" } & ServedCard) | { kind: "empty" });
 
 /** One card of the collection as AnkiDroid rendered it. */

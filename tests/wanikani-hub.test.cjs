@@ -1102,6 +1102,7 @@ async function finishSingleAnkiCard(gradeResult) {
   let visibleDeck = deck(7);
   let queueReads = 0;
   let held = false;
+  let sent = false;
   const store = mockStore({}, {
     status: async () => 'ready',
     decks: async () => [visibleDeck],
@@ -1112,10 +1113,16 @@ async function finishSingleAnkiCard(gradeResult) {
         return {kind: 'due', noteId: 71, ord: 0, token: 1, buttonLabels: ['Again', 'Good'],
           mediaFiles: [], flushedThrough: 0};
       }
-      // The batch is exhausted, so the bridge sends what it holds, and AnkiDroid takes the card off
-      // the deck it came from.
-      if (held) visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
-      return {kind: 'empty', flushedThrough: held ? 1 : 0};
+      // The deck is finished with the last rating still held.
+      return {kind: 'empty', flushedThrough: 0};
+    },
+    // Sending is when AnkiDroid takes the card off the deck it came from.
+    flush: async () => {
+      if (held && !sent) {
+        sent = true;
+        visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
+      }
+      return {flushedThrough: held ? 1 : 0};
     },
     card: async () => ({
       noteId: 71, modelId: 1, ord: 0, deckName: 'Deck 7', question: 'Q', answer: 'A', css: '',
