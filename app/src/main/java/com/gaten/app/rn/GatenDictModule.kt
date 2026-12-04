@@ -75,6 +75,7 @@ class GatenDictModule(
                     repository::lookup,
                     repository::lookupPrefix,
                     repository::lookupLoose,
+                    repository::lookupEnglish,
                 )
                 promise.resolve(hits.toJsArray())
             } catch (e: CancellationException) {
@@ -119,7 +120,7 @@ class GatenDictModule(
      */
     @ReactMethod
     fun isSearchable(query: String, promise: Promise) {
-        promise.resolve(DictionarySearch.isSearchable(DictionarySearch.normalize(query)))
+        promise.resolve(DictionarySearch.isSearchable(query))
     }
 
     /** The most recently opened dictionary entries, in the order they were opened. */
@@ -234,6 +235,7 @@ class GatenDictModule(
         putBoolean("common", entry.common)
         putString("match", match.name)
         putString("form", form)
+        if (matchedSense != null) putInt("matchedSense", matchedSense)
     }
 
     private fun List<String>.toJsStrings(): WritableArray =
@@ -262,6 +264,9 @@ class GatenDictModule(
         putBoolean("common", this@toJsMap.getBoolean("common"))
         putString("match", this@toJsMap.getString("match"))
         putString("form", this@toJsMap.getString("form"))
+        if (this@toJsMap.has("matchedSense") && !this@toJsMap.isNull("matchedSense")) {
+            putInt("matchedSense", this@toJsMap.getInt("matchedSense"))
+        }
     }
 
     private fun JSONArray.toJsStrings(): WritableArray = Arguments.createArray().apply {
@@ -294,6 +299,11 @@ class GatenDictModule(
             .put("common", hasKey("common") && !isNull("common") && getBoolean("common"))
             .put("match", match)
             .put("form", form)
+            .apply {
+                if (hasKey("matchedSense") && !isNull("matchedSense")) {
+                    put("matchedSense", getInt("matchedSense"))
+                }
+            }
     }
 
     private fun ReadableMap.getStringList(name: String): JSONArray {
@@ -322,6 +332,6 @@ class GatenDictModule(
         private const val KEY_RECENT_LOOKUPS = "recent_lookups"
         private const val MAX_RECENT_LOOKUPS = 12
 
-        private val MATCHES = setOf("EXACT", "NORMALIZED", "LOOSE", "PREFIX")
+        private val MATCHES = setOf("EXACT", "NORMALIZED", "LOOSE", "PREFIX", "ENGLISH")
     }
 }

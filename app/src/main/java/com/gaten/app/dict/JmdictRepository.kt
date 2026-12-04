@@ -85,6 +85,10 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
             "SELECT e.* FROM loose l JOIN entries e ON e.id = l.entry_id " +
                 "WHERE l.reading = ? ORDER BY l.common DESC, (e.kanji = '') DESC, e.id ASC LIMIT ?"
 
+        private const val ENGLISH_SQL =
+            "SELECT e.* FROM gloss_fts JOIN entries e ON e.id = gloss_fts.docid " +
+                "WHERE gloss_fts MATCH ? ORDER BY e.common DESC, LENGTH(e.gloss) ASC, e.id ASC LIMIT ?"
+
         /**
          * Proper nouns: JMdict carries almost none of them (池袋, 新宿, 秋葉原 are all absent), so
          * JMnedict name rows live in their own compact table. `term` is its primary key, which is
@@ -195,6 +199,41 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
             while (cursor.moveToNext()) {
                 val entry = cursor.readEntry()
                 if (seenIds.add(entry.id)) entries.add(entry)
+            }
+        }
+        return entries
+    }
+
+    fun lookupEnglish(query: String, limit: Int = 300): List<DictEntry> {
+        if (query.isEmpty() || limit <= 0) return emptyList()
+        val tokens = DictionarySearch.extractAsciiTokens(query.lowercase())
+        if (tokens.isEmpty()) return emptyList()
+
+        val exactFts = tokens.joinToString(" ") { "\"$it\"" }
+        val last = tokens.last()
+        val prefixFts = if (last.length >= 2) {
+            val head = tokens.dropLast(1).joinToString(" ") { "\"$it\"" }
+            if (head.isEmpty()) "$last*" else "$head $last*"
+        } else {
+            null
+        }
+
+        val entries = ArrayList<DictEntry>(minOf(limit, 64))
+        val seenIds = HashSet<Int>()
+        val exactLimit = if (prefixFts != null && limit > 1) limit - limit / 6 else limit
+        db.rawQuery(ENGLISH_SQL, arrayOf(exactFts, exactLimit.toString())).use { cursor ->
+            while (cursor.moveToNext() && entries.size < limit) {
+                val entry = cursor.readEntry()
+                if (seenIds.add(entry.id)) entries.add(entry)
+            }
+        }
+
+        if (prefixFts != null && entries.size < limit) {
+            db.rawQuery(ENGLISH_SQL, arrayOf(prefixFts, limit.toString())).use { cursor ->
+                while (cursor.moveToNext() && entries.size < limit) {
+                    val entry = cursor.readEntry()
+                    if (seenIds.add(entry.id)) entries.add(entry)
+                }
             }
         }
         return entries

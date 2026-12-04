@@ -183,7 +183,7 @@ androidComponents {
 // before the current schema — the lookup LEFT JOINs tables an older file never wrote. The builder
 // stamps `PRAGMA user_version` with the schema version (tools/build_jmdict_db.py, SCHEMA_VERSION)
 // and SQLite keeps it at bytes 60-63 of the file header, so reading those 64 bytes is enough.
-val dictionarySchemaVersion = 4
+val dictionarySchemaVersion = 5
 val verifyDictionaryAsset by tasks.registering {
     val asset = layout.projectDirectory.file("src/main/assets/db/jmdict.sqlite")
     description = "Fails the build when the generated JMdict asset is missing or of another schema version."

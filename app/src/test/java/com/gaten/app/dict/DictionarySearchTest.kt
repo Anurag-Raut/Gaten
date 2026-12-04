@@ -148,10 +148,10 @@ class DictionarySearchTest {
     // --- what is not searched --------------------------------------------------------------
 
     @Test
-    fun unsupportedEnglishIsNotSearched() {
-        assertTrue(search("cat", dictionary("猫" to entry("猫"))).isEmpty())
-        assertTrue(search("english", dictionary("ねこ" to entry("猫"))).isEmpty())
+    fun punctuationAndDigitsOnlyAreNotSearched() {
         assertTrue(search("123", dictionary("猫" to entry("猫"))).isEmpty())
+        assertTrue(search("...", dictionary("猫" to entry("猫"))).isEmpty())
+        assertTrue(search("x", dictionary("猫" to entry("猫"))).isEmpty())
     }
 
     // --- romaji ----------------------------------------------------------------------------
@@ -277,7 +277,6 @@ class DictionarySearchTest {
         }
     }
 
-    /** An English word is read only as far as its letters look like romaji, so it is not romaji. */
     @Test
     fun englishAndDigitsAreNotRomaji() {
         assertNull(DictionarySearch.kanaFromRomaji("cat"))
@@ -288,14 +287,18 @@ class DictionarySearchTest {
     }
 
     @Test
-    fun aSearchableQueryIsJapaneseOrRomaji() {
+    fun aSearchableQueryIsJapaneseOrAsciiWithLetter() {
         assertTrue(DictionarySearch.isSearchable("猫"))
         assertTrue(DictionarySearch.isSearchable("ねこ"))
         assertTrue(DictionarySearch.isSearchable("neko"))
         assertTrue(DictionarySearch.isSearchable("tokyo"))
-        assertFalse(DictionarySearch.isSearchable("cat"))
-        assertFalse(DictionarySearch.isSearchable("english"))
+        assertTrue(DictionarySearch.isSearchable("cat"))
+        assertTrue(DictionarySearch.isSearchable("english"))
+        assertTrue(DictionarySearch.isSearchable("ice cream"))
+        assertTrue(DictionarySearch.isSearchable("a"))
         assertFalse(DictionarySearch.isSearchable("123"))
+        assertFalse(DictionarySearch.isSearchable("..."))
+        assertFalse(DictionarySearch.isSearchable("   "))
         assertFalse(DictionarySearch.isSearchable(""))
     }
 
@@ -466,6 +469,116 @@ class DictionarySearchTest {
         }
     }
 
+    @Test
+    fun englishQueryRoutesToEnglishOnlyAndRanksBySenseTier() {
+        val koukai = entry("後悔", id = 1269510, common = true, glosses = listOf("regret, repentance, remorse"))
+        val kuyamu = entry("悔やむ", id = 1200450, common = true, glosses = listOf("to mourn, to lament", "to be sorry, to regret, to repent"))
+        val doumo = entry("どうも", id = 1009000, common = true, glosses = listOf("thank you, thanks", "much (thanks), very (sorry), quite (regret)"))
+        val ikan = entry("遺憾", id = 1159090, common = true, glosses = listOf("regrettable, unsatisfactory, deplorable"))
+        val kuyashinaki = entry("悔し泣き", id = 1200430, common = true, glosses = listOf("crying from vexation, tears of regret"))
+        val aitou = entry("哀悼", id = 1150350, common = true, glosses = listOf("condolence, regret, tribute"))
+        val uncommonExact = entry("悔恨", id = 1200470, common = false, glosses = listOf("regret, remorse"))
+
+        val dict = FakeDictionary(
+            englishRows = listOf(doumo, ikan, kuyashinaki, kuyamu, uncommonExact, aitou, koukai)
+        )
+
+        val hits = search("regret", dict)
+
+        assertEquals(
+            listOf("後悔", "悔恨", "哀悼", "悔やむ", "悔し泣き", "どうも", "遺憾"),
+            hits.map { it.entry.primary }
+        )
+        assertTrue(hits.all { it.match == SearchMatch.ENGLISH })
+        assertEquals(0, hits[0].matchedSense)
+        assertEquals(1, hits[3].matchedSense)
+        assertEquals(1, hits[5].matchedSense)
+        assertEquals("regret", hits[0].form)
+    }
+
+    @Test
+    fun englishRankingHandlesToPrefixParentheticalsAndTieBreakers() {
+        val kuiru = entry("悔いる", id = 1200400, common = true, glosses = listOf("to regret"))
+        val neko = entry("猫", id = 1467640, common = true, glosses = listOf("cat (esp. the domestic cat, Felis catus), feline"))
+        val nekoma = entry("猫", id = 2698030, common = false, glosses = listOf("cat"))
+        val dictionary = FakeDictionary(englishRows = listOf(nekoma, neko, kuiru))
+
+        val regretHits = search("regret", dictionary)
+        assertEquals("悔いる", regretHits.single().entry.primary)
+
+        val catHits = search("cat", dictionary)
+        assertEquals(listOf(1467640, 2698030), catHits.map { it.entry.id })
+    }
+
+    @Test
+    fun romajiAndEnglishQueryRunsRomajiFirstThenDedupedEnglish() {
+        val nekoEntry = entry("猫", id = 1, common = true, glosses = listOf("cat"))
+        val manekineko = entry("招き猫", id = 2, common = true, glosses = listOf("beckoning cat, maneki neko"))
+        val dict = FakeDictionary(
+            rows = mapOf("ねこ" to listOf(nekoEntry)),
+            englishRows = listOf(nekoEntry, manekineko)
+        )
+
+        val hits = search("neko", dict)
+
+        assertEquals(listOf(1, 2), hits.map { it.entry.id })
+        assertEquals(listOf(SearchMatch.EXACT, SearchMatch.ENGLISH), hits.map { it.match })
+    }
+
+    @Test
+    fun japaneseQueryDoesNotRunEnglishPath() {
+        var englishCalled = false
+        val hits = DictionarySearch.search(
+            raw = "猫",
+            lookup = { term, _ -> if (term == "猫") listOf(entry("猫", id = 1)) else emptyList() },
+            suggest = { _, _ -> emptyList() },
+            loose = { _, _ -> emptyList() },
+            english = { _, _ ->
+                englishCalled = true
+                listOf(entry("犬", id = 2))
+            }
+        )
+
+        assertFalse(englishCalled)
+        assertEquals(listOf("猫"), hits.map { it.entry.primary })
+    }
+
+    @Test
+    fun multiWordAndPunctuatedEnglishNormalizationAndRanking() {
+        val iceCream = entry("アイスクリーム", id = 1, common = true, glosses = listOf("ice cream"))
+        val ice = entry("アイス", id = 2, common = true, glosses = listOf("ice", "ice cream", "popsicle"))
+        val cone = entry("コーン", id = 3, common = true, glosses = listOf("(ice cream) cone"))
+        val dict = FakeDictionary(englishRows = listOf(cone, ice, iceCream))
+
+        val hits = search("  ICE   Cream  ", dict)
+
+        assertEquals(listOf("アイスクリーム", "アイス", "コーン"), hits.map { it.entry.primary })
+        assertEquals(listOf(0, 1, 0), hits.map { it.matchedSense })
+        assertEquals("ice cream", hits.first().form)
+
+        assertEquals("o'clock", DictionarySearch.normalizeEnglish("O’Clock "))
+        assertEquals("well-known", DictionarySearch.normalizeEnglish("well-known!"))
+        assertEquals("neko", DictionarySearch.normalizeEnglish("  NEKO  "))
+    }
+
+    @Test
+    fun singleLetterEnglishDoesNotTriggerEnglishPath() {
+        var englishCalled = false
+        val hits = DictionarySearch.search(
+            raw = "a",
+            lookup = { term, _ -> if (term == "あ") listOf(entry("亜", id = 1)) else emptyList() },
+            suggest = { _, _ -> emptyList() },
+            loose = { _, _ -> emptyList() },
+            english = { _, _ ->
+                englishCalled = true
+                listOf(entry("あ", id = 2, glosses = listOf("a")))
+            }
+        )
+
+        assertFalse(englishCalled)
+        assertEquals(listOf(SearchMatch.EXACT), hits.map { it.match })
+    }
+
     // --- fixtures --------------------------------------------------------------------------
 
     private fun search(
@@ -477,6 +590,7 @@ class DictionarySearchTest {
         lookup = dictionary::lookup,
         suggest = dictionary::suggest,
         loose = dictionary::lookupLoose,
+        english = dictionary::lookupEnglish,
         limit = limit
     )
 
@@ -485,15 +599,17 @@ class DictionarySearchTest {
         primary: String,
         kana: List<String> = listOf(primary),
         id: Int = primary.hashCode(),
-        pos: List<String> = emptyList()
+        pos: List<String> = emptyList(),
+        common: Boolean = false,
+        glosses: List<String> = listOf("gloss of $primary")
     ): DictEntry = DictEntry(
         id = id,
         primary = primary,
         kanji = listOf(primary),
         kana = kana,
-        glosses = listOf("gloss of $primary"),
+        glosses = glosses,
         pos = pos,
-        common = false
+        common = common
     )
 
     private fun dictionary(vararg rows: Pair<String, DictEntry>): FakeDictionary =
@@ -510,8 +626,9 @@ class DictionarySearchTest {
  * reading accessor the romaji fallback uses, keyed by the folded reading the build writes.
  */
 private class FakeDictionary(
-    private val rows: Map<String, List<DictEntry>>,
-    private val looseRows: Map<String, List<DictEntry>> = emptyMap()
+    private val rows: Map<String, List<DictEntry>> = emptyMap(),
+    private val looseRows: Map<String, List<DictEntry>> = emptyMap(),
+    private val englishRows: List<DictEntry> = emptyList()
 ) {
 
     fun lookup(term: String, limit: Int): List<DictEntry> = rows[term].orEmpty().take(limit)
@@ -528,4 +645,17 @@ private class FakeDictionary(
 
     fun lookupLoose(reading: String, limit: Int): List<DictEntry> =
         looseRows[reading].orEmpty().take(limit)
+
+    fun lookupEnglish(query: String, limit: Int): List<DictEntry> {
+        val tokens = DictionarySearch.extractAsciiTokens(query)
+        if (tokens.isEmpty()) return emptyList()
+        return englishRows
+            .filter { entry ->
+                val joined = entry.glosses.joinToString(" ").lowercase()
+                tokens.all { token ->
+                    Regex("(?<![a-z0-9])${Regex.escape(token)}").containsMatchIn(joined)
+                }
+            }
+            .take(limit)
+    }
 }

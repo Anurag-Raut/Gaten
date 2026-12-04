@@ -69,7 +69,7 @@ NAME_PROBES = ("池袋", "新宿", "秋葉原")
 # refused by the build rather than reaching a device whose queries expect something else — and a copy
 # already extracted into an installed app is replaced, because `JmdictRepository` compares the SQLite
 # header (which holds this field) with the packaged asset's.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: Longest stored name gloss; keeps the table at ~21 MB for ~624k terms.
 NAME_GLOSS_CHARS = 40
@@ -185,6 +185,7 @@ CREATE TABLE loose(
   common   INTEGER NOT NULL
 );
 CREATE INDEX idx_loose_reading ON loose(reading);
+CREATE VIRTUAL TABLE gloss_fts USING fts4(content='entries', gloss, tokenize=unicode61);
 """
 
 NAME_LOOKUP_SQL = "SELECT kind, gloss FROM names WHERE term = ? ORDER BY rank ASC LIMIT 2"
@@ -484,6 +485,8 @@ def build_sqlite(json_path, db_path):
             entry_count += 1
             term_count += len(term_rows)
             loose_count += len(loose_rows)
+        conn.execute("INSERT INTO gloss_fts(docid, gloss) SELECT id, gloss FROM entries")
+        conn.execute("INSERT INTO gloss_fts(gloss_fts) VALUES('optimize')")
         conn.commit()
     finally:
         conn.close()

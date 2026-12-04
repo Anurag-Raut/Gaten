@@ -7,7 +7,7 @@
 import { NativeModules } from "react-native";
 
 /** How one result reached the query, most likely first: exact, then folded/deinflected, then the romaji reader's collapsed reading, then a prefix suggestion. */
-export type SearchMatch = "EXACT" | "NORMALIZED" | "LOOSE" | "PREFIX";
+export type SearchMatch = "EXACT" | "NORMALIZED" | "LOOSE" | "PREFIX" | "ENGLISH";
 
 /** One row of the search screen: the entry, how it matched, and the form of it that matched. */
 export interface SearchResult {
@@ -23,10 +23,9 @@ export interface SearchResult {
   /** Human-readable parts of speech. */
   pos: string[];
   common: boolean;
-  /** How the entry was reached. `LOOSE` is the romaji reader's long-vowel collapse. */
   match: SearchMatch;
-  /** The spelling that reached the entry: the query, or the folded/deinflected form. */
   form: string;
+  matchedSense?: number;
 }
 
 /** One example sentence from the bundled corpus: the Japanese line and its English translation. */
