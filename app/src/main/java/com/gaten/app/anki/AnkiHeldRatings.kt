@@ -32,9 +32,6 @@ private const val KEPT_FOR_UNDO = 1
 /** Anki's first button. */
 private const val AGAIN_EASE = 1
 
-/** AnkiDroid's type codes for the cards that run on same-day steps: new, learning, relearning. */
-private val SAME_DAY_CARD_TYPES = setOf(0, 1, 3)
-
 /** What names a card to AnkiDroid's provider. */
 internal data class CardKey(val noteId: Long, val ord: Int)
 
@@ -248,17 +245,11 @@ internal fun flushHeld(
 }
 
 /**
- * Whether sending [rating] could make its card due again today: Again always, and anything short of
- * Easy on a card that was served new, learning or relearning, which runs on same-day steps. Easy is
- * the last of three or more buttons. A card whose type could not be read is judged by the rating
- * alone.
+ * Whether sending [rating] is expected to bring its card straight back: only Again does, whatever the
+ * card. Hard or Good on a learning step may make it due later today, but not at once, so those stay
+ * undoable.
  */
-internal fun bringsCardBackToday(rating: HeldRating): Boolean {
-    if (rating.ease == AGAIN_EASE) return true
-    val buttons = rating.buttonLabels.size
-    val easy = buttons >= 3 && rating.ease == buttons
-    return !easy && rating.schedule.type in SAME_DAY_CARD_TYPES
-}
+internal fun bringsCardBackToday(rating: HeldRating): Boolean = rating.ease == AGAIN_EASE
 
 /**
  * The next card to rate, as [read] finds one among the cards not in [HeldRatings.keys].
@@ -266,7 +257,7 @@ internal fun bringsCardBackToday(rating: HeldRating): Boolean {
  * Ratings are sent, all but the newest, when more than [MAX_HELD] have piled up and when [read] finds
  * nothing, after which it reads again. The newest is still held then, so it can still be undone, and
  * its card is still skipped. When that read finds nothing either, the deck is at its end: a newest
- * rating that [bringsCardBackToday] is sent too, giving up its undo so the card can come back as
+ * rating of Again ([bringsCardBackToday]) is sent too, giving up its undo so the card can come back as
  * AnkiDroid would serve it. Null means the deck has nothing else to rate. [send] sends the oldest
  * ratings until its argument remain.
  */
