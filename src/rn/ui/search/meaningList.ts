@@ -29,8 +29,56 @@ export const MEANING_PREVIEW_SENSES = 3;
  */
 export const MEANING_COLLAPSE_ABOVE = 4;
 
+/**
+ * The most alternatives a subject's meaning list shows before the rest go behind the toggle. A list
+ * collapses only when it holds more than this, and then shows exactly this many.
+ */
+export const ALTERNATE_PREVIEW = 5;
+
+/** How many of [count] senses sit behind the toggle: none until there are more than four. */
+export function hiddenSenseCount(count: number): number {
+  return count > MEANING_COLLAPSE_ABOVE ? count - MEANING_PREVIEW_SENSES : 0;
+}
+
+/** How many of [count] alternatives sit behind the toggle: none until there are more than five. */
+export function hiddenAlternateCount(count: number): number {
+  return count > ALTERNATE_PREVIEW ? count - ALTERNATE_PREVIEW : 0;
+}
+
+/** The caption over a numbered sense list: singular for one sense (or none), plural for several. */
+export function sensesCaption(count: number): string {
+  return count > 1 ? "Meanings" : "Meaning";
+}
+
+/**
+ * The one wording every expand toggle uses: "Show N more" closed and "Show fewer" open. [noun], as
+ * [singular, plural], names what is counted for a screen reader.
+ */
+export function expandToggleLabel(
+  expanded: boolean,
+  hidden: number,
+  noun?: readonly [string, string],
+): string {
+  if (expanded) return noun == null ? "Show fewer" : `Show fewer ${noun[1]}`;
+  const base = `Show ${hidden} more`;
+  return noun == null ? base : `${base} ${hidden === 1 ? noun[0] : noun[1]}`;
+}
+
+/** A dictionary line is stated in lower case; it is presented capitalised, as its own line. */
+export function capitaliseGloss(gloss: string): string {
+  return gloss.length > 0 ? `${gloss[0].toUpperCase()}${gloss.slice(1)}` : gloss;
+}
+
 const OPENERS = "([";
 const CLOSERS = ")]";
+
+/**
+ * The senses a list draws, each as its synonym lines. A blank sense has no lines to show, so it is
+ * neither a row nor counted by the caption, the count or the toggle.
+ */
+export function senseLines(glosses: readonly string[]): string[][] {
+  return glosses.map(splitSense).filter((synonyms) => synonyms.length > 0);
+}
 
 /**
  * The synonyms of one sense, one per line: split at ", " only where no bracket is open, trimmed,

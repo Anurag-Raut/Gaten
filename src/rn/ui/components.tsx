@@ -6,8 +6,8 @@
 
 /**
  * The shared building blocks the Compose screens had in `ui/components`: the card and the
- * press-scale primitive that drives it, the notice card, the chips, the buttons, the icon glyph
- * and the kanji strip. Screens read their colours from `useTheme` and their sizes from `tokens`.
+ * press-scale primitive that drives it, the notice card, the chips, the buttons and the icon
+ * glyph. Screens read their colours from `useTheme` and their sizes from `tokens`.
  */
 import React from "react";
 import {
@@ -20,10 +20,6 @@ import {
 import Svg, {Path} from "react-native-svg";
 import {PressableScale, type PressScale} from "./PressableScale";
 import {ICON_PATHS, type IconName} from "./icons";
-import {useKanjiReferenceSource} from "./kanjiReference";
-import {kanjiPillAccessibilityLabel} from "./reference/kanji-meanings";
-import {ReferenceTile} from "./reference/ReferenceText";
-import {useKanjiMeanings} from "./reference/useKanjiMeanings";
 import {useTheme} from "./theme";
 import {
   CARD_ELEVATION,
@@ -476,65 +472,4 @@ export function distinctIdeographs(word: string): string[] {
     out.push(character);
   }
   return out;
-}
-
-/**
- * The horizontally scrolling kanji chips under a word: one chip per ideograph of the headword.
- *
- * Each chip is a control and ticks like every other one (see [PressableScale]); the strip adds no
- * haptic of its own.
- *
- * The strip brings all of its own vertical spacing — 8 dp above the label and 4 dp below it — as the
- * Kotlin's does, so a caller puts nothing between it and what is above.
- */
-export function KanjiStrip({
-  characters,
-  selected = null,
-  onKanji,
-  label = "WaniKani kanji",
-}: {
-  characters: string[];
-  selected?: string | null;
-  onKanji: (character: string) => void;
-  label?: string | null;
-}) {
-  const {colors} = useTheme();
-  const source = useKanjiReferenceSource();
-  const meanings = useKanjiMeanings(characters, source);
-  if (characters.length === 0) {
-    return null;
-  }
-  return (
-    <View>
-      {label != null && (
-        <Text
-          style={[
-            typeScale.labelSmall,
-            {
-              color: colors.onSurfaceVariant,
-              marginTop: spacing.s,
-              marginBottom: spacing.xs,
-            },
-          ]}
-        >
-          {label}
-        </Text>
-      )}
-      <View style={{flexDirection: "row", flexWrap: "wrap", gap: spacing.s}}>
-        {characters.map((character) => {
-          const meaning = meanings.get(character) ?? null;
-          return (
-            <ReferenceTile
-              key={character}
-              glyph={character}
-              name={meaning}
-              selected={character === selected}
-              onPress={() => onKanji(character)}
-              accessibilityLabel={kanjiPillAccessibilityLabel(character, meaning)}
-            />
-          );
-        })}
-      </View>
-    </View>
-  );
 }
