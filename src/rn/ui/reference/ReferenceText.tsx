@@ -18,7 +18,10 @@ import { StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-na
 import { PressableScale } from "../PressableScale";
 import { useTheme } from "../theme";
 import { parseMnemonic, type MnemonicKind } from "./mnemonic-markup";
+import { capitaliseGloss, splitAnkiSenses } from "./anki-senses";
 import { KANJI_LETTERING, shape, spacing, typeScale } from "../tokens";
+
+export { splitAnkiSenses };
 
 /** A titled block: the caption and whatever it introduces, spaced from what is above it. */
 export function ReferenceSection({
@@ -188,10 +191,28 @@ export function ReferenceExample({
   );
 }
 
-/**
- * A related item in a vertical list: its glyph and its name on one row, a control when there is
- * somewhere to go. The glyph is the kanji lettering every other glyph in the app wears.
- */
+export function MeaningSenses({ senses }: { senses: string[] }) {
+  const { colors } = useTheme();
+  const [first, ...rest] = senses;
+  if (first == null) return null;
+  return (
+    <>
+      <ReferenceValue>{capitaliseGloss(first)}</ReferenceValue>
+      {rest.map((sense, index) => (
+        <Text
+          key={index}
+          style={[
+            typeScale.bodyMedium,
+            { color: colors.onSurface, marginTop: spacing.m },
+          ]}
+        >
+          {capitaliseGloss(sense)}
+        </Text>
+      ))}
+    </>
+  );
+}
+
 export function ReferenceTile({
   glyph,
   name,
@@ -204,12 +225,14 @@ export function ReferenceTile({
   accessibilityLabel?: string;
 }) {
   const { colors } = useTheme();
+  const hasGlyph = glyph != null && glyph !== "";
+  const hasName = name != null && name !== "";
   const content = (
     <>
-      {glyph != null && (
+      {hasGlyph && (
         <Text
           style={[
-            typeScale.displaySmall,
+            typeScale.valueLarge,
             KANJI_LETTERING,
             { color: colors.onSurface },
           ]}
@@ -217,7 +240,7 @@ export function ReferenceTile({
           {glyph}
         </Text>
       )}
-      {name != null && name !== "" && (
+      {hasName && (
         <Text
           style={[
             typeScale.bodyMedium,
@@ -231,13 +254,14 @@ export function ReferenceTile({
   );
   const style = {
     minHeight: 48,
+    maxWidth: "100%" as const,
     flexDirection: "row" as const,
     alignItems: "center" as const,
-    gap: spacing.m,
+    gap: spacing.s,
     paddingHorizontal: spacing.m,
+    paddingVertical: spacing.xs,
     borderRadius: shape.small,
     backgroundColor: colors.surfaceVariant,
-    alignSelf: "stretch" as const,
   };
   return onPress == null ? (
     <View style={style}>{content}</View>

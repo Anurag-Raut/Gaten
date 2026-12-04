@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
   hero: {alignItems: "center", marginTop: spacing.l, marginBottom: spacing.xl},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
   taskPillWrap: {marginTop: spacing.m},
-  composition: {gap: spacing.s},
+  composition: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s},
   readingRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
   stepActions: {flexDirection: "row", alignItems: "center", gap: spacing.m},
   stepBack: {flex: 1},
