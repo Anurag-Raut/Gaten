@@ -261,7 +261,8 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   }
   const session = hub.pausedLesson;
   if (session != null) {
-    const remaining = Math.max(0, session.batch.length - session.quizIndex);
+    // Subjects with a prompt still owed: a missed one is asked later, so position says nothing.
+    const remaining = new Set(session.queue.map((prompt) => prompt.index)).size;
     return {
       ...lessonsRow("Lesson session in progress"),
       extra: [`Progress · ${session.doneParts} of ${session.totalParts} parts`, summarizeBatch(session)]
@@ -276,7 +277,12 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   const saved = overview?.saved ?? null;
   if (saved != null) {
     // A batch left part-way - kept on the device, so it is here after the app was closed too.
-    const left = Math.max(0, saved.subjectIds.length - (saved.phase === "teaching" ? 0 : saved.quizIndex));
+    const left =
+      saved.phase === "teaching"
+        ? saved.subjectIds.length
+        : saved.queue != null && saved.queue.length > 0
+          ? new Set(saved.queue.map((prompt) => prompt.subjectId)).size
+          : Math.max(0, saved.subjectIds.length - saved.quizIndex);
     return {
       ...lessonsRow("Resume lessons"),
       extra: saved.phase === "teaching" ? "Teaching in progress" : "Quiz in progress",

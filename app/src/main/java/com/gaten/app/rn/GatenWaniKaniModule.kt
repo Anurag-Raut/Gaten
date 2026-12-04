@@ -10,6 +10,7 @@ import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
@@ -19,8 +20,10 @@ import com.gaten.app.wanikani.WaniKaniAudio
 import com.gaten.app.wanikani.WaniKaniAudioPlayer
 import com.gaten.app.wanikani.WaniKaniLessonPreferences
 import com.gaten.app.wanikani.WaniKaniLessonResume
+import com.gaten.app.wanikani.WaniKaniReadingHint
 import com.gaten.app.wanikani.WaniKaniPlayback
 import com.gaten.app.wanikani.WaniKaniSavedLesson
+import com.gaten.app.wanikani.WaniKaniSavedPrompt
 import com.gaten.app.wanikani.WaniKaniVoice
 import com.gaten.app.wanikani.decodeSavedLesson
 import com.gaten.app.wanikani.isValidApprenticePause
@@ -222,6 +225,24 @@ class GatenWaniKaniModule(
         putInt("incorrectMeaning", incorrectMeaning)
         putInt("incorrectReading", incorrectReading)
         putBoolean("startPending", startPending)
+        putArray("queue", queue.toJsPrompts())
+        putArray("done", done.toJsPrompts())
+    }
+
+    private fun List<WaniKaniSavedPrompt>.toJsPrompts(): WritableArray = Arguments.createArray().apply {
+        this@toJsPrompts.forEach { prompt ->
+            pushMap(
+                Arguments.createMap().apply {
+                    putInt("subjectId", prompt.subjectId)
+                    putString("part", prompt.part)
+                }
+            )
+        }
+    }
+
+    private fun ReadableArray.toSavedPrompts(): List<WaniKaniSavedPrompt> = (0 until size()).mapNotNull {
+        val prompt = getMap(it) ?: return@mapNotNull null
+        WaniKaniSavedPrompt(prompt.getInt("subjectId"), prompt.getString("part") ?: return@mapNotNull null)
     }
 
     /**
@@ -232,7 +253,7 @@ class GatenWaniKaniModule(
     fun saveLessonProgress(
         subjectIds: ReadableArray, phase: String, teachIndex: Double, teachStep: Double,
         quizIndex: Double, part: String, incorrectMeaning: Double, incorrectReading: Double,
-        startPending: Boolean, promise: Promise
+        startPending: Boolean, queue: ReadableArray, done: ReadableArray, promise: Promise
     ) {
         scope.launch {
             try {
@@ -240,7 +261,8 @@ class GatenWaniKaniModule(
                 val saved = decodeSavedLesson(
                     WaniKaniSavedLesson(
                         ids, phase, teachIndex.toInt(), teachStep.toInt(), quizIndex.toInt(), part,
-                        incorrectMeaning.toInt(), incorrectReading.toInt(), startPending
+                        incorrectMeaning.toInt(), incorrectReading.toInt(), startPending,
+                        queue.toSavedPrompts(), done.toSavedPrompts()
                     ).toJson()
                 )
                 promise.resolve(saved != null && WaniKaniRepository.saveLessonProgress(reactApplicationContext, saved))
@@ -1270,6 +1292,17 @@ class GatenWaniKaniModule(
             retryAfterSeconds?.let { putDouble("retryAfterSeconds", it.toDouble()) }
         }
 
+    private fun List<WaniKaniReadingHint>.toJsHints(): WritableArray = Arguments.createArray().apply {
+        this@toJsHints.forEach { hint ->
+            pushMap(
+                Arguments.createMap().apply {
+                    putString("reading", hint.reading)
+                    putString("type", hint.type)
+                }
+            )
+        }
+    }
+
     private fun WaniKaniReviewItem.toJsMap(): WritableMap = Arguments.createMap().apply {
         putInt("subjectId", subjectId)
         putString("type", type)
@@ -1282,19 +1315,7 @@ class GatenWaniKaniModule(
         putString("primaryReading", primaryReading)
         putString("readingType", readingType)
         putArray("audios", audios.toJsAudios())
-        putArray(
-            "otherReadings",
-            Arguments.createArray().apply {
-                otherReadings.forEach { hint ->
-                    pushMap(
-                        Arguments.createMap().apply {
-                            putString("reading", hint.reading)
-                            putString("type", hint.type)
-                        }
-                    )
-                }
-            }
-        )
+        putArray("otherReadings", otherReadings.toJsHints())
         putInt("level", level)
         putString("meaningMnemonic", meaningMnemonic)
         putString("readingMnemonic", readingMnemonic)
@@ -1328,6 +1349,8 @@ class GatenWaniKaniModule(
         putString("primaryMeaning", primaryMeaning)
         putArray("readings", readings.toJsArray())
         putString("primaryReading", primaryReading)
+        putString("readingType", readingType)
+        putArray("otherReadings", otherReadings.toJsHints())
         putString("readingMnemonic", readingMnemonic)
         putString("meaningMnemonic", meaningMnemonic)
         putArray("audios", audios.toJsAudios())

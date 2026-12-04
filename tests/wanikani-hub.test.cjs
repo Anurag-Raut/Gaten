@@ -300,6 +300,7 @@ test('paused lesson session reports progress and actual mixed batch types', () =
   const pausedLesson = {
     batch: [{type: 'radical'}, {type: 'radical'}, {type: 'kanji'}, {type: 'vocabulary'}, {type: 'kana_vocabulary'}],
     quizIndex: 2,
+    queue: [{index: 2, part: 'meaning'}, {index: 3, part: 'meaning'}],
     doneParts: 3,
     totalParts: 11,
   };
@@ -357,7 +358,7 @@ test('a reached daily limit hides a paused lesson resume action', () => {
   const [, lessons] = models(hub({
     summary: snapshot({lessonsNow: 2}),
     learningPreferences: {dailyLimit: 3, learnedToday: 3},
-    pausedLesson: {batch: [{type: 'kanji'}], quizIndex: 0, doneParts: 1, totalParts: 3},
+    pausedLesson: {batch: [{type: 'kanji'}], queue: [{index: 0, part: 'meaning'}], doneParts: 1, totalParts: 3},
   }));
   assert.equal(lessons.tap, null);
   assert.match(moduleText(lessons), /Daily limit reached/);

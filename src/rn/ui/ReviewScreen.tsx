@@ -441,6 +441,7 @@ export function ReviewScreen({
             onNext={() => reviewActions.lessonNext()}
             onEntry={(text) => reviewActions.lessonEntry(text)}
             onCheck={() => reviewActions.lessonCheck()}
+            onContinue={() => reviewActions.lessonContinue()}
             onRetrySubmit={() => reviewActions.lessonRetrySubmit()}
           />
         ) : step.kind === "wkFailed" ? (

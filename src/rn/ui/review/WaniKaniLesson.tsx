@@ -15,10 +15,12 @@
  * changes, so the step is the unit its Next and its Back move in: the reader can re-read the meaning
  * of the word before them without losing their place in the batch.
  *
- * The quiz is judged exactly like a review - the reading through the same converter, the meaning
- * case- and spacing-insensitively - but a finished subject is sent with `PUT /assignments/<id>/start`
- * rather than a review, which is what moves it into the review queue. Each subject is started the
- * moment its quiz is passed, so leaving mid-batch keeps what was already finished.
+ * The quiz is judged exactly like a review - the same checks, nudges and answer details - and a wrong
+ * answer stops on its card behind Continue the same way. Unlike a review it cannot be edited there:
+ * the missed part comes back later in the quiz. A finished subject is sent with
+ * `PUT /assignments/<id>/start` rather than a review, which is what moves it into the review queue.
+ * Each subject is started the moment its quiz is passed, so leaving mid-batch keeps what was already
+ * finished.
  */
 import React, {useEffect, useRef, useState} from "react";
 import {
@@ -28,7 +30,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import {KeyboardAvoidingView} from "react-native-keyboard-controller";
+import {KeyboardAvoidingView, KeyboardController} from "react-native-keyboard-controller";
 import Animated, {useReducedMotion} from "react-native-reanimated";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
@@ -48,7 +50,8 @@ import {SubjectBadge, TaskLabel} from "./wanikani-card-ui";
 import {RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
-import {lessonJudgement} from "./wanikani-cue";
+import {lessonCue} from "./wanikani-cue";
+import {AnswerRefusal, WaniKaniAnswerDetails, WaniKaniComposition} from "./WaniKaniAnswerDetails";
 import {useJudgedAnswer} from "./useJudgedAnswer";
 import {PronunciationButton} from "./PronunciationButton";
 import {atTeachStart, lessonStepsOf, teachForward, type LessonStep} from "./wanikani-lesson-steps";
@@ -59,8 +62,6 @@ import {
   ReferenceBody,
   ReferenceReading,
   ReferenceSection,
-  ReferenceTile,
-  ReferenceTileGroup,
   ReferenceWord,
 } from "../reference/ReferenceText";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
@@ -89,22 +90,11 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
       );
     case "composition":
       return (
-        <ReferenceSection
-          title={item.type === "kanji" ? "Radical composition" : "Kanji composition"}
+        <WaniKaniComposition
+          type={item.type}
+          components={item.components}
           topGap={FIRST_SECTION_GAP}
-        >
-          <ReferenceTileGroup>
-            {item.components
-              .filter((component) => component.character != null || component.name != null)
-              .map((component) => (
-                <ReferenceTile
-                  key={component.id}
-                  glyph={component.character}
-                  name={component.name ?? ""}
-                />
-              ))}
-          </ReferenceTileGroup>
-        </ReferenceSection>
+        />
       );
     case "examples":
       // WaniKani gives a kanji no sentences, only the words it appears in, so a kanji's examples are
@@ -143,6 +133,7 @@ export function WaniKaniLesson({
   onNext,
   onEntry,
   onCheck,
+  onContinue,
   onRetrySubmit,
 }: {
   session: WaniKaniLessonSession;
@@ -152,6 +143,7 @@ export function WaniKaniLesson({
   onNext: () => void;
   onEntry: (text: string) => void;
   onCheck: () => void;
+  onContinue: () => void;
   onRetrySubmit: () => void;
 }) {
   const {colors} = useTheme();
@@ -162,28 +154,41 @@ export function WaniKaniLesson({
   const contentInset = contentInsetFor(width);
   const scrollRef = useRef<ScrollView>(null);
   // The answer's own cue, fired on the judgement and not on the renders that follow it; the key it
-  // returns is what the answer field's shake is pinned to.
-  const shakeKey = useJudgedAnswer(lessonJudgement, session);
+  // returns is what the answer field's shake is pinned to. A refused entry earns the same shake.
+  const shakeKey = useJudgedAnswer(lessonCue, session);
+  const paused = session.phase === "reviewed";
   const teaching = session.phase === "teaching";
   const item = teaching ? session.batch[session.teachIndex] : session.batch[session.quizIndex];
 
-  // The step before this one may have been long, so every step swap starts reading at the top of
-  // the card rather than wherever the last one was left scrolled to.
+  // The step before this one may have been long, so every step or prompt swap starts reading at the
+  // top of the card rather than wherever the last one was left scrolled to.
   useEffect(() => {
     scrollRef.current?.scrollTo({y: 0, animated: false});
-  }, [session.teachIndex, session.teachStep]);
+  }, [session.teachIndex, session.teachStep, session.turn]);
+  // A wrong answer is read, not typed: the keyboard goes, and the field keeps focus so that a
+  // hardware Enter still continues.
+  useEffect(() => {
+    if (paused) void KeyboardController.dismiss({keepFocus: true});
+  }, [paused]);
 
   if (item == null) return null;
 
   const reading = session.part === "reading";
   const starting = session.phase === "starting";
   const failed = session.phase === "startFailed";
-  // A correct quiz answer is shown in green while it is sent, matching the review's own result.
-  const answerColor = session.feedback?.tone === "right" ? colors.success : colors.onSurface;
+  // The typed answer wears the outcome, as in a review: red while a wrong one is read, green while a
+  // correct one is sent.
+  const answerColor = paused
+    ? colors.error
+    : session.feedback?.tone === "right"
+      ? colors.success
+      : colors.onSurface;
   const characters = item.characters;
   const single = characters != null && [...characters].length === 1;
   const progress = session.doneParts / Math.max(1, session.totalParts);
-  const position = teaching ? session.teachIndex : session.quizIndex;
+  // The quiz counts subjects with nothing left to ask, so a missed prompt never moves it back.
+  const finished = session.batch.length - new Set(session.queue.map((prompt) => prompt.index)).size;
+  const position = teaching ? session.teachIndex : Math.min(finished, session.batch.length - 1);
   const atStart = atTeachStart(session);
   const step = teaching ? lessonStepsOf(item)[session.teachStep] : null;
   const lastStep =
@@ -245,12 +250,15 @@ export function WaniKaniLesson({
                 <View style={styles.answerField}>
                   <AnswerShake shakeKey={shakeKey}>
                     <AnswerInput
-                      key={`${session.quizIndex}:${session.part}`}
+                      key={session.turn}
                       value={session.entry}
                       onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
                       placeholder={reading ? "こたえ" : "Type the meaning"}
-                      editable={!busy && !starting && !failed}
+                      editable={!starting && !failed}
                       autoFocus
+                      showSoftInputOnFocus={!paused}
+                      caretHidden={paused}
+                      contextMenuHidden={paused}
                       autoCapitalize="none"
                       autoCorrect={false}
                       spellCheck={false}
@@ -259,13 +267,18 @@ export function WaniKaniLesson({
                       accessibilityLabel={reading ? "Reading answer" : "Meaning answer"}
                       style={{color: answerColor}}
                       onSubmitEditing={() => {
-                        if (session.entry.trim() !== "") onCheck();
+                        if (paused) onContinue();
+                        else if (session.entry.trim() !== "") onCheck();
                       }}
                     />
                   </AnswerShake>
                 </View>
+                {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
                 {session.feedback != null && (
-                  <Feedback tone={session.feedback.tone} text={session.feedback.text} />
+                  <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
+                )}
+                {paused && (
+                  <WaniKaniAnswerDetails key={session.turn} item={item} part={session.part} />
                 )}
                 {failed && (
                   <Text
@@ -306,6 +319,8 @@ export function WaniKaniLesson({
               style={styles.stepNext}
             />
           </View>
+        ) : paused ? (
+          <FilledAction label="Continue" onPress={onContinue} />
         ) : failed ? (
           <FilledAction
             label={session.authRejected ? "Reconnect" : "Send again"}

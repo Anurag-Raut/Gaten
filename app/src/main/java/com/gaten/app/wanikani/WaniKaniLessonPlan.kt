@@ -94,8 +94,15 @@ data class WaniKaniSavedLesson(
     val incorrectMeaning: Int,
     val incorrectReading: Int,
     /** True when the subject at [quizIndex] passed its quiz but its start was not confirmed. */
-    val startPending: Boolean
+    val startPending: Boolean,
+    /** The quiz prompts still owed, in order; empty in a record written before the quiz had a queue. */
+    val queue: List<WaniKaniSavedPrompt> = emptyList(),
+    /** The quiz parts already passed. */
+    val done: List<WaniKaniSavedPrompt> = emptyList()
 )
+
+/** One quiz prompt of a saved batch: a subject, and `meaning` or `reading`. */
+data class WaniKaniSavedPrompt(val subjectId: Int, val part: String)
 
 /** A saved batch brought back in line with the live queue. */
 data class WaniKaniResumedLesson(
@@ -169,8 +176,25 @@ private fun fresh(
     part = part,
     incorrectMeaning = incorrectMeaning,
     incorrectReading = incorrectReading,
-    startPending = startPending
+    startPending = startPending,
+    queue = saved.queue.filter { prompt -> items.any { it.subjectId == prompt.subjectId } },
+    done = saved.done.filter { prompt -> items.any { it.subjectId == prompt.subjectId } }
 )
+
+private fun List<WaniKaniSavedPrompt>.toJsonArray(): JSONArray =
+    JSONArray(map { JSONObject().put("subject", it.subjectId).put("part", it.part) })
+
+/** The prompts in [array] that name one of [ids] and a part, without repeats; the rest are dropped. */
+private fun decodeSavedPrompts(array: JSONArray?, ids: List<Int>): List<WaniKaniSavedPrompt> {
+    if (array == null) return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val entry = array.optJSONObject(index) ?: return@mapNotNull null
+        val subject = entry.optInt("subject", 0).takeIf { it in ids } ?: return@mapNotNull null
+        val part = entry.optString("part", "").takeIf { it == "meaning" || it == "reading" }
+            ?: return@mapNotNull null
+        WaniKaniSavedPrompt(subject, part)
+    }.distinct()
+}
 
 internal fun WaniKaniSavedLesson.toJson(): String = JSONObject()
     .put("v", 1)
@@ -183,6 +207,8 @@ internal fun WaniKaniSavedLesson.toJson(): String = JSONObject()
     .put("incorrectMeaning", incorrectMeaning)
     .put("incorrectReading", incorrectReading)
     .put("startPending", startPending)
+    .put("queue", queue.toJsonArray())
+    .put("done", done.toJsonArray())
     .toString()
 
 /** The saved batch in [text], or null when it is not one this build wrote and can trust. */
@@ -209,7 +235,9 @@ internal fun decodeSavedLesson(text: String): WaniKaniSavedLesson? {
         part = part,
         incorrectMeaning = root.optInt("incorrectMeaning", 0).coerceAtLeast(0),
         incorrectReading = root.optInt("incorrectReading", 0).coerceAtLeast(0),
-        startPending = root.optBoolean("startPending", false)
+        startPending = root.optBoolean("startPending", false),
+        queue = decodeSavedPrompts(root.optJSONArray("queue"), ids),
+        done = decodeSavedPrompts(root.optJSONArray("done"), ids)
     )
 }
 

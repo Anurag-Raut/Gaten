@@ -17,6 +17,8 @@
 
 export const NUDGE_THAT_IS_THE_READING = "That's the reading. Type the meaning.";
 export const NUDGE_TYPE_KANA = "Type the reading in kana.";
+export const NUDGE_THAT_IS_THE_MEANING = "That's the meaning. Type the reading.";
+export const NUDGE_DOUBLE_N = "Type “nn” for ん before a vowel or y.";
 
 /** The listed reading a review does not accept, as the bridge carries it. */
 export interface ReadingHint {
@@ -87,6 +89,34 @@ export function readingTypeNudge(judged: string, item: NudgeItem): string | null
     (other) => other.reading === judged && readingTypeName(other.type) != null && other.type !== item.readingType
   );
   return match == null ? null : `We're looking for the ${wanted}`;
+}
+
+/** What ん and the kana after it collapse into when the `n` is typed only once. */
+const MERGED_N: Record<string, string> = {
+  あ: "な", い: "に", う: "ぬ", え: "ね", お: "の", や: "にゃ", ゆ: "にゅ", よ: "にょ",
+};
+
+/** Whether [typed] is [reading] with one or more of its ん + vowel/y pairs run together. */
+function runsTogether(reading: string, typed: string): boolean {
+  if (reading === "") return typed === "";
+  const merged = reading[0] === "ん" ? MERGED_N[reading[1]] : undefined;
+  if (
+    merged != null &&
+    typed.startsWith(merged) &&
+    runsTogether(reading.slice(2), typed.slice(merged.length))
+  ) {
+    return true;
+  }
+  return typed[0] === reading[0] && runsTogether(reading.slice(1), typed.slice(1));
+}
+
+/**
+ * The nudge a wrong *reading* earns when only the romaji spelling of ん went wrong: `konya` spells
+ * こにゃ where こんや is wanted. Never for an answer the review accepts.
+ */
+export function nConversionNudge(judged: string, readings: readonly string[]): string | null {
+  if (readings.includes(judged)) return null;
+  return readings.some((reading) => runsTogether(reading, judged)) ? NUDGE_DOUBLE_N : null;
 }
 
 // --- Wrap-up ------------------------------------------------------------------------------------
