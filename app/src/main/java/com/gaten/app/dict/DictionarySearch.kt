@@ -462,9 +462,14 @@ object DictionarySearch {
         val glossIndex: Int,
         val glossLength: Int
     ) : Comparable<RankedEnglish> {
+        private fun band(): Int = if (tier <= 3) 0 else tier
+
         override fun compareTo(other: RankedEnglish): Int {
-            if (tier != other.tier) return tier.compareTo(other.tier)
+            val myBand = band()
+            val otherBand = other.band()
+            if (myBand != otherBand) return myBand.compareTo(otherBand)
             if (entry.common != other.entry.common) return if (entry.common) -1 else 1
+            if (tier != other.tier) return tier.compareTo(other.tier)
             if (senseIndex != other.senseIndex) return senseIndex.compareTo(other.senseIndex)
             if (glossIndex != other.glossIndex) return glossIndex.compareTo(other.glossIndex)
             if (glossLength != other.glossLength) return glossLength.compareTo(other.glossLength)
