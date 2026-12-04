@@ -1,3 +1,5 @@
+import { capitaliseGloss } from "../search/meaningList";
+
 export type KanjiMeaningSource = "wanikani" | "rtk";
 
 export interface KanjiMeaningResolution {
@@ -42,7 +44,7 @@ export function extractRtkKanjiMeaning(
 ): KanjiMeaningResolution {
   if (result.status === "available" && result.entry != null) {
     const keyword = result.entry.keyword.trim();
-    return { meaning: keyword.length > 0 ? keyword : null, cacheable: true };
+    return { meaning: keyword.length > 0 ? capitaliseGloss(keyword) : null, cacheable: true };
   }
   if (result.status === "notAvailable") {
     return { meaning: null, cacheable: true };

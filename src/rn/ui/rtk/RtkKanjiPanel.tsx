@@ -25,6 +25,7 @@ import {IconButton} from "../components";
 import {ReferenceExpandToggle} from "../reference/ReferenceExpandToggle";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
 import {FIRST_SECTION_GAP, ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
+import {capitaliseGloss} from "../search/meaningList";
 import {useTheme} from "../theme";
 import {
   CONTENT_COLUMN,
@@ -187,7 +188,7 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
         </Text>
       )}
       <ReferenceSection title="Keyword" topGap={FIRST_SECTION_GAP}>
-        <ReferenceValue>{entry.keyword}</ReferenceValue>
+        <ReferenceValue>{capitaliseGloss(entry.keyword)}</ReferenceValue>
       </ReferenceSection>
       {entry.story !== "" && (
         <ReferenceSection title="Heisig’s story">
