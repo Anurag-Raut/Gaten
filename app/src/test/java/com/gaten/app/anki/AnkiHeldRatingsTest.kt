@@ -199,14 +199,18 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
-    fun aSameDayStepAtTheEndOfTheDeckIsSentEvenWhenItsCardIsNotDueYet() {
-        val session = Session(HeldRatings(MemoryStorage()), count = 1)
-        session.held.rate(session.next()!!, ease = 3, schedule = newCard)
+    fun hardOrGoodOnASameDayCardStaysHeldAtTheEndOfTheDeck() {
+        listOf(0, 1, 3).forEach { type ->
+            listOf(2, 3).forEach { ease ->
+                val session = Session(HeldRatings(MemoryStorage()), count = 1)
+                session.held.rate(session.next()!!, ease = ease, schedule = QueuedCard(type, 5))
 
-        assertNull(session.next())
+                assertNull(session.next())
 
-        assertEquals(listOf(1L), session.sent)
-        assertTrue(session.held.isEmpty)
+                assertEquals("type $type, ease $ease", emptyList<Long>(), session.sent)
+                assertEquals("type $type, ease $ease", 1, session.held.size)
+            }
+        }
     }
 
     @Test
@@ -230,21 +234,14 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
-    fun againAndShortOfEasyOnASameDayCardCanBringACardBackToday() {
-        fun back(ease: Int, type: Int?, buttons: Int = 4) = bringsCardBackToday(
-            HeldRating(1, 1, 5, 0, ease, 0, List(buttons) { "" }, emptyList(), QueuedCard(type, 0))
-        )
+    fun onlyAgainBringsACardBack() {
+        listOf(0, 1, 2, 3, null).forEach { type ->
+            (1..4).forEach { ease ->
+                val rating = HeldRating(1, 1, 5, 0, ease, 0, List(4) { "" }, emptyList(), QueuedCard(type, 0))
 
-        listOf(0, 1, 2, 3, null).forEach { assertTrue("Again, type $it", back(1, it)) }
-        listOf(0, 1, 3).forEach { type ->
-            assertTrue("Hard, type $type", back(2, type))
-            assertTrue("Good, type $type", back(3, type))
-            assertFalse("Easy, type $type", back(4, type))
+                assertEquals("type $type, ease $ease", ease == 1, bringsCardBackToday(rating))
+            }
         }
-        listOf(2, 3, 4).forEach { assertFalse("review card, ease $it", back(it, 2)) }
-        assertFalse("an unreadable card", back(3, null))
-        assertFalse("Easy of three", back(3, 1, buttons = 3))
-        assertTrue("Good of two", back(2, 1, buttons = 2))
     }
 
     @Test

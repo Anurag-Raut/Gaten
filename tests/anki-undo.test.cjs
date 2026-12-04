@@ -63,7 +63,7 @@ function fakeAnki(count) {
       const unheld = () => anki.queue.slice(0, MAX_BATCH).find((id) => !anki.held.some((r) => r.noteId === id));
       if (anki.held.length > MAX_BATCH) send(1);
       if (unheld() == null && anki.held.length > 1) send(1);
-      // At the deck's end an Again is sent too, so its card comes back (these are review cards).
+      // At the deck's end an Again is sent too, so its card comes back.
       if (unheld() == null && anki.held.at(-1)?.ease === 1) send();
       const noteId = unheld();
       return noteId == null
