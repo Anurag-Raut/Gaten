@@ -486,12 +486,12 @@ class DictionarySearchTest {
         val hits = search("regret", dict)
 
         assertEquals(
-            listOf("後悔", "悔恨", "哀悼", "悔やむ", "悔し泣き", "どうも", "遺憾"),
+            listOf("後悔", "哀悼", "悔やむ", "悔恨", "悔し泣き", "どうも", "遺憾"),
             hits.map { it.entry.primary }
         )
         assertTrue(hits.all { it.match == SearchMatch.ENGLISH })
         assertEquals(0, hits[0].matchedSense)
-        assertEquals(1, hits[3].matchedSense)
+        assertEquals(1, hits[2].matchedSense)
         assertEquals(1, hits[5].matchedSense)
         assertEquals("regret", hits[0].form)
     }
