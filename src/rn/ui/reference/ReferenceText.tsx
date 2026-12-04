@@ -191,24 +191,49 @@ export function ReferenceExample({
   );
 }
 
-export function MeaningSenses({ senses }: { senses: string[] }) {
+const MEANING_BULLET_SIZE = 5;
+
+export function ReferenceBulletList({ children }: { children: React.ReactNode }) {
+  return <View style={bulletStyles.list}>{children}</View>;
+}
+
+export function ReferenceBulletRow({ children }: { children: string }) {
   const { colors } = useTheme();
+  return (
+    <View style={bulletStyles.row}>
+      <View style={[bulletStyles.bullet, { backgroundColor: `${colors.primary}80` }]} />
+      <Text style={[typeScale.bodyMedium, bulletStyles.text, { color: colors.onSurface }]}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+const bulletStyles = StyleSheet.create({
+  list: { marginTop: spacing.s },
+  row: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 3 },
+  bullet: {
+    width: MEANING_BULLET_SIZE,
+    height: MEANING_BULLET_SIZE,
+    borderRadius: MEANING_BULLET_SIZE,
+    marginTop: (typeScale.bodyMedium.lineHeight - MEANING_BULLET_SIZE) / 2,
+  },
+  text: { flex: 1, minWidth: 0 },
+});
+
+export function MeaningSenses({ senses }: { senses: string[] }) {
   const [first, ...rest] = senses;
   if (first == null) return null;
   return (
     <>
       <ReferenceValue>{capitaliseGloss(first)}</ReferenceValue>
-      {rest.map((sense, index) => (
-        <Text
-          key={index}
-          style={[
-            typeScale.bodyMedium,
-            { color: colors.onSurface, marginTop: spacing.m },
-          ]}
-        >
-          {capitaliseGloss(sense)}
-        </Text>
-      ))}
+      {rest.length > 0 && (
+        <ReferenceBulletList>
+          {rest.map((sense, index) => (
+            <ReferenceBulletRow key={index}>{capitaliseGloss(sense)}</ReferenceBulletRow>
+          ))}
+        </ReferenceBulletList>
+      )}
     </>
   );
 }
