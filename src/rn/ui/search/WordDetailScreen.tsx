@@ -22,12 +22,14 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useFocusEffect} from "@react-navigation/native";
 import {Button, Icon, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
-import {ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
+import {ReferenceSection, ReferenceTile, ReferenceValue} from "../reference/ReferenceText";
+import {kanjiPillAccessibilityLabel} from "../reference/kanji-meanings";
+import {useKanjiMeanings} from "../reference/useKanjiMeanings";
 import {PressableScale, heldTone} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useTheme, type ThemeColors} from "../theme";
-import {CONTENT_COLUMN, contentInsetFor, KANJI_LETTERING, shape, spacing, typeScale} from "../tokens";
+import {CONTENT_COLUMN, contentInsetFor, shape, spacing, typeScale} from "../tokens";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import {BusySpinner, LoadingLine} from "../review/review-ui";
 import * as GatenAnki from "../../native/GatenAnki";
@@ -38,7 +40,7 @@ import {MEANING_COLLAPSE_ABOVE, MEANING_PREVIEW_SENSES, splitParentheticals, spl
 import {hitFor, useSearchState} from "./searchStore";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
 import {ProgressLine, ProgressPips} from "../wanikani/LookupProgressMark";
-import {describeWithProgress, lookupRequests, requestKey, showsMark, type LookupProgress} from "../wanikani/lookupProgressModel";
+import {describeWithProgress, lookupRequests, requestKey, showsMark} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
@@ -418,16 +420,6 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
   );
 }
 
-/** The pips along a tile's foot; nothing for a subject that is locked, unknown, or not yet answered. */
-function TileMark({progress}: {progress: LookupProgress | undefined}) {
-  if (progress == null || !showsMark(progress)) return null;
-  return (
-    <View pointerEvents="none" style={{position: "absolute", bottom: 4, left: 0, right: 0, alignItems: "center"}}>
-      <ProgressPips progress={progress} size={4} gap={2} />
-    </View>
-  );
-}
-
 export function WordKanjiSection({
   characters,
   label = "WaniKani kanji",
@@ -442,6 +434,8 @@ export function WordKanjiSection({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
+  const source = useKanjiReferenceSource();
+  const meanings = useKanjiMeanings(characters, source);
   const requests = useMemo(() => lookupRequests(null, characters), [characters.join("")]);
   const progress = useLookupProgress(requests);
   if (characters.length === 0) return null;
@@ -457,32 +451,28 @@ export function WordKanjiSection({
         </Text>
       </View>
       <View style={styles.kanjiTiles}>
-        {characters.map((character) => (
-          <PressableScale
-            key={character}
-            accessibilityRole="button"
-            accessibilityLabel={describeWithProgress(
-              `${label} details for ${character}`,
-              progress.items.get(requestKey({kind: "kanji", text: character}))?.progress,
-            )}
-            accessibilityHint="Opens the kanji details"
-            onPress={() => onOpenKanji(character)}
-            style={[
-              styles.kanjiTile,
-              flat
-                ? [styles.kanjiTileFlat, {borderColor: colors.outlineVariant}]
-                : {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.outlineVariant,
-                  },
-            ]}
-          >
-            <Text style={[typeScale.displaySmall, KANJI_LETTERING, {color: colors.onSurface}]}>
-              {character}
-            </Text>
-            <TileMark progress={progress.items.get(requestKey({kind: "kanji", text: character}))?.progress} />
-          </PressableScale>
-        ))}
+        {characters.map((character) => {
+          const meaning = meanings.get(character) ?? null;
+          const itemProgress = progress.items.get(requestKey({kind: "kanji", text: character}))?.progress;
+          const showPips = itemProgress != null && showsMark(itemProgress);
+          return (
+            <ReferenceTile
+              key={character}
+              glyph={character}
+              name={meaning}
+              flat={flat}
+              accessory={
+                showPips ? <ProgressPips progress={itemProgress} size={4} gap={2} /> : undefined
+              }
+              accessibilityLabel={describeWithProgress(
+                kanjiPillAccessibilityLabel(character, meaning),
+                itemProgress,
+              )}
+              accessibilityHint="Opens the kanji details"
+              onPress={() => onOpenKanji(character)}
+            />
+          );
+        })}
       </View>
     </View>
   );
@@ -910,18 +900,7 @@ const styles = StyleSheet.create({
   // whichever section is last.
   kanjiSection: {paddingVertical: spacing.xl, borderBottomWidth: 1},
   kanjiHeading: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
-  kanjiTiles: {flexDirection: "row", flexWrap: "wrap", gap: spacing.m, marginTop: spacing.m},
-  kanjiTile: {
-    width: 58,
-    height: 58,
-    borderRadius: shape.empty,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  // Flat, the tile keeps its 58 dp target and glyph but paints no fill of its own: the host's
-  // surface shows through and only the outline marks each character as a tappable tile.
-  kanjiTileFlat: {backgroundColor: "transparent"},
+  kanjiTiles: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s, marginTop: spacing.m},
   examplesSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
   examplesState: {marginTop: spacing.m},
   examplesList: {marginTop: spacing.s},

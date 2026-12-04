@@ -9,9 +9,8 @@
  * press-scale primitive that drives it, the notice card, the chips, the buttons, the icon glyph
  * and the kanji strip. Screens read their colours from `useTheme` and their sizes from `tokens`.
  */
-import React, {useEffect} from "react";
+import React from "react";
 import {
-  ScrollView,
   Text,
   View,
   type StyleProp,
@@ -19,18 +18,15 @@ import {
   type ViewStyle,
 } from "react-native";
 import Svg, {Path} from "react-native-svg";
-import Animated, {
-  interpolateColor,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 import {PressableScale, type PressScale} from "./PressableScale";
 import {ICON_PATHS, type IconName} from "./icons";
+import {useKanjiReferenceSource} from "./kanjiReference";
+import {kanjiPillAccessibilityLabel} from "./reference/kanji-meanings";
+import {ReferenceTile} from "./reference/ReferenceText";
+import {useKanjiMeanings} from "./reference/useKanjiMeanings";
 import {useTheme} from "./theme";
 import {
   CARD_ELEVATION,
-  PRESS_EASING_REANIMATED,
   shape,
   spacing,
   typeScale,
@@ -503,6 +499,8 @@ export function KanjiStrip({
   label?: string | null;
 }) {
   const {colors} = useTheme();
+  const source = useKanjiReferenceSource();
+  const meanings = useKanjiMeanings(characters, source);
   if (characters.length === 0) {
     return null;
   }
@@ -522,86 +520,21 @@ export function KanjiStrip({
           {label}
         </Text>
       )}
-      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: spacing.s}}>
-        {characters.map((character) => (
-          <KanjiChip
-            key={character}
-            character={character}
-            selected={character === selected}
-            onPress={() => onKanji(character)}
-          />
-        ))}
-      </ScrollView>
+      <View style={{flexDirection: "row", flexWrap: "wrap", gap: spacing.s}}>
+        {characters.map((character) => {
+          const meaning = meanings.get(character) ?? null;
+          return (
+            <ReferenceTile
+              key={character}
+              glyph={character}
+              name={meaning}
+              selected={character === selected}
+              onPress={() => onKanji(character)}
+              accessibilityLabel={kanjiPillAccessibilityLabel(character, meaning)}
+            />
+          );
+        })}
+      </View>
     </View>
-  );
-}
-
-/** How long the open chip's container colour takes to change: Kotlin's `Motion.SHORT`. */
-const CHIP_MS = 150;
-
-/**
- * One kanji chip: the character at the sheet's headword size in a pill that is exactly as wide as its
- * content. The open one is told apart by its fill and its hairline border alone — no mark takes room
- * inside it, so the chip never changes width as it opens — and the container eases between its two
- * colours as the Kotlin's chip does.
- */
-function KanjiChip({
-  character,
-  selected,
-  onPress,
-}: {
-  character: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const {colors} = useTheme();
-  const open = useSharedValue(selected ? 1 : 0);
-
-  useEffect(() => {
-    open.value = withTiming(selected ? 1 : 0, {
-      duration: CHIP_MS,
-      easing: PRESS_EASING_REANIMATED,
-    });
-  }, [selected, open]);
-
-  const containerStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      open.value,
-      [0, 1],
-      [colors.surfaceVariant, colors.primaryContainer],
-    ),
-  }));
-
-  return (
-    <PressableScale
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`WaniKani details for ${character}`}
-      accessibilityState={{selected}}
-    >
-      <Animated.View
-        style={[
-          {
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: spacing.m,
-            paddingVertical: spacing.xs,
-            borderRadius: shape.small,
-            borderWidth: selected ? 1 : 0,
-            borderColor: colors.primary,
-          },
-          containerStyle,
-        ]}
-      >
-        <Text
-          style={[
-            typeScale.displaySmall,
-            {color: selected ? colors.onPrimaryContainer : colors.onSurface},
-          ]}
-        >
-          {character}
-        </Text>
-      </Animated.View>
-    </PressableScale>
   );
 }
