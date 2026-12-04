@@ -216,8 +216,8 @@ export function HomeScreen({
     searchState.status === "unsupported" ? (
       <SearchNotice
         icon="translate"
-        title="Search in Japanese"
-        body="Type kanji or kana, or a reading in romaji such as neko or tokyo."
+        title="Search by word or meaning"
+        body="Type kanji, kana, romaji, or an English word."
       />
     ) : searchState.status === "failed" ? (
       <SearchNotice

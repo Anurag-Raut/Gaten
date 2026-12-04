@@ -8,26 +8,16 @@ package com.gaten.app.dict
 
 import dev.esnault.wanakana.core.Wanakana
 import java.text.Normalizer
+import java.util.Locale
 
-/**
- * How one result reached the query.
- *
- * [EXACT] is the query as the dictionary spells it. [NORMALIZED] is the query after the dictionary's
- * own folding — the kana fold (ネコ -> ねこ) or deinflection (食べた -> 食べる). [LOOSE] is the
- * query's long vowels collapsed (らめん -> ラーメン), a lossy fold only a romaji reader needs and only
- * reached after everything above has had its turn. [PREFIX] is a term that merely starts with the
- * query, offered behind the entries that match it exactly.
- */
-enum class SearchMatch { EXACT, NORMALIZED, LOOSE, PREFIX }
+enum class SearchMatch { EXACT, NORMALIZED, LOOSE, PREFIX, ENGLISH }
 
-/**
- * One row of the search screen: the entry, how it matched, and the form of it that matched.
- *
- * [form] is the spelling that reached [entry]: the query itself for an exact or a prefix match, the
- * folded or deinflected form for a normalised one (so 食べた shows the entry of 食べる under "from
- * 食べる"), and the collapsed spelling for a loose one.
- */
-data class SearchHit(val entry: DictEntry, val match: SearchMatch, val form: String)
+data class SearchHit(
+    val entry: DictEntry,
+    val match: SearchMatch,
+    val form: String,
+    val matchedSense: Int? = null
+)
 
 /**
  * The dictionary search behind the app's search screen: one typed query, ranked, bounded and
@@ -69,6 +59,14 @@ object DictionarySearch {
      * paste, not a word.
      */
     const val QUERY_LIMIT = 32
+
+    const val ENGLISH_QUERY_LIMIT = 48
+
+    const val ENGLISH_LIMIT = 100
+
+    private const val ENGLISH_CANDIDATE_LIMIT = 300
+
+    private const val MIN_ENGLISH_LETTERS = 2
 
     /**
      * Characters read from [normalize]'s input before composing it. NFKC does work proportional to
@@ -143,15 +141,68 @@ object DictionarySearch {
         lookup: (String, Int) -> List<DictEntry>,
         suggest: (String, Int) -> List<DictEntry>,
         loose: (String, Int) -> List<DictEntry>,
-        limit: Int = DEFAULT_LIMIT
+        english: (String, Int) -> List<DictEntry> = { _, _ -> emptyList() },
+        limit: Int = DEFAULT_LIMIT,
+        englishLimit: Int = ENGLISH_LIMIT
     ): List<SearchHit> {
-        val query = normalize(raw)
-        if (query.isEmpty() || limit <= 0) return emptyList()
+        if (limit <= 0) return emptyList()
+        val prepared = prepareInput(raw)
+        if (prepared.isEmpty()) return emptyList()
 
-        val romaji = kanaFromRomaji(query)
-        val kana = romaji ?: query
-        if (!isJapanese(kana)) return emptyList()
+        if (isJapanese(prepared)) {
+            val query = normalize(raw)
+            if (query.isEmpty()) return emptyList()
+            return searchJapanese(query, null, lookup, suggest, loose, limit)
+        }
 
+        val ascii = normalizePunctuation(prepared)
+        if (!ascii.all { it.code <= ASCII_LIMIT }) return emptyList()
+
+        val englishQuery = normalizeEnglish(raw)
+        val letterCount = englishQuery.count { it in 'a'..'z' }
+        if (letterCount == 0) return emptyList()
+
+        val singleToken = ' ' !in englishQuery
+        val romajiQuery = normalize(raw)
+        val romaji = if (singleToken) kanaFromRomaji(romajiQuery) else null
+
+        val hits = if (romaji != null) {
+            searchJapanese(romaji, romaji, lookup, suggest, loose, limit).toMutableList()
+        } else {
+            ArrayList()
+        }
+
+        if (letterCount >= MIN_ENGLISH_LETTERS && englishLimit > 0) {
+            val seen = HashSet<Int>(hits.size + 32)
+            for (hit in hits) seen.add(hit.entry.id)
+            val maxTotal = when {
+                romaji != null && limit != DEFAULT_LIMIT -> limit
+                romaji != null -> hits.size + englishLimit
+                limit != DEFAULT_LIMIT -> minOf(limit, englishLimit)
+                else -> englishLimit
+            }
+            if (hits.size < maxTotal) {
+                val candidates = english(englishQuery, ENGLISH_CANDIDATE_LIMIT)
+                for ((entry, matchedSense) in rankEnglishEntries(englishQuery, candidates)) {
+                    if (hits.size >= maxTotal) break
+                    if (seen.add(entry.id)) {
+                        hits.add(SearchHit(entry, SearchMatch.ENGLISH, englishQuery, matchedSense))
+                    }
+                }
+            }
+        }
+
+        return hits
+    }
+
+    private fun searchJapanese(
+        kana: String,
+        romaji: String?,
+        lookup: (String, Int) -> List<DictEntry>,
+        suggest: (String, Int) -> List<DictEntry>,
+        loose: (String, Int) -> List<DictEntry>,
+        limit: Int
+    ): List<SearchHit> {
         val hits = ArrayList<SearchHit>(minOf(limit, 16))
         val seen = HashSet<Int>(32)
 
@@ -167,9 +218,6 @@ object DictionarySearch {
         if (hits.size < limit) {
             val folded = foldKatakanaToHiragana(kana)
             if (folded != kana) add(lookup(folded, limit), SearchMatch.NORMALIZED, folded)
-            // Deinflection is skipped for a single character — a lone kana is a particle, an
-            // auxiliary or a verb stem, and the deinflector would answer た with る — but the kana
-            // fold above is not: タ is た, and the dictionary is written in た.
             if (folded.codePointCount(0, folded.length) > 1) {
                 for ((form, entries) in deinflections(folded, lookup, limit)) {
                     if (hits.size >= limit) break
@@ -178,29 +226,15 @@ object DictionarySearch {
             }
         }
 
-        // The reader who spells a word in romaji usually leaves the long vowel out — "tokyo",
-        // "ramen", "gakko" — and no dictionary stores those spellings, so the kana above is looked
-        // up once more with its long vowels collapsed. That fold is lossy, so it comes behind
-        // everything the reader may have meant exactly and ahead of the prefix suggestions, which
-        // are guesses rather than matches. A query typed in kana is never folded this way: らめん is
-        // not how a Japanese reader shortens ラーメン, and a Japanese query's results are what they
-        // were.
         if (romaji != null && hits.size < limit) {
             val collapsed = looseForm(kana)
             add(loose(collapsed, limit), SearchMatch.LOOSE, collapsed)
         }
 
-        // Suggestions take what the exact matches left, and nothing when they filled the list: a
-        // query the dictionary knows exactly has already answered the reader. Twice the room is
-        // asked for because the query is itself the first term the index returns, and that row is
-        // one of the entries already above.
         val suggestions = minOf(PREFIX_LIMIT, limit - hits.size)
         if (suggestions > 0) {
             val prefixEnd = hits.size + suggestions
             val folded = foldKatakanaToHiragana(kana)
-            // The kana spelling first: a katakana query is usually reaching for the dictionary's
-            // hiragana terms (タベ -> たべる) rather than for its own rare katakana ones, and the two
-            // passes share one budget so the list cannot grow past it.
             if (folded != kana) {
                 add(suggest(folded, suggestions * PREFIX_OVER_REQUEST), SearchMatch.PREFIX, folded, prefixEnd)
             }
@@ -222,12 +256,7 @@ object DictionarySearch {
      * alone is empty.
      */
     fun normalize(raw: String): String {
-        var input = raw.take(MAX_INPUT_LENGTH)
-        // A cut can land between the halves of a surrogate pair; a lone one is not text NFKC can
-        // compose.
-        if (input.isNotEmpty() && input.last().isHighSurrogate()) input = input.dropLast(1)
-
-        val composed = Normalizer.normalize(input, Normalizer.Form.NFKC)
+        val composed = prepareInput(raw)
         val out = StringBuilder(minOf(composed.length, QUERY_LIMIT))
         var codePoints = 0
         var index = 0
@@ -237,6 +266,43 @@ object DictionarySearch {
             if (Character.isWhitespace(codePoint)) continue
             out.appendCodePoint(codePoint)
             codePoints++
+        }
+        return out.toString()
+    }
+
+    fun normalizeEnglish(raw: String): String {
+        val prepared = normalizePunctuation(prepareInput(raw)).lowercase(Locale.ROOT)
+        val out = StringBuilder(minOf(prepared.length, ENGLISH_QUERY_LIMIT))
+        for (ch in prepared) {
+            if (out.length >= ENGLISH_QUERY_LIMIT) break
+            if (Character.isWhitespace(ch)) {
+                if (out.isNotEmpty() && out.last() != ' ') out.append(' ')
+            } else if (ch in 'a'..'z' || ch in '0'..'9' || ch == '\'' || ch == '-') {
+                out.append(ch)
+            }
+        }
+        if (out.isNotEmpty() && out.last() == ' ') {
+            out.setLength(out.length - 1)
+        }
+        return out.toString()
+    }
+
+    private fun prepareInput(raw: String): String {
+        var input = raw.take(MAX_INPUT_LENGTH)
+        if (input.isNotEmpty() && input.last().isHighSurrogate()) input = input.dropLast(1)
+        return Normalizer.normalize(input, Normalizer.Form.NFKC)
+    }
+
+    private fun normalizePunctuation(text: String): String {
+        val out = StringBuilder(text.length)
+        for (ch in text) {
+            out.append(
+                when (ch) {
+                    '\u2018', '\u2019' -> '\''
+                    '\u2010', '\u2013', '\u2014' -> '-'
+                    else -> ch
+                }
+            )
         }
         return out.toString()
     }
@@ -265,7 +331,14 @@ object DictionarySearch {
      * be read in full. The screen uses this to tell a query it has no answer for from one it has not
      * looked up yet — an English word is not something to show a list of unrelated kanji for.
      */
-    fun isSearchable(text: String): Boolean = isJapanese(text) || kanaFromRomaji(text) != null
+    fun isSearchable(text: String): Boolean {
+        val prepared = prepareInput(text)
+        if (prepared.isEmpty()) return false
+        if (isJapanese(prepared)) return true
+        val ascii = normalizePunctuation(prepared)
+        return ascii.all { it.code <= ASCII_LIMIT } &&
+            ascii.any { it in 'A'..'Z' || it in 'a'..'z' }
+    }
 
     /**
      * The kana [text] is a romaji spelling of, or null when [text] is not romaji the converter can
@@ -380,6 +453,212 @@ object DictionarySearch {
             if (found.size >= MAX_DEINFLECTIONS) break
         }
         return found
+    }
+
+    private data class RankedEnglish(
+        val entry: DictEntry,
+        val tier: Int,
+        val senseIndex: Int,
+        val glossIndex: Int,
+        val glossLength: Int
+    ) : Comparable<RankedEnglish> {
+        override fun compareTo(other: RankedEnglish): Int {
+            if (tier != other.tier) return tier.compareTo(other.tier)
+            if (entry.common != other.entry.common) return if (entry.common) -1 else 1
+            if (senseIndex != other.senseIndex) return senseIndex.compareTo(other.senseIndex)
+            if (glossIndex != other.glossIndex) return glossIndex.compareTo(other.glossIndex)
+            if (glossLength != other.glossLength) return glossLength.compareTo(other.glossLength)
+            return entry.id.compareTo(other.entry.id)
+        }
+    }
+
+    private fun rankEnglishEntries(
+        query: String,
+        candidates: List<DictEntry>
+    ): List<Pair<DictEntry, Int?>> {
+        if (candidates.isEmpty()) return emptyList()
+        val queryCore = stripLeadingTo(query)
+        val queryTokens = extractAsciiTokens(query)
+        val ranked = ArrayList<RankedEnglish>(candidates.size)
+        for (entry in candidates) {
+            val scored = scoreEnglishEntry(entry, query, queryCore, queryTokens)
+            ranked.add(scored)
+        }
+        ranked.sort()
+        return ranked.map { it.entry to (if (it.entry.glosses.isNotEmpty()) it.senseIndex else null) }
+    }
+
+    private fun scoreEnglishEntry(
+        entry: DictEntry,
+        query: String,
+        queryCore: String,
+        queryTokens: List<String>
+    ): RankedEnglish {
+        var best: RankedEnglish? = null
+        for (senseIndex in entry.glosses.indices) {
+            val glossesInSense = splitSense(entry.glosses[senseIndex])
+            for (glossIndex in glossesInSense.indices) {
+                val rawGloss = glossesInSense[glossIndex]
+                val (outsideNorm, insideNorm) = splitParentheticalParts(rawGloss)
+                val outsideCore = stripLeadingTo(outsideNorm)
+                val tier = when {
+                    outsideCore == queryCore || outsideNorm == query -> when {
+                        senseIndex == 0 && glossIndex == 0 -> 1
+                        senseIndex == 0 -> 2
+                        else -> 3
+                    }
+                    containsWholeWord(outsideNorm, query) -> 4
+                    containsWholeWord(insideNorm, query) -> 5
+                    containsWordPrefix(outsideNorm, query) || containsWordPrefix(insideNorm, query) -> 6
+                    else -> 7
+                }
+                val candidate = RankedEnglish(entry, tier, senseIndex, glossIndex, rawGloss.length)
+                if (best == null || candidate < best) best = candidate
+            }
+        }
+        if (best != null && best.tier < 7) return best
+        val fallbackSense = findFallbackSenseIndex(entry.glosses, queryTokens)
+        return RankedEnglish(
+            entry = entry,
+            tier = 7,
+            senseIndex = fallbackSense,
+            glossIndex = 0,
+            glossLength = entry.glosses.getOrNull(fallbackSense)?.length ?: Int.MAX_VALUE
+        )
+    }
+
+    private fun findFallbackSenseIndex(glosses: List<String>, queryTokens: List<String>): Int {
+        if (glosses.isEmpty() || queryTokens.isEmpty()) return 0
+        for (senseIndex in glosses.indices) {
+            val lower = normalizeForMatch(glosses[senseIndex])
+            if (queryTokens.all { containsWordPrefix(lower, it) }) return senseIndex
+        }
+        for (senseIndex in glosses.indices) {
+            val lower = normalizeForMatch(glosses[senseIndex])
+            if (queryTokens.any { containsWordPrefix(lower, it) }) return senseIndex
+        }
+        return 0
+    }
+
+    internal fun splitSense(sense: String): List<String> {
+        val trimmed = sense.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val parts = ArrayList<String>()
+        var depth = 0
+        var start = 0
+        for (index in trimmed.indices) {
+            val ch = trimmed[index]
+            if (ch == '(' || ch == '[') {
+                depth++
+            } else if (ch == ')' || ch == ']') {
+                depth = maxOf(0, depth - 1)
+            } else if (depth == 0 && ch == ',' && index + 1 < trimmed.length && trimmed[index + 1] == ' ') {
+                parts.add(trimmed.substring(start, index))
+                start = index + 2
+            }
+        }
+        parts.add(trimmed.substring(start))
+        val lines = parts.map { it.trim() }.filter { it.isNotEmpty() }
+        return if (lines.isNotEmpty()) lines else listOf(trimmed)
+    }
+
+    private fun splitParentheticalParts(gloss: String): Pair<String, String> {
+        val outside = StringBuilder(gloss.length)
+        val inside = StringBuilder()
+        var depth = 0
+        for (ch in gloss) {
+            if (ch == '(' || ch == '[') {
+                if (depth == 0 && outside.isNotEmpty() && outside.last() != ' ') {
+                    outside.append(' ')
+                }
+                depth++
+            } else if (ch == ')' || ch == ']') {
+                depth = maxOf(0, depth - 1)
+                if (depth == 0 && inside.isNotEmpty() && inside.last() != ' ') {
+                    inside.append(' ')
+                }
+            } else if (depth == 0) {
+                outside.append(ch)
+            } else {
+                inside.append(ch)
+            }
+        }
+        return normalizeForMatch(outside.toString()) to normalizeForMatch(inside.toString())
+    }
+
+    private fun normalizeForMatch(text: String): String {
+        val normalized = normalizePunctuation(text).lowercase(Locale.ROOT)
+        val out = StringBuilder(normalized.length)
+        for (ch in normalized) {
+            if (Character.isWhitespace(ch)) {
+                if (out.isNotEmpty() && out.last() != ' ') out.append(' ')
+            } else {
+                out.append(ch)
+            }
+        }
+        if (out.isNotEmpty() && out.last() == ' ') out.setLength(out.length - 1)
+        return out.toString()
+    }
+
+    private fun stripLeadingTo(text: String): String =
+        if (text.startsWith("to ") && text.length > 3) text.substring(3) else text
+
+    private fun isMatchWordChar(ch: Char): Boolean =
+        ch in 'a'..'z' || ch in '0'..'9' || ch == '\''
+
+    private fun containsWholeWord(haystack: String, needle: String): Boolean {
+        if (haystack.isEmpty() || needle.isEmpty()) return false
+        if (containsWholeWordIn(haystack, needle)) return true
+        if ('-' in haystack && (' ' in needle || '-' in needle)) {
+            return containsWholeWordIn(haystack.replace('-', ' '), needle.replace('-', ' '))
+        }
+        return false
+    }
+
+    private fun containsWholeWordIn(text: String, needle: String): Boolean {
+        var index = text.indexOf(needle)
+        while (index >= 0) {
+            val end = index + needle.length
+            val beforeOk = index == 0 || !isMatchWordChar(text[index - 1])
+            val afterOk = end == text.length || !isMatchWordChar(text[end])
+            if (beforeOk && afterOk) return true
+            index = text.indexOf(needle, index + 1)
+        }
+        return false
+    }
+
+    private fun containsWordPrefix(haystack: String, needle: String): Boolean {
+        if (haystack.isEmpty() || needle.isEmpty()) return false
+        if (containsWordPrefixIn(haystack, needle)) return true
+        if ('-' in haystack && (' ' in needle || '-' in needle)) {
+            return containsWordPrefixIn(haystack.replace('-', ' '), needle.replace('-', ' '))
+        }
+        return false
+    }
+
+    private fun containsWordPrefixIn(text: String, needle: String): Boolean {
+        var index = text.indexOf(needle)
+        while (index >= 0) {
+            val beforeOk = index == 0 || !isMatchWordChar(text[index - 1])
+            if (beforeOk) return true
+            index = text.indexOf(needle, index + 1)
+        }
+        return false
+    }
+
+    internal fun extractAsciiTokens(query: String): List<String> {
+        val tokens = ArrayList<String>(4)
+        val current = StringBuilder()
+        for (ch in query) {
+            if (ch in 'a'..'z' || ch in '0'..'9') {
+                current.append(ch)
+            } else if (current.isNotEmpty()) {
+                tokens.add(current.toString())
+                current.setLength(0)
+            }
+        }
+        if (current.isNotEmpty()) tokens.add(current.toString())
+        return tokens
     }
 
     private fun isJapaneseCodePoint(codePoint: Int): Boolean = when (codePoint) {

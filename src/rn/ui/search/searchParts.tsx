@@ -69,14 +69,9 @@ export type SearchRow =
        */
       forQuery: string | null;
     }
-  | {key: "suggestions-header"; kind: "header"; label: string}
+  | {key: "suggestions-header" | "english-header"; kind: "header"; label: string}
   | {key: string; kind: "hit"; hit: SearchResult};
 
-/**
- * The rows for one search state: the results themselves, not the status, so that while the reader
- * types the next word the last word's rows stay on screen — labelled by the query that found them —
- * until the new ones land.
- */
 export function searchRows(state: store.SearchState): SearchRow[] {
   if (state.hits.length === 0) {
     return [];
@@ -91,23 +86,110 @@ export function searchRows(state: store.SearchState): SearchRow[] {
       forQuery: answering.length > 0 && answering !== asked ? answering : null,
     },
   ];
-  for (const hit of state.hits) {
-    if (hit.match !== "PREFIX") {
-      rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
-    }
-  }
+  const japanese = state.hits.filter((hit) => hit.match !== "PREFIX" && hit.match !== "ENGLISH");
   const prefix = state.hits.filter((hit) => hit.match === "PREFIX");
+  const english = state.hits.filter((hit) => hit.match === "ENGLISH");
+  for (const hit of japanese) {
+    rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
+  }
   if (prefix.length > 0) {
     rows.push({
       key: "suggestions-header",
       kind: "header",
-      label: `Words starting with ${store.normalizeQuery(state.hitsQuery)}`,
+      label: `Words starting with ${answering}`,
     });
     for (const hit of prefix) {
       rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
     }
   }
+  if (english.length > 0) {
+    if (japanese.length > 0 || prefix.length > 0) {
+      rows.push({
+        key: "english-header",
+        kind: "header",
+        label: "English meanings",
+      });
+    }
+    for (const hit of english) {
+      rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
+    }
+  }
   return rows;
+}
+
+export function orderedGlosses(
+  hit: Pick<SearchResult, "glosses" | "match" | "matchedSense">,
+): string[] {
+  if (
+    hit.match === "ENGLISH" &&
+    hit.matchedSense != null &&
+    hit.matchedSense > 0 &&
+    hit.matchedSense < hit.glosses.length
+  ) {
+    return [
+      hit.glosses[hit.matchedSense],
+      ...hit.glosses.filter((_, index) => index !== hit.matchedSense),
+    ];
+  }
+  return hit.glosses;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchRunsWithPattern(
+  text: string,
+  pattern: RegExp,
+): Array<{text: string; matched: boolean}> {
+  const runs: Array<{text: string; matched: boolean}> = [];
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const matchedText = match[0];
+    if (index > cursor) {
+      runs.push({text: text.slice(cursor, index), matched: false});
+    }
+    if (matchedText.length > 0) {
+      runs.push({text: matchedText, matched: true});
+    }
+    cursor = index + matchedText.length;
+  }
+  if (cursor < text.length) {
+    runs.push({text: text.slice(cursor), matched: false});
+  }
+  return runs;
+}
+
+export function splitGlossHighlight(
+  text: string,
+  query: string,
+): Array<{text: string; matched: boolean}> {
+  const trimmed = query.trim();
+  if (text.length === 0 || trimmed.length === 0) {
+    return [{text, matched: false}];
+  }
+  const tokens = trimmed.match(/[a-z0-9]+(?:'[a-z0-9]+)?/gi) ?? [];
+  if (tokens.length === 0) {
+    return [{text, matched: false}];
+  }
+  const phraseBody = tokens.map(escapeRegExp).join("[\\s\\-]+");
+  const phrasePattern = new RegExp(`(?<![A-Za-z0-9'])${phraseBody}`, "gi");
+  const phraseRuns = matchRunsWithPattern(text, phrasePattern);
+  if (phraseRuns.some((run) => run.matched)) {
+    return phraseRuns;
+  }
+  if (tokens.length > 1) {
+    const tokenPattern = new RegExp(
+      `(?<![A-Za-z0-9'])(?:${tokens.map(escapeRegExp).join("|")})`,
+      "gi",
+    );
+    const tokenRuns = matchRunsWithPattern(text, tokenPattern);
+    if (tokenRuns.some((run) => run.matched)) {
+      return tokenRuns;
+    }
+  }
+  return [{text, matched: false}];
 }
 
 /** One result row: the count line, a prefix header, or the card for a hit. */
@@ -209,7 +291,7 @@ export function SearchIdlePrompt({flat = false}: {flat?: boolean}) {
       <View style={styles.art}>
         <SearchArtwork width={artWidth} />
         <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
-          Search by kanji, kana, or a reading in romaji.
+          Search by kanji, kana, romaji, or an English meaning.
         </Text>
       </View>
     </View>
@@ -268,9 +350,11 @@ export function SearchField({
   return (
     <View style={style}>
       <Animated.View
-        onTouchStartCapture={() => {
-          touched.current = true;
-        }}
+        {...({
+          onTouchStartCapture: () => {
+            touched.current = true;
+          },
+        } as object)}
         onTouchEnd={() => inputRef.current?.focus()}
         style={[
           styles.fieldShell,
@@ -299,8 +383,8 @@ export function SearchField({
             settle(0);
             onBlur?.();
           }}
-          accessibilityLabel="Search Japanese dictionary"
-          placeholder="猫, ねこ, neko..."
+          accessibilityLabel="Search dictionary"
+          placeholder="猫, ねこ, neko, cat"
           placeholderTextColor={colors.onSurfaceVariant}
           cursorColor={colors.accent}
           selectionColor={colors.selection}
@@ -313,7 +397,7 @@ export function SearchField({
       </Animated.View>
       {queryLimited && (
         <Text style={[typeScale.bodySmall, styles.limitNote, {color: colors.onSurfaceVariant}]}>
-          Searches look at the first {store.QUERY_LIMIT} characters.
+          Searches look at the first {store.queryLimitFor(query)} characters.
         </Text>
       )}
     </View>
@@ -337,6 +421,11 @@ export const ResultCard = React.memo(function ResultCard({
   // first frame has no mark; a kana-only or unmatched headword never gets one.
   const requests = useMemo(() => lookupRequests(headword), [headword]);
   const progress = useLookupProgress(requests).items.get(requestKey({kind: "word", text: headword}))?.progress;
+  const glossLine = useMemo(() => orderedGlosses(hit).slice(0, 3).join("; "), [hit]);
+  const glossRuns = useMemo(
+    () => (hit.match === "ENGLISH" ? splitGlossHighlight(glossLine, hit.form) : null),
+    [glossLine, hit.form, hit.match],
+  );
   return (
     <PressableCard
       accessibilityLabel={describeWithProgress(`Open ${headword}`, progress)}
@@ -365,7 +454,17 @@ export const ResultCard = React.memo(function ResultCard({
               numberOfLines={2}
               style={[typeScale.bodyMedium, styles.glosses, {color: colors.onSurface}]}
             >
-              {hit.glosses.slice(0, 3).join("; ")}
+              {glossRuns != null
+                ? glossRuns.map((run, index) =>
+                    run.matched ? (
+                      <Text key={index} style={{color: colors.accent}}>
+                        {run.text}
+                      </Text>
+                    ) : (
+                      run.text
+                    ),
+                  )
+                : glossLine}
             </Text>
           )}
           {hit.pos.length > 0 && (
