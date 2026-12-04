@@ -38,6 +38,7 @@ export const reviewActions = {
   lessonBack: () => reviewStore.lessonBack(),
   lessonEntry: (text: string) => reviewStore.lessonEntry(text),
   lessonCheck: () => reviewStore.lessonCheck(),
+  lessonContinue: () => reviewStore.lessonContinue(),
   lessonRetrySubmit: () => reviewStore.lessonRetrySubmit(),
   permissionDenied: () => reviewStore.permissionDenied(),
   startDeck: (deck: Parameters<typeof reviewStore.startDeck>[0]) =>

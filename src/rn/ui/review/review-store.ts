@@ -24,7 +24,9 @@
  */
 import {isKanaOnly, romajiToHiragana} from "./wanikani-romaji";
 import {
+  NUDGE_THAT_IS_THE_MEANING,
   meaningNudge,
+  nConversionNudge,
   readingEntryNudge,
   readingTypeNudge,
   restoreOrder,
@@ -32,7 +34,15 @@ import {
   wrapUpOrder,
 } from "./review-session";
 import {meaningMatches} from "./meaning-match";
-import {lessonStepsOf, teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesson-steps";
+import {
+  lessonQuizQueue,
+  lessonStepsOf,
+  requeueMissed,
+  teachBack,
+  teachDone,
+  teachForward,
+  teachPartsOf,
+} from "./wanikani-lesson-steps";
 import * as Anki from "../../native/GatenAnki";
 import {noteSupportMoment} from "../support/support-moments";
 import * as WaniKani from "../../native/GatenWaniKani";
@@ -162,9 +172,9 @@ export interface WaniKaniSession {
 
 /**
  * One lesson batch in progress: the subjects being taught and then quizzed, and how far the reader is
- * through them. The counts of wrong answers are the ones the lesson quiz tracks so a wrong answer can
- * be remembered, but a lesson is finished with `PUT /assignments/<id>/start`, not with a review, so
- * nothing is sent back until the subject's quiz is fully correct.
+ * through them. The quiz is a queue of prompts: a passed one leaves it, a missed one stops on its
+ * answer and then moves further back. A lesson is finished with `PUT /assignments/<id>/start`, not
+ * with a review, so nothing is sent back until every part of the subject has been passed.
  *
  * Each subject is started the moment its quiz is passed, so leaving mid-batch keeps the ones already
  * finished and returns the rest to the lessons queue.
@@ -174,18 +184,31 @@ export interface WaniKaniLessonSession {
   batch: WaniKaniLessonItem[];
   /** How many lessons are still queued after this batch, for the closing line. */
   remaining: number;
-  /** `teaching` one step at a time, then `quizzing` them; `starting` sends a finished one. */
-  phase: "teaching" | "quizzing" | "starting" | "startFailed";
+  /**
+   * `teaching` one step at a time, then `quizzing` them. `reviewed` is a wrong answer's own stop,
+   * and `starting` sends a finished subject.
+   */
+  phase: "teaching" | "quizzing" | "reviewed" | "starting" | "startFailed";
   /** The subject being taught, and which of its steps is on screen — see `lessonStepsOf`. */
   teachIndex: number;
   teachStep: number;
+  /** The quiz prompts still owed; `queue[0]` is the one on screen. */
+  queue: WaniKaniPrompt[];
+  /** The parts passed so far, one entry per subject of the batch. */
+  done: {meaning: boolean; reading: boolean}[];
+  /** The subject on screen and the part of it being asked — `queue[0]`, kept for the views. */
   quizIndex: number;
   part: "meaning" | "reading";
+  /** Counts the prompts put on screen, so the same prompt asked again starts a fresh card. */
+  turn: number;
   entry: string;
+  /** As in a review: the last check refused the entry rather than judging it. */
+  entryRefused: boolean;
+  refusalText: string | null;
+  /** Wrong answers across the batch, per part. */
   incorrectMeaning: number;
   incorrectReading: number;
   feedback: {tone: "right" | "wrong"; text: string} | null;
-  retrying: boolean;
   /** Why the last start failed, or null when it has not failed - or the token was refused. */
   failure: WaniKaniFailure | null;
   /** True when the start was refused for the token rather than for the network. */
@@ -673,23 +696,134 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
   };
 }
 
+/** The parts a subject is quizzed on. */
+function lessonParts(item: WaniKaniLessonItem): ("meaning" | "reading")[] {
+  return item.readings.length > 0 ? ["meaning", "reading"] : ["meaning"];
+}
+
+function noPartsDone(batch: WaniKaniLessonItem[]): WaniKaniLessonSession["done"] {
+  return batch.map(() => ({meaning: false, reading: false}));
+}
+
+function withPartDone(
+  done: WaniKaniLessonSession["done"],
+  prompt: WaniKaniPrompt
+): WaniKaniLessonSession["done"] {
+  return done.map((entry, index) =>
+    index === prompt.index ? {...entry, [prompt.part]: true} : entry
+  );
+}
+
+/** Whether passing [prompt] passes its subject: every other part of it is already done. */
+function finishesSubject(
+  batch: WaniKaniLessonItem[],
+  done: WaniKaniLessonSession["done"],
+  prompt: WaniKaniPrompt
+): boolean {
+  return lessonParts(batch[prompt.index]).every(
+    (part) => part === prompt.part || done[prompt.index][part]
+  );
+}
+
+/** The lesson moved to the first prompt of [queue], with a clear field. */
+function atLessonPrompt(
+  session: WaniKaniLessonSession,
+  queue: WaniKaniPrompt[],
+  doneParts: number
+): WaniKaniLessonSession {
+  return {
+    ...session,
+    phase: "quizzing",
+    queue,
+    quizIndex: queue[0].index,
+    part: queue[0].part,
+    turn: session.turn + 1,
+    entry: "",
+    entryRefused: false,
+    refusalText: null,
+    feedback: null,
+    failure: null,
+    authRejected: false,
+    doneParts,
+  };
+}
+
 /**
- * The saved place of [session] as the device keeps it: ids and position only. A subject whose quiz
- * passed but whose start is not confirmed (`starting`, `startFailed`) is saved as quizzing with its
- * start pending, so coming back offers to send it again rather than asking the quiz twice.
+ * The saved place of [session] as the device keeps it: ids, parts and position only. A subject whose
+ * quiz passed but whose start is not confirmed (`starting`, `startFailed`) is saved as quizzing with
+ * its start pending, so coming back offers to send it again rather than asking the quiz twice. A
+ * wrong answer being read is saved with its prompt already moved back, so closing the app does not
+ * undo the miss.
  */
 export function savedLessonOf(session: WaniKaniLessonSession): WaniKaniSavedLesson {
+  const queue = session.phase === "reviewed" ? requeueMissed(session.queue) : session.queue;
+  const head = queue[0] ?? {index: session.quizIndex, part: session.part};
   return {
     subjectIds: session.batch.map((item) => item.subjectId),
     phase: session.phase === "teaching" ? "teaching" : "quizzing",
     teachIndex: session.teachIndex,
     teachStep: session.teachStep,
-    quizIndex: session.quizIndex,
-    part: session.part,
+    quizIndex: head.index,
+    part: head.part,
     incorrectMeaning: session.incorrectMeaning,
     incorrectReading: session.incorrectReading,
     startPending: session.phase === "starting" || session.phase === "startFailed",
+    queue: queue.map((prompt) => ({
+      subjectId: session.batch[prompt.index].subjectId,
+      part: prompt.part,
+    })),
+    done: session.batch.flatMap((item, index) =>
+      lessonParts(item)
+        .filter((part) => session.done[index][part])
+        .map((part) => ({subjectId: item.subjectId, part}))
+    ),
   };
+}
+
+/**
+ * The quiz [progress] describes over [batch]. A record with no queue is one written before the quiz
+ * had one: it was asked in order, so everything ahead of its position is passed. Any part that is
+ * neither passed nor queued is asked at the end, so a damaged record can never skip a question.
+ */
+function restoreQuiz(
+  batch: WaniKaniLessonItem[],
+  progress: WaniKaniSavedLesson
+): Pick<WaniKaniLessonSession, "queue" | "done"> {
+  const full: WaniKaniPrompt[] = lessonQuizQueue(batch);
+  let done = noPartsDone(batch);
+  const queue: WaniKaniPrompt[] = [];
+  const key = (prompt: WaniKaniPrompt) => `${prompt.index}:${prompt.part}`;
+  const asked = new Set(full.map(key));
+  if (progress.queue != null && progress.queue.length > 0) {
+    const toPrompt = (saved: {subjectId: number; part: "meaning" | "reading"}) => {
+      const index = batch.findIndex((item) => item.subjectId === saved.subjectId);
+      const prompt = {index, part: saved.part};
+      return asked.has(key(prompt)) ? prompt : null;
+    };
+    for (const saved of progress.done ?? []) {
+      const prompt = toPrompt(saved);
+      if (prompt != null) done = withPartDone(done, prompt);
+    }
+    const queued = new Set<string>();
+    for (const saved of progress.queue) {
+      const prompt = toPrompt(saved);
+      if (prompt == null || done[prompt.index][prompt.part] || queued.has(key(prompt))) continue;
+      queued.add(key(prompt));
+      queue.push(prompt);
+    }
+    queue.push(
+      ...full.filter((prompt) => !done[prompt.index][prompt.part] && !queued.has(key(prompt)))
+    );
+  } else {
+    const quizIndex = Math.min(Math.max(0, progress.quizIndex), Math.max(0, batch.length - 1));
+    const part =
+      progress.part === "reading" && batch[quizIndex].readings.length > 0 ? "reading" : "meaning";
+    const position = full.findIndex((prompt) => prompt.index === quizIndex && prompt.part === part);
+    for (const prompt of full.slice(0, position)) done = withPartDone(done, prompt);
+    queue.push(...full.slice(position));
+  }
+  // Subjects still waiting with nothing left to ask: ask them again rather than strand them.
+  return queue.length > 0 ? {queue, done} : {queue: full, done: noPartsDone(batch)};
 }
 
 /**
@@ -713,22 +847,103 @@ export function restoreLessonSession(
     );
     return {...base, teachIndex, teachStep, doneParts: teachDone(batch, teachIndex, teachStep)};
   }
-  const quizIndex = Math.min(Math.max(0, progress.quizIndex), last);
-  const item = batch[quizIndex];
-  const part = progress.part === "reading" && item.readings.length > 0 ? "reading" : "meaning";
-  let doneParts = teachPartsOf(batch) + (part === "reading" ? 1 : 0);
-  for (let index = 0; index < quizIndex; index += 1) doneParts += partsOf(batch[index]);
+  const {queue, done} = restoreQuiz(batch, progress);
+  const passed = done.reduce(
+    (total, entry) => total + Number(entry.meaning) + Number(entry.reading),
+    0
+  );
   return {
     ...base,
-    phase: progress.startPending ? "startFailed" : "quizzing",
+    phase: progress.startPending && finishesSubject(batch, done, queue[0]) ? "startFailed" : "quizzing",
     teachIndex: last,
     teachStep: 0,
-    quizIndex,
-    part,
+    queue,
+    done,
+    quizIndex: queue[0].index,
+    part: queue[0].part,
     incorrectMeaning: Math.max(0, progress.incorrectMeaning),
     incorrectReading: Math.max(0, progress.incorrectReading),
-    doneParts,
+    doneParts: teachPartsOf(batch) + passed,
   };
+}
+
+// --- Answer checks shared by reviews and lessons --------------------------------------------------
+
+/** What the checks read from the subject being asked, which a review item and a lesson item carry. */
+type AnswerItem = Pick<
+  WaniKaniReviewItem,
+  "type" | "characters" | "meanings" | "readings" | "readingType" | "otherReadings"
+>;
+
+/** [text] as the answer field would hold it, converted keystroke by keystroke. */
+function asTypedInField(text: string): string {
+  let value = "";
+  for (const character of text) value = romajiToHiragana(value + character);
+  return romajiToHiragana(value, true).toLowerCase();
+}
+
+/**
+ * Whether a non-kana entry on a reading prompt is English: one of the meanings, as typed or as the
+ * field's live conversion leaves it (`eat` reads `えあt`), or words the conversion could not touch.
+ */
+function isEnglishAnswer(typed: string, meanings: readonly string[]): boolean {
+  // A verb's meaning is as often typed without its "to".
+  const accepted = [...meanings, ...meanings.map((meaning) => meaning.replace(/^to /i, ""))];
+  if (meaningMatches(typed, accepted)) return true;
+  const converted = romajiToHiragana(typed, true).toLowerCase();
+  if (accepted.some((meaning) => asTypedInField(meaning.toLowerCase()) === converted)) return true;
+  if (/\s/.test(converted) && /[a-z]/.test(converted)) return true;
+  return /^[a-z]{3,}$/i.test(typed) && converted === typed.toLowerCase();
+}
+
+/**
+ * What a typed answer earns before it is judged: a refusal, which counts nothing and judges nothing
+ * ([text] says why when it is more than "not kana"), or the kana to judge — null for a meaning.
+ */
+function precheckAnswer(
+  typed: string,
+  part: "meaning" | "reading",
+  item: AnswerItem
+): {refused: true; text: string | null} | {refused: false; kana: string | null} {
+  // A reading is judged in kana, so the field's text is finished the way the judgement finishes it
+  // before anything is asked of it. The field converts as the reader types, which leaves a trailing
+  // `n` unresolved — `hon` reads `ほn` on screen — and refusing that would refuse the reading it
+  // spells. The finished kana is what the guard checks and what the judgement compares.
+  if (part === "reading") {
+    // The subject itself typed back at it — the kanji, not its kana.
+    const nudge = readingEntryNudge(typed, item);
+    if (nudge != null) return {refused: true, text: nudge};
+    const kana = romajiToHiragana(typed, true);
+    if (!isKanaOnly(kana)) {
+      return {
+        refused: true,
+        text: isEnglishAnswer(typed, item.meanings) ? NUDGE_THAT_IS_THE_MEANING : null,
+      };
+    }
+    return {refused: false, kana};
+  }
+  if (!meaningMatches(typed, item.meanings)) {
+    // A reading given where the meaning was asked for: right thing, wrong prompt.
+    const converted = romajiToHiragana(typed, true);
+    const nudge = meaningNudge(converted, isKanaOnly(converted), item);
+    if (nudge != null) return {refused: true, text: nudge};
+  }
+  return {refused: false, kana: null};
+}
+
+/** Judges a reading: whether it is accepted, what was heard, and the nudge a near miss earns. */
+async function judgeReading(
+  kana: string,
+  item: AnswerItem
+): Promise<{correct: boolean; heard: string | null; nudge: string | null}> {
+  const judged = await WaniKani.readingAnswer(kana);
+  const correct = item.readings.includes(judged);
+  // The kun'yomi where the on'yomi is wanted (or the reverse) is another reading of the same kanji,
+  // and a lone `n` for ん is a spelling slip: said again, not counted against the reader.
+  const nudge = correct
+    ? null
+    : readingTypeNudge(judged, item) ?? nConversionNudge(judged, item.readings);
+  return {correct, heard: judged, nudge};
 }
 
 /** How long without a rating before the held ones are sent. */
@@ -756,13 +971,17 @@ function startWaniKaniLessonSession(
     phase: "teaching",
     teachIndex: 0,
     teachStep: 0,
+    queue: lessonQuizQueue(batch),
+    done: noPartsDone(batch),
     quizIndex: 0,
     part: "meaning",
+    turn: 0,
     entry: "",
+    entryRefused: false,
+    refusalText: null,
     incorrectMeaning: 0,
     incorrectReading: 0,
     feedback: null,
-    retrying: false,
     failure: null,
     authRejected: false,
     doneParts: 0,
@@ -1629,55 +1848,25 @@ class ReviewStore {
     if (item == null) return;
 
     const typed = session.entry.trim();
-    // A reading is judged in kana, so the field's text is finished the way the judgement finishes it
-    // before anything is asked of it. The field converts as the reader types, which leaves a trailing
-    // `n` unresolved — `hon` reads `ほn` on screen — and refusing that would refuse the reading it
-    // spells. The finished kana is what the guard checks and what the judgement compares.
-    const kana = session.part === "reading" ? romajiToHiragana(typed, true) : null;
-    // A refusal that counts nothing and judges nothing: the shake and the buzz come from the refusal
-    // arriving, and [text] says why when it is more than "not kana" — a nudge, not a wrong answer.
-    const refuse = (text: string | null) =>
+    const precheck = precheckAnswer(typed, session.part, item);
+    // The shake and the buzz come from the refusal arriving.
+    if (precheck.refused) {
       this.set({
-        step: { kind: "wkReview", session: { ...session, entryRefused: true, refusalText: text } },
+        step: {
+          kind: "wkReview",
+          session: {...session, entryRefused: true, refusalText: precheck.text},
+        },
       });
-    if (session.part === "reading") {
-      // The subject itself typed back at it — the kanji, not its kana.
-      const nudge = readingEntryNudge(typed, item);
-      if (nudge != null) {
-        refuse(nudge);
-        return;
-      }
-    }
-    if (kana != null && !isKanaOnly(kana)) {
-      refuse(null);
       return;
     }
-    if (kana == null && !meaningMatches(typed, item.meanings)) {
-      // A reading given where the meaning was asked for: right thing, wrong prompt.
-      const converted = romajiToHiragana(typed, true);
-      const nudge = meaningNudge(converted, isKanaOnly(converted), item);
-      if (nudge != null) {
-        refuse(nudge);
-        return;
-      }
-    }
+    const {kana} = precheck;
 
     this.setBusy(true);
     void (async () => {
       try {
-        let correct: boolean;
-        let nudge: string | null = null;
-        let heard: string | null = null;
-        if (kana != null) {
-          const judged = await WaniKani.readingAnswer(kana);
-          correct = item.readings.includes(judged);
-          heard = judged;
-          // The kun'yomi where the on'yomi is wanted (or the reverse) is another reading of the
-          // same kanji: said again, not counted against the reader.
-          if (!correct) nudge = readingTypeNudge(judged, item);
-        } else {
-          correct = meaningMatches(typed, item.meanings);
-        }
+        const {correct, heard, nudge} = kana != null
+          ? await judgeReading(kana, item)
+          : {correct: meaningMatches(typed, item.meanings), heard: null, nudge: null};
         // The step may have been left while the answer was being read.
         const current = this.state.step;
         if (current.kind !== "wkReview") return;
@@ -1967,22 +2156,16 @@ class ReviewStore {
     if (session.phase !== "teaching") return;
     const next = teachForward(session.batch, session.teachIndex, session.teachStep);
     if (next === "quiz") {
+      const queue = lessonQuizQueue(session.batch);
+      // Every teaching step is behind the reader, so the quiz starts at the top of the bar.
       this.set({
         step: {
           kind: "wkLesson",
-          session: {
-            ...session,
-            phase: "quizzing",
-            quizIndex: 0,
-            part: "meaning",
-            entry: "",
-            incorrectMeaning: 0,
-            incorrectReading: 0,
-            feedback: null,
-            retrying: false,
-            // Every teaching step is behind the reader, so the quiz starts at the top of the bar.
-            doneParts: teachPartsOf(session.batch),
-          },
+          session: atLessonPrompt(
+            {...session, done: noPartsDone(session.batch), incorrectMeaning: 0, incorrectReading: 0},
+            queue,
+            teachPartsOf(session.batch)
+          ),
         },
       });
       return;
@@ -2026,72 +2209,98 @@ class ReviewStore {
     });
   }
 
-  /** One keystroke in the lesson quiz's answer field. */
+  /**
+   * One keystroke in the lesson quiz's answer field; it clears a refusal the last check left. A wrong
+   * answer being read is held as it was typed: a lesson has no edit-and-recheck.
+   */
   lessonEntry(text: string) {
     const step = this.state.step;
-    if (step.kind !== "wkLesson" || step.session.phase === "starting") return;
-    this.set({ step: { kind: "wkLesson", session: { ...step.session, entry: text } } });
+    if (step.kind !== "wkLesson") return;
+    const {phase} = step.session;
+    if (phase === "starting" || phase === "reviewed") return;
+    this.set({
+      step: {
+        kind: "wkLesson",
+        session: {...step.session, entry: text, entryRefused: false, refusalText: null},
+      },
+    });
   }
 
   /**
-   * Checks the lesson answer on screen. Judged exactly like a review - a reading through the same
-   * converter, a meaning case- and spacing-insensitively - but a correct answer finishes the subject
-   * with `PUT /assignments/<id>/start` rather than a review. A wrong one is counted, shows the answer,
-   * and asks for it to be typed, the same rule WaniKani applies to reviews.
+   * Checks the lesson answer on screen, with the same refusals, nudges and judgement as a review. A
+   * wrong one stops on its card until `lessonContinue`; a right one leaves the queue, and the one that
+   * passes a subject's last part sends `PUT /assignments/<id>/start` rather than a review.
    */
   lessonCheck() {
     const step = this.state.step;
     if (step.kind !== "wkLesson") return;
     const session = step.session;
     if (session.phase !== "quizzing" || session.entry.trim() === "") return;
+    if (this.state.busy) return;
     const item = session.batch[session.quizIndex];
     if (item == null) return;
+
+    const typed = session.entry.trim();
+    const precheck = precheckAnswer(typed, session.part, item);
+    const refuse = (live: WaniKaniLessonSession, text: string | null) =>
+      this.set({
+        step: {kind: "wkLesson", session: {...live, entryRefused: true, refusalText: text}},
+      });
+    if (precheck.refused) {
+      refuse(session, precheck.text);
+      return;
+    }
+    const {kana} = precheck;
 
     this.setBusy(true);
     void (async () => {
       try {
-        const typed = session.entry.trim();
-        let correct: boolean;
-        if (session.part === "reading") {
-          const kana = await WaniKani.readingAnswer(romajiToHiragana(typed, true));
-          correct = item.readings.includes(kana);
-        } else {
-          correct = meaningMatches(typed, item.meanings);
-        }
+        const {correct, nudge} = kana != null
+          ? await judgeReading(kana, item)
+          : {correct: meaningMatches(typed, item.meanings), nudge: null};
+        // The step may have been left, or replaced, while the answer was being read.
         const current = this.state.step;
         if (current.kind !== "wkLesson") return;
         const live = current.session;
+        if (live.batch !== session.batch || live.turn !== session.turn || live.phase !== "quizzing") {
+          return;
+        }
+        if (nudge != null) {
+          refuse(live, nudge);
+          return;
+        }
         if (!correct) {
           const counted =
             session.part === "reading"
-              ? { incorrectReading: live.incorrectReading + 1 }
-              : { incorrectMeaning: live.incorrectMeaning + 1 };
+              ? {incorrectReading: live.incorrectReading + 1}
+              : {incorrectMeaning: live.incorrectMeaning + 1};
           this.set({
             step: {
               kind: "wkLesson",
               session: {
                 ...live,
                 ...counted,
-                entry: "",
-                retrying: true,
-                feedback: { tone: "wrong", text: "Incorrect" },
+                phase: "reviewed",
+                // What was judged, not what the field may hold by now.
+                entry: session.entry,
+                entryRefused: false,
+                refusalText: null,
+                feedback: {tone: "wrong", text: "Incorrect"},
               },
             },
           });
           return;
         }
-        if (session.part === "meaning" && item.readings.length > 0) {
+        const prompt = live.queue[0];
+        if (!finishesSubject(live.batch, live.done, prompt)) {
           this.set({
             step: {
               kind: "wkLesson",
-              session: {
-                ...live,
-                part: "reading",
-                entry: "",
-                retrying: false,
-                feedback: null,
-                doneParts: live.doneParts + 1,
-              },
+              session: atLessonPrompt(
+                {...live, done: withPartDone(live.done, prompt)},
+                live.queue.slice(1),
+                live.doneParts + 1
+              ),
             },
           });
           return;
@@ -2101,6 +2310,19 @@ class ReviewStore {
         this.setBusy(false);
       }
     })();
+  }
+
+  /** Leaves a wrong answer's stop: its prompt moves back in the queue and the next one is asked. */
+  lessonContinue() {
+    const step = this.state.step;
+    if (step.kind !== "wkLesson" || step.session.phase !== "reviewed") return;
+    const session = step.session;
+    this.set({
+      step: {
+        kind: "wkLesson",
+        session: atLessonPrompt(session, requeueMissed(session.queue), session.doneParts),
+      },
+    });
   }
 
   /**
@@ -2191,12 +2413,8 @@ class ReviewStore {
   /** Settles an accepted lesson into its retained batch, navigating only when it is still visible. */
   private advanceLesson(session: WaniKaniLessonSession) {
     if (this.pausedLesson !== session) return;
-    const item = session.batch[session.quizIndex];
-    // As in the review: the part on screen was just finished, and for a subject with a reading its
-    // meaning was counted when the screen moved to it.
-    const done = session.doneParts + (item == null ? 0 : 1);
-    const next = session.quizIndex + 1;
-    if (next >= session.batch.length) {
+    const queue = session.queue.slice(1);
+    if (queue.length === 0) {
       const visible =
         this.state.step.kind === "wkLesson" && this.state.step.session === session;
       this.clearPausedLesson();
@@ -2208,20 +2426,15 @@ class ReviewStore {
       void triggerLookupProgressSync();
       return;
     }
-    this.replacePausedLesson(session, {
-      ...session,
-      quizIndex: next,
-      part: "meaning",
-      entry: "",
-      incorrectMeaning: 0,
-      incorrectReading: 0,
-      feedback: null,
-      retrying: false,
-      doneParts: done,
-      phase: "quizzing",
-      failure: null,
-      authRejected: false,
-    });
+    // The part on screen was just finished; the others were counted as the screen moved off them.
+    this.replacePausedLesson(
+      session,
+      atLessonPrompt(
+        {...session, done: withPartDone(session.done, session.queue[0])},
+        queue,
+        session.doneParts + 1
+      )
+    );
   }
 
   /** The read that failed, made again from the step the reader is on. */

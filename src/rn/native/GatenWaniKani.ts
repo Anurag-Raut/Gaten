@@ -370,6 +370,10 @@ export interface WaniKaniLessonItem {
   documentUrl?: string;
   /** The recordings WaniKani has for a vocabulary word; empty for every other kind. */
   audios?: WaniKaniAudio[];
+  /** The `type` of the primary accepted reading (`onyomi`, `kunyomi`, `nanori`), or null. */
+  readingType?: string | null;
+  /** Listed readings WaniKani does not accept, in hiragana: the near misses a nudge can name. */
+  otherReadings?: WaniKaniReadingHint[];
 }
 
 /** What the lesson queue answered: the subjects waiting to be learned, or the one thing missing. */
@@ -452,6 +456,16 @@ export interface WaniKaniSavedLesson {
   incorrectReading: number;
   /** The subject at `quizIndex` passed its quiz but its start was not confirmed. */
   startPending: boolean;
+  /** The quiz prompts still owed, in order; empty or absent in a record from before the queue. */
+  queue?: WaniKaniSavedPrompt[];
+  /** The quiz parts already passed. */
+  done?: WaniKaniSavedPrompt[];
+}
+
+/** One quiz prompt of a saved batch. */
+export interface WaniKaniSavedPrompt {
+  subjectId: number;
+  part: "meaning" | "reading";
 }
 
 /** What the lessons row needs from the device alone, with no request. */
@@ -512,7 +526,9 @@ interface GatenWaniKaniNative {
     part: string,
     incorrectMeaning: number,
     incorrectReading: number,
-    startPending: boolean
+    startPending: boolean,
+    queue: WaniKaniSavedPrompt[],
+    done: WaniKaniSavedPrompt[]
   ): Promise<boolean>;
   clearLessonProgress(): Promise<boolean>;
   resumeLesson(): Promise<WaniKaniLessonResumeResult>;
@@ -728,7 +744,7 @@ export function saveLessonProgress(progress: WaniKaniSavedLesson): Promise<boole
   return GatenWaniKani.saveLessonProgress(
     progress.subjectIds, progress.phase, progress.teachIndex, progress.teachStep,
     progress.quizIndex, progress.part, progress.incorrectMeaning, progress.incorrectReading,
-    progress.startPending
+    progress.startPending, progress.queue ?? [], progress.done ?? []
   );
 }
 

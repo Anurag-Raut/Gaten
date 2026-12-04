@@ -100,7 +100,11 @@ data class WaniKaniLessonItem(
      */
     val amalgamationIds: List<Int> = emptyList(),
     /** The recordings WaniKani has for a vocabulary word that Gaten can play; empty for every other kind. */
-    val audios: List<WaniKaniAudio> = emptyList()
+    val audios: List<WaniKaniAudio> = emptyList(),
+    /** As [WaniKaniReviewItem.readingType], so a lesson quiz can give the same nudge a review does. */
+    val readingType: String? = null,
+    /** As [WaniKaniReviewItem.otherReadings]. */
+    val otherReadings: List<WaniKaniReadingHint> = emptyList()
 )
 
 /**

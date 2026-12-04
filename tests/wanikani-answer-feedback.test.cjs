@@ -68,11 +68,12 @@ function lesson(patch = {}) {
     teachIndex: 0,
     quizIndex: 0,
     part: 'meaning',
+    turn: 0,
     entry: '',
+    entryRefused: false,
     incorrectMeaning: 0,
     incorrectReading: 0,
     feedback: null,
-    retrying: false,
     failure: null,
     authRejected: false,
     doneParts: 5,
@@ -163,7 +164,7 @@ test('a right lesson answer cues on the move to its reading and on the send, onc
   assert.equal(
     lessonJudgement(
       lesson({part: 'meaning', feedback: null}),
-      lesson({part: 'reading', feedback: null, retrying: false})
+      lesson({part: 'reading', feedback: null, turn: 1})
     ).tone,
     'right'
   );

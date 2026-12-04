@@ -361,7 +361,9 @@ internal fun decodeLessonSubject(resource: JSONObject, assignmentId: Int): WaniK
         } else {
             emptyList()
         },
-        audios = decodeAudiosFor(type, data)
+        audios = decodeAudiosFor(type, data),
+        readingType = decodePrimaryReadingType(data.optJSONArray("readings")),
+        otherReadings = decodeOtherReadings(data.optJSONArray("readings"))
     )
 }
 

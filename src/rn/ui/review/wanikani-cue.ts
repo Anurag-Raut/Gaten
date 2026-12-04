@@ -77,12 +77,12 @@ export function reviewCue(previous: WaniKaniSession, next: WaniKaniSession): Ans
 }
 
 /**
- * The judgement a lesson quiz prompt just reached. A lesson has no `reviewed` phase — a wrong answer
- * leaves the reader on the same prompt to retype it — so the wrong one is read from its own counter
- * rising, which is the only thing a wrong answer does to the prompt. A right one takes two shapes: a
- * subject's meaning giving way to its reading (WaniKani shows no line for that, so the move itself is
- * the cue), or the finished subject being sent. A retry of that send is not a second judgement: the
- * right answer is already on the line, so its tone does not change again.
+ * The judgement a lesson quiz prompt just reached. A wrong one is read from its counter rising. A
+ * right one takes two shapes: the queue moving on to its next prompt (WaniKani shows no line for a
+ * part that leaves its subject unfinished, so the move itself is the cue), or the finished subject
+ * being sent. A retry of that send is not a second judgement: the right answer is already on the
+ * line, so its tone does not change again. Continue after a wrong answer moves on too, but from the
+ * answer's own stop, so it stays silent.
  */
 export function lessonJudgement(
   previous: WaniKaniLessonSession,
@@ -92,19 +92,34 @@ export function lessonJudgement(
   if (wrongs > previous.incorrectMeaning + previous.incorrectReading) {
     return {tone: "wrong", key: judgementKey(next.quizIndex, next.part, "wrong", wrongs)};
   }
+  if (previous.phase !== "quizzing") return null;
   const sentRight =
-    previous.phase === "quizzing" &&
     next.phase === "starting" &&
     next.feedback?.tone === "right" &&
     previous.feedback?.tone !== "right";
-  const meaningAnswered =
-    previous.quizIndex === next.quizIndex &&
-    previous.part === "meaning" &&
-    next.part === "reading";
-  if (sentRight || meaningAnswered) {
+  const movedOn = next.phase === "quizzing" && next.turn !== previous.turn;
+  if (sentRight || movedOn) {
     return {tone: "right", key: judgementKey(next.quizIndex, next.part, "right", wrongs)};
   }
   return null;
+}
+
+/** The cue a refused lesson entry earns: the same as a review's, keyed to the card it was typed on. */
+export function lessonRefusal(
+  previous: WaniKaniLessonSession,
+  next: WaniKaniLessonSession
+): AnswerJudgement | null {
+  if (previous.phase !== "quizzing" || next.phase !== "quizzing") return null;
+  if (previous.turn !== next.turn || previous.entryRefused || !next.entryRefused) return null;
+  return {tone: "wrong", key: `${next.turn}:refused:${next.entry}`};
+}
+
+/** What a lesson prompt owes the reader: its judgement, or the refusal that stood in for one. */
+export function lessonCue(
+  previous: WaniKaniLessonSession,
+  next: WaniKaniLessonSession
+): AnswerJudgement | null {
+  return lessonJudgement(previous, next) ?? lessonRefusal(previous, next);
 }
 
 /**

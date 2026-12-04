@@ -621,7 +621,9 @@ underline beneath it stays the accent.
   note on the next keystroke.
 - **A nudge** is a refusal with a reason, shown in the same quiet slot, with the same shake and buzz, counting
   nothing: `That's the reading. Type the meaning.` (a reading on a meaning prompt), `We're looking for the
-  on'yomi` / `kun'yomi` (the other reading of a kanji), and `Type the reading in kana.` (the kanji typed back).
+  on'yomi` / `kun'yomi` (the other reading of a kanji), `Type the reading in kana.` (the kanji typed back),
+  `Type “nn” for ん before a vowel or y.` (こにゃ where こんや is wanted), and `That's the meaning. Type the
+  reading.` (English on a reading prompt). Reviews and lesson quizzes share these checks.
 - **Wrap up** is a quiet accent text control under the progress line. On, no new subject starts: subjects with a
   part answered plus up to ten already queued are finished, then the normal summary; **Resume all** restores the
   queue in order. Reviews per session (Settings, WaniKani: All or 10-100 in tens, per account) takes the first N
@@ -642,6 +644,12 @@ A lesson flow teaches a batch of subjects one card at a time, then quizzes them.
 the kind and level, the character (or the radical drawing), the meanings and readings with their
 mnemonics, and up to three example sentences for vocabulary; Meaning and Reading keep their review
 colours. The quiz reuses the review's field, placeholder, feedback and pinned footer exactly.
+
+A wrong quiz answer stops as a review's does — red held entry, **Show answer**, **Continue** (or Enter) —
+with the keyboard dismissed. Unlike a review it is read-only: there is no edit-and-recheck. The missed part
+comes back after two other prompts (at the end when fewer remain, at once when it is the only one); a passed
+part is never asked again. The count and progress line move only on passed prompts. In **Show answer** the
+Meaning tab also lists a kanji's radicals or a word's kanji as reference pills.
 
 A finished lesson is sent with **`PUT /assignments/<id>/start`**, never as a review, which WaniKani's
 reference forbids. Each subject is started the moment its quiz passes, so leaving mid-batch keeps what

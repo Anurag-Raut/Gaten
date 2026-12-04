@@ -181,6 +181,32 @@ class WaniKaniWave2Test {
     }
 
     @Test
+    fun `a saved quiz queue round trips and loses only what no longer waits`() {
+        fun prompt(id: Int, part: String) = WaniKaniSavedPrompt(id, part)
+        val saved = WaniKaniSavedLesson(
+            listOf(10, 20, 30), "quizzing", 0, 0, 2, "reading", 1, 0, false,
+            queue = listOf(prompt(30, "reading"), prompt(20, "reading"), prompt(10, "meaning")),
+            done = listOf(prompt(20, "meaning"), prompt(30, "meaning"))
+        )
+        assertEquals(saved, decodeSavedLesson(saved.toJson()))
+
+        val resumed = reviseSavedLesson(saved, listOf(item(10, "kanji"), item(30, "vocabulary")))!!.saved
+        assertEquals(listOf(prompt(30, "reading"), prompt(10, "meaning")), resumed.queue)
+        assertEquals(listOf(prompt(30, "meaning")), resumed.done)
+        assertEquals(1, resumed.quizIndex)
+
+        // A record from before the queue has neither, and damaged entries are dropped one by one.
+        val old = decodeSavedLesson("""{"v":1,"subjects":[1],"phase":"quizzing"}""")!!
+        assertEquals(emptyList<WaniKaniSavedPrompt>(), old.queue)
+        assertEquals(emptyList<WaniKaniSavedPrompt>(), old.done)
+        val damaged = decodeSavedLesson(
+            """{"v":1,"subjects":[1],"phase":"quizzing","queue":[{"subject":9,"part":"meaning"},""" +
+                """{"subject":1,"part":"nope"},3,{"subject":1,"part":"meaning"},{"subject":1,"part":"meaning"}]}"""
+        )!!
+        assertEquals(listOf(prompt(1, "meaning")), damaged.queue)
+    }
+
+    @Test
     fun `resume drops what was started elsewhere and keeps the reader's place`() {
         val queue = listOf(item(10, "kanji"), item(30, "vocabulary"), item(40, "vocabulary"), item(50, "radical"))
         // 20 was started elsewhere; the reader is on 30 (index 2 of [10, 20, 30, 40]).

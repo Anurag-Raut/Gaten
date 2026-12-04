@@ -91,6 +91,37 @@ export function teachBack(
   return {teachIndex: teachIndex - 1, teachStep: lessonStepsOf(previous).length - 1};
 }
 
+// --- The quiz queue -------------------------------------------------------------------------------
+
+/** One question of the lesson quiz: a subject of the batch, and the part of it being asked. */
+export interface LessonPrompt {
+  index: number;
+  part: "meaning" | "reading";
+}
+
+/** How many other prompts are asked before a missed one comes back. */
+export const LESSON_REQUEUE_GAP = 2;
+
+/** The quiz as it starts: each subject's meaning, then its reading when it has one. */
+export function lessonQuizQueue(batch: readonly LessonSubject[]): LessonPrompt[] {
+  return batch.flatMap((item, index): LessonPrompt[] =>
+    item.readings.length > 0
+      ? [{index, part: "meaning"}, {index, part: "reading"}]
+      : [{index, part: "meaning"}]
+  );
+}
+
+/**
+ * The queue after its first prompt was missed: that prompt moves [LESSON_REQUEUE_GAP] places back,
+ * to the end when fewer prompts remain, and stays where it is when it is the only one left.
+ */
+export function requeueMissed<T>(queue: readonly T[]): T[] {
+  if (queue.length === 0) return [];
+  const [missed, ...rest] = queue;
+  rest.splice(Math.min(LESSON_REQUEUE_GAP, rest.length), 0, missed);
+  return rest;
+}
+
 /**
  * Whether the reader is at the very first step of the first subject, where Back has nothing to step
  * back to and leaves the batch instead. A quiz is never at a teaching start: mid-quiz Back is the
