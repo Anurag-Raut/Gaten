@@ -167,6 +167,11 @@ export function restoreOrder<T extends {index: number; part: string}>(
   return kept.concat(full.filter((prompt) => !handled.has(key(prompt))));
 }
 
+/**
+ * Subject progress through [order] at [cursor], counting subjects rather than prompts so the
+ * header reads like WaniKani's own. A subject is done only when the queue asks nothing more of it
+ * at or after [cursor] — both its meaning and its reading, including any retries.
+ */
 export function subjectProgress<T extends {index: number}>(
   order: readonly T[],
   cursor: number
