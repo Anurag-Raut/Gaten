@@ -109,6 +109,8 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     emptyKind: null,
   });
   const [searchOpen, setSearchOpen] = useState(false);
+  // Counts the openings of the search layer, which stays mounted while closed.
+  const [searchVisit, setSearchVisit] = useState(0);
   const [searchedEntry, setSearchedEntry] = useState<SearchResult | null>(null);
   const [searchedQuery, setSearchedQuery] = useState<string | null>(null);
   // How the searched entry was reached: a search result counts as a lookup, a word reopened from the
@@ -140,6 +142,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       easing: Easing.bezier(0.2, 0, 0, 1),
     });
     if (searchOpen) {
+      setSearchVisit((visit) => visit + 1);
       input.current?.focus();
     } else {
       input.current?.blur();
@@ -494,7 +497,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
               ]}
               ListHeaderComponent={
                 searchState.query.length === 0 ? (
-                  <SearchIdlePrompt onOpenLookup={pickRecent} />
+                  <SearchIdlePrompt onOpenLookup={pickRecent} visit={searchVisit} />
                 ) : null
               }
               ListEmptyComponent={

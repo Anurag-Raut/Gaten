@@ -31,8 +31,10 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import {Collapsible} from "../Collapsible";
 import {CommonChip, Icon, PressableCard} from "../components";
 import {InkIcon} from "../InkIcon";
+import {PressableScale} from "../PressableScale";
 import {useTheme} from "../theme";
 import {
   CONTENT_COLUMN,
@@ -241,18 +243,27 @@ export function SearchRowSeparator({flat = false}: {flat?: boolean}) {
   return <View style={{height: spacing.m}} />;
 }
 
+/** How many recently opened words the empty search shows before "Show more". */
+const RECENT_SHOWN = 5;
+
 /**
  * The empty search's own content: the words the reader opened lately, as bare rows. Until there are
  * any, the drawing and its caption stand in so the screen is not blank.
  */
 export function SearchIdlePrompt({
   onOpenLookup,
+  visit,
 }: {
   /**
    * Opens a word from the recently-looked-up list. Reopening is not a lookup: the host shows the
    * entry without counting it.
    */
   onOpenLookup: (entry: SearchResult) => void;
+  /**
+   * For a host that keeps the search screen mounted while it is closed: a new number each time it
+   * opens, so the list starts collapsed again.
+   */
+  visit?: number;
 }) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
@@ -260,18 +271,7 @@ export function SearchIdlePrompt({
   // Nothing until the first read answers: the drawing must not flash up ahead of the list.
   if (recentLookups == null) return null;
   if (recentLookups.length > 0) {
-    return (
-      <View style={styles.prompt}>
-        {recentLookups.map((hit, index) => (
-          <LookupWordRow
-            key={hit.id}
-            hit={hit}
-            last={index === recentLookups.length - 1}
-            onPress={() => onOpenLookup(hit)}
-          />
-        ))}
-      </View>
-    );
+    return <RecentLookupList key={visit} entries={recentLookups} onOpen={onOpenLookup} />;
   }
   // The list already insets itself by the screen's own content inset; the drawing takes what is
   // left of that column, up to the width it is drawn for.
@@ -283,6 +283,46 @@ export function SearchIdlePrompt({
       <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
         Search by kanji, kana, romaji, or an English meaning.
       </Text>
+    </View>
+  );
+}
+
+/** The latest few words, with the older ones behind "Show more". */
+function RecentLookupList({
+  entries,
+  onOpen,
+}: {
+  entries: SearchResult[];
+  onOpen: (entry: SearchResult) => void;
+}) {
+  const {colors} = useTheme();
+  const [expanded, setExpanded] = React.useState(false);
+  const latest = entries.slice(0, RECENT_SHOWN);
+  const older = entries.slice(RECENT_SHOWN);
+  const row = (hit: SearchResult, last: boolean) => (
+    <LookupWordRow key={hit.id} hit={hit} last={last} onPress={() => onOpen(hit)} />
+  );
+  return (
+    <View style={styles.prompt}>
+      {latest.map((hit, index) => row(hit, index === latest.length - 1 && !expanded))}
+      {older.length > 0 ? (
+        <>
+          <Collapsible expanded={expanded}>
+            {older.map((hit, index) => row(hit, index === older.length - 1))}
+          </Collapsible>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? "Show fewer recent lookups" : "Show more recent lookups"}
+            accessibilityState={{expanded}}
+            onPress={() => setExpanded((value) => !value)}
+            style={styles.showMore}
+          >
+            <Text style={[typeScale.labelMedium, {color: colors.accent}]}>
+              {expanded ? "Show less" : "Show more"}
+            </Text>
+          </PressableScale>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -524,6 +564,14 @@ export const SEARCH_LIST_CONTENT = {
 
 const styles = StyleSheet.create({
   prompt: {padding: spacing.l},
+  // Starts on the rows' own text edge, with a full-height target.
+  showMore: {
+    alignSelf: "flex-start",
+    minHeight: 48,
+    minWidth: 48,
+    justifyContent: "center",
+    paddingHorizontal: spacing.m,
+  },
   art: {alignItems: "center", paddingTop: spacing.xl},
   artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
   fieldShell: {

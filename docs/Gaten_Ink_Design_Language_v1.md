@@ -372,10 +372,12 @@ again. Existing entries remain visible if only their refresh fails.
 
 ### 5.5 Recently looked up (search screen)
 
-The empty search prompt — Home's search and the lookup sheet's full-screen search — is only the
-twelve most recently opened entries as shared lookup rows: no heading, no past queries and no example
-chips. A row reopens the entry without counting it as a lookup. Until a word has been opened, the
-search artwork and its caption stand in.
+The empty search prompt — Home's search and the lookup sheet's full-screen search — is only the most
+recently opened entries as shared lookup rows: no heading, no past queries and no example chips. The
+latest five show; with more, an accent **Show more** text button (`labelMedium`, 48 dp tall) under
+the last row reveals the rest, up to twelve, and becomes **Show less**. Each opening of the search
+screen starts collapsed. A row reopens the entry without counting it as a lookup. Until a word has
+been opened, the search artwork and its caption stand in.
 
 ### 5.6 Lookup count chip
 
