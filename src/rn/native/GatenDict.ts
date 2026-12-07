@@ -89,9 +89,21 @@ export function recentLookups(): Promise<SearchResult[]> {
   return GatenDict.recentLookups();
 }
 
-/** Records an entry when its word-detail page opens. */
+const recentLookupListeners = new Set<() => void>();
+
+/** Calls `listener` each time the recent lookups change; returns the way to stop listening. */
+export function onRecentLookupsChanged(listener: () => void): () => void {
+  recentLookupListeners.add(listener);
+  return () => {
+    recentLookupListeners.delete(listener);
+  };
+}
+
+/** Records an entry when its word-detail page opens, then tells whoever is showing the list. */
 export function rememberLookup(entry: SearchResult): Promise<void> {
-  return GatenDict.rememberLookup(entry);
+  return GatenDict.rememberLookup(entry).then(() => {
+    recentLookupListeners.forEach((listener) => listener());
+  });
 }
 
 /** The six queries searched with most recently, newest first, kept on this device. */
