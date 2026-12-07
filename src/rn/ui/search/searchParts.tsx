@@ -43,6 +43,8 @@ import {
   typeScale,
 } from "../tokens";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import * as GatenDict from "../../native/GatenDict";
+import {LookupWordRow} from "./LookupRows";
 import {SearchArtwork} from "./SearchArtwork";
 import * as store from "./searchStore";
 import {useSearchStore} from "./searchStore";
@@ -250,7 +252,17 @@ export function SearchRowSeparator({flat = false}: {flat?: boolean}) {
  * lesson on what the field takes. A chip is a choice rather than typing, so it is asked for at once
  * — anything half-typed is cancelled so it cannot land over it.
  */
-export function SearchIdlePrompt({flat = false}: {flat?: boolean}) {
+export function SearchIdlePrompt({
+  flat = false,
+  onOpenLookup,
+}: {
+  flat?: boolean;
+  /**
+   * Opens a word from the recently-looked-up list. Reopening is not a lookup: the host shows the
+   * entry without counting it. Without it the list is not drawn.
+   */
+  onOpenLookup?: (entry: SearchResult) => void;
+}) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
   const searchStore = useSearchStore();
@@ -258,7 +270,9 @@ export function SearchIdlePrompt({flat = false}: {flat?: boolean}) {
     searchStore.subscribe,
     searchStore.getState,
   );
+  const recentLookups = useRecentLookups(onOpenLookup != null);
   const firstSearch = recentSearches.length === 0;
+  const showLookups = onOpenLookup != null && recentLookups.length > 0;
   // The list already insets itself by the screen's own content inset; the drawing takes what is
   // left of that column, up to the width it is drawn for.
   const inset = contentInsetFor(width);
@@ -288,14 +302,55 @@ export function SearchIdlePrompt({flat = false}: {flat?: boolean}) {
           </PressableScale>
         ))}
       </View>
-      <View style={styles.art}>
-        <SearchArtwork width={artWidth} />
-        <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
-          Search by kanji, kana, romaji, or an English meaning.
-        </Text>
-      </View>
+      {showLookups ? (
+        // The words the reader opened lately, under the words they searched with. The drawing gives
+        // way to them: the list is the more useful thing to fill the screen with.
+        <View style={styles.recentLookups}>
+          <Text style={[typeScale.labelLarge, {color: colors.onSurfaceVariant}]}>
+            Recently looked up
+          </Text>
+          <View style={styles.recentLookupList}>
+            {recentLookups.map((hit, index) => (
+              <LookupWordRow
+                key={hit.id}
+                hit={hit}
+                last={index === recentLookups.length - 1}
+                onPress={() => onOpenLookup?.(hit)}
+              />
+            ))}
+          </View>
+        </View>
+      ) : (
+        <View style={styles.art}>
+          <SearchArtwork width={artWidth} />
+          <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
+            Search by kanji, kana, romaji, or an English meaning.
+          </Text>
+        </View>
+      )}
     </View>
   );
+}
+
+/**
+ * The entries opened most recently on this device, read when the empty prompt appears. A read that
+ * fails leaves the list empty — the prompt still works without it — and says so in the log.
+ */
+function useRecentLookups(enabled: boolean): SearchResult[] {
+  const [entries, setEntries] = React.useState<SearchResult[]>([]);
+  React.useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void GatenDict.recentLookups()
+      .then((list) => {
+        if (!cancelled) setEntries(list);
+      })
+      .catch((error: unknown) => console.warn("Could not read the recent lookups", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+  return entries;
 }
 
 /**
@@ -508,6 +563,8 @@ const styles = StyleSheet.create({
   // The searched words sit under the line that names them, a step closer to it than to nothing.
   recentRow: {marginTop: spacing.s},
   art: {alignItems: "center", marginTop: spacing.xl},
+  recentLookups: {marginTop: spacing.xl},
+  recentLookupList: {marginTop: spacing.s},
   artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
   exampleChip: {
     borderRadius: shape.small,

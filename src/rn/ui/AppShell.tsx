@@ -187,7 +187,7 @@ function HomeRoute({navigation}: HomeRouteProps<"HomeTab">) {
       navigation={navigation}
       // The completed setup's handoff waits for Home's real first layout before it reveals it.
       onReady={handoff?.reportHomeReady}
-      onOpenWord={(entryId) => {
+      onOpenWord={(entryId, origin) => {
         // A second tap on the same row must not stack a second copy of the page it just opened —
         // the same guard the reference chips use for their own toggle.
         const top = topRoute(navigation);
@@ -200,7 +200,7 @@ function HomeRoute({navigation}: HomeRouteProps<"HomeTab">) {
         ) {
           return;
         }
-        navigation.push("Word", {entryId});
+        navigation.push("Word", {entryId, origin});
       }}
       // The review flow's two service screens, each opened on its own step: Home's Anki card asks the
       // store for the Anki step and then pushes the flow, so the reader lands on the deck list (or on
@@ -234,6 +234,7 @@ function HomeWordRoute({
   return (
     <SearchWordScreen
       entryId={route.params.entryId}
+      origin={route.params.origin}
       onBack={() => navigation.goBack()}
       onOpenKanji={(character) =>
         whenFocused(navigation, () => openKanji(navigation, character))

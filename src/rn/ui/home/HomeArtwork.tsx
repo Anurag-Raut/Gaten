@@ -181,25 +181,6 @@ function RecentTray({mark}: {mark: React.ReactNode}) {
   );
 }
 
-/** An open, empty history tray; neutral outlines carry the shape and accent stays in small details. */
-export function EmptyRecentArtwork() {
-  const {colors} = useTheme();
-  return (
-    <RecentTray
-      mark={
-        <>
-          <G stroke={colors.iconSecondary} strokeOpacity={0.6} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-            <Path d="M151 34a19 19 0 1 1 5 15" />
-            <Path d="M150 25v10h10M170 25v12l8 5" />
-          </G>
-          <Circle cx={170} cy={36} r={14} fill={colors.accent} fillOpacity={0.03} />
-          <Path d="M153 38v5M170 7V2M187 38v5" stroke={colors.iconSecondary} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap="round" />
-        </>
-      }
-    />
-  );
-}
-
 /** The same tray with a warning mark where the history clock sits: "could not be loaded". */
 export function RecentErrorArtwork() {
   const {colors} = useTheme();

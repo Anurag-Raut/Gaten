@@ -14,6 +14,7 @@ import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableArray
+import com.gaten.app.data.LookupTally
 import com.gaten.app.data.SearchHistory
 import com.gaten.app.dict.DictionarySearch
 import com.gaten.app.dict.SearchHit
@@ -175,6 +176,72 @@ class GatenDictModule(
                 promise.reject(CODE_HISTORY_INPUT, e.message, e)
             } catch (e: Exception) {
                 promise.reject(CODE_HISTORY, "Could not save recent lookup", e)
+            }
+        }
+    }
+
+    /**
+     * Counts one lookup of [entry] from [source] (`sheet` or `search`) towards how often the reader
+     * looks the word up. A second lookup within half an hour is the same one; see [LookupTally].
+     */
+    @ReactMethod
+    fun recordLookup(entry: ReadableMap, source: String, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.record(reactApplicationContext, entry.toHistoryJson(), source, System.currentTimeMillis())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                promise.reject(CODE_HISTORY_INPUT, e.message, e)
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not count the lookup", e)
+            }
+        }
+    }
+
+    /**
+     * The words looked up at least twice in the last 30 days, most often first, at most [limit]:
+     * each `{entry, count, lastAt}`.
+     */
+    @ReactMethod
+    fun frequentLookups(limit: Double, promise: Promise) {
+        scope.launch {
+            try {
+                val rows = LookupTally.top(
+                    reactApplicationContext,
+                    System.currentTimeMillis(),
+                    limit = limit.toInt(),
+                )
+                promise.resolve(Arguments.createArray().apply {
+                    for (row in rows) {
+                        pushMap(Arguments.createMap().apply {
+                            putMap("entry", row.entry.toJsMap())
+                            putInt("count", row.count)
+                            putDouble("lastAt", row.lastAt.toDouble())
+                        })
+                    }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not read the words looked up often", e)
+            }
+        }
+    }
+
+    /** How many times the word [entryId] was looked up in the last 30 days. */
+    @ReactMethod
+    fun lookupCount(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(
+                    LookupTally.count(reactApplicationContext, entryId.toInt(), System.currentTimeMillis()),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not read the lookup count", e)
             }
         }
     }
