@@ -76,6 +76,7 @@ const searchParts = loadTypeScript('src/rn/ui/search/searchParts.tsx', (name) =>
   if (name === '../components') return {CommonChip: 'CommonChip', Icon: 'Icon', PressableCard: 'PressableCard'};
   if (name === '../InkIcon') return {InkIcon: 'InkIcon'};
   if (name === '../PressableScale') return {PressableScale: 'PressableScale'};
+  if (name === '../Collapsible') return {Collapsible: 'Collapsible'};
   if (name === '../theme') return {useTheme: () => ({colors: {}})};
   if (name === '../tokens') return {CONTENT_COLUMN: {}, contentInsetFor: () => 22, PRESS_EASING_REANIMATED: {}, shape: {small: 14}, spacing: {xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32, contentInset: 22}, typeScale: {bodyMedium: {}}};
   if (name === './SearchArtwork') return {SearchArtwork: 'SearchArtwork'};
