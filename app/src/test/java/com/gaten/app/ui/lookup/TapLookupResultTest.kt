@@ -9,6 +9,7 @@ package com.gaten.app.ui.lookup
 import com.gaten.app.dict.dictionaryOf
 import com.gaten.app.dict.typedDictionaryOf
 import com.gaten.app.ocr.Box
+import com.gaten.app.ocr.LineSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,5 +114,68 @@ class TapLookupResultTest {
         assertEquals("惹きつけ", result.words.first().surface)
         assertEquals("惹きつける", result.words.first().baseForm)
         assertTrue(result.highlightBoxes.isEmpty())
+    }
+
+    @Test
+    fun tapOnLowerHalfOfWrappedOcrLineJoinsPreviousLineAndHighlightsBoth() {
+        val line1 = screenLine("今日は猫と一緒に勉", top = 351, left = 50, charWidth = 108, charHeight = 123)
+        val line2 = screenLine("強します。", top = 474, left = 50, charWidth = 108, charHeight = 123)
+        val lookup = dictionaryOf("今日", "猫", "一緒", "勉強", "する")
+
+        val tapBox = line2.charBoxes.first()
+        val result = tapLookupResult(
+            line2,
+            line2.text,
+            tapBox.centreX,
+            tapBox.centreY,
+            lookup,
+            prevLine = line1,
+            prevReading = line1.text
+        )
+
+        assertEquals("勉強", result.words.first().surface)
+        assertTrue(result.words.none { it.surface == "今日" })
+        assertEquals(
+            listOf(line1.charBoxes.last(), line2.charBoxes.first()),
+            result.highlightBoxes
+        )
+    }
+
+    @Test
+    fun mixedExactAndOcrContinuationRepairsOnlyOcrText() {
+        val upperExact = screenLine("コーヒ一と勉", top = 351, left = 50, charWidth = 108, charHeight = 123)
+            .copy(source = LineSource.ACCESSIBILITY)
+        val lowerOcr = screenLine("強コーヒ一", top = 474, left = 50, charWidth = 108, charHeight = 123)
+        val lookup = dictionaryOf("コーヒー", "勉強")
+
+        val upperTap = exactTapLookupResult(
+            upperExact,
+            upperExact.charBoxes.last().centreX,
+            upperExact.charBoxes.last().centreY,
+            lookup,
+            nextLine = lowerOcr,
+            nextReading = lowerOcr.text
+        )
+        assertEquals("勉強", upperTap.words.first().surface)
+        assertEquals("コーヒ一と勉強コーヒー", upperTap.ocrText)
+        assertEquals(
+            listOf(upperExact.charBoxes.last(), lowerOcr.charBoxes.first()),
+            upperTap.highlightBoxes
+        )
+
+        val lowerTap = tapLookupResult(
+            lowerOcr,
+            lowerOcr.text,
+            lowerOcr.charBoxes.first().centreX,
+            lowerOcr.charBoxes.first().centreY,
+            lookup,
+            prevLine = upperExact
+        )
+        assertEquals("勉強", lowerTap.words.first().surface)
+        assertEquals("コーヒ一と勉強コーヒー", lowerTap.ocrText)
+        assertEquals(
+            listOf(upperExact.charBoxes.last(), lowerOcr.charBoxes.first()),
+            lowerTap.highlightBoxes
+        )
     }
 }

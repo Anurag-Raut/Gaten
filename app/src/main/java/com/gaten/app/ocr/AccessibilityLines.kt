@@ -6,6 +6,9 @@
 
 package com.gaten.app.ocr
 
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 /**
  * One text node of the accessibility tree, as far as the index cares: the exact string the app
  * exposed, where it sits on the display, and — when the node could provide them — one rectangle per
@@ -36,6 +39,8 @@ object AccessibilityLines {
 
     /** A box counts as one line of text when it is no taller than this many character cells. */
     private const val LINE_SHAPE_SLACK = 1.6
+
+    private const val BLOCK_CELL_ASPECT = 1.15
 
     /** What a node's box looks like when there are no per-character rectangles to go by. */
     enum class Shape { HORIZONTAL_LINE, VERTICAL_LINE, BLOCK }
@@ -68,7 +73,7 @@ object AccessibilityLines {
      */
     fun linesFor(node: A11yTextNode, refine: ((ScreenLine) -> ScreenLine)? = null): List<ScreenLine> {
         val rects = node.charRects
-        val lines = if (rects != null && rects.size == node.text.length) {
+        val lines = if (rects != null && rects.size == node.text.length && hasUsableCharRects(node.text, rects)) {
             splitByRects(node.text, rects)
         } else {
             splitWithoutRects(node, refine)
@@ -82,13 +87,29 @@ object AccessibilityLines {
         return nodes.flatMap { linesFor(it, refine) }.filter { seen.add(it.text to it.bounds) }
     }
 
+    private fun hasUsableCharRects(text: String, rects: List<Box?>): Boolean {
+        var first: Box? = null
+        var count = 0
+        for (index in text.indices) {
+            if (text[index].isWhitespace()) continue
+            val rect = rects[index] ?: continue
+            if (rect.width <= 0 || rect.height <= 0) continue
+            count++
+            if (first == null) {
+                first = rect
+            } else if (rect != first) {
+                return true
+            }
+        }
+        return count < 2
+    }
+
     private fun splitWithoutRects(node: A11yTextNode, refine: ((ScreenLine) -> ScreenLine)?): List<ScreenLine> {
         val pieces = node.text.split('\n').map { it.trim('\r', ' ', '\t', '　') }.filter { it.isNotEmpty() }
         if (pieces.isEmpty()) return emptyList()
         val bounds = node.bounds
         if (bounds.width <= 0 || bounds.height <= 0) return emptyList()
-        return pieces.mapIndexed { index, text ->
-            // Several lines share the node's box top to bottom; one line keeps all of it.
+        return pieces.flatMapIndexed { index, text ->
             val box = if (pieces.size == 1) bounds else Box(
                 bounds.left,
                 bounds.top + bounds.height * index / pieces.size,
@@ -96,13 +117,84 @@ object AccessibilityLines {
                 bounds.top + bounds.height * (index + 1) / pieces.size
             )
             val shape = shapeOf(box, text.length)
-            val vertical = shape == Shape.VERTICAL_LINE
-            val line = ScreenLine(
-                text, box, vertical, interpolateCharBoxes(text, box, vertical),
-                source = LineSource.ACCESSIBILITY
-            )
-            if (refine != null && shape != Shape.BLOCK) refine(line) else line
+            if (shape == Shape.BLOCK) {
+                splitBlockWithoutRects(text, box)
+            } else {
+                val vertical = shape == Shape.VERTICAL_LINE
+                val line = ScreenLine(
+                    text, box, vertical, interpolateCharBoxes(text, box, vertical),
+                    source = LineSource.ACCESSIBILITY
+                )
+                listOf(if (refine != null) refine(line) else line)
+            }
         }
+    }
+
+    private fun splitBlockWithoutRects(text: String, bounds: Box): List<ScreenLine> {
+        val length = text.length
+        if (length <= 1) {
+            return listOf(
+                ScreenLine(
+                    text, bounds, false, interpolateCharBoxes(text, bounds, false),
+                    source = LineSource.ACCESSIBILITY
+                )
+            )
+        }
+        var rows = 2
+        var cols = 1
+        while (rows < length) {
+            cols = ((bounds.width.toDouble() * BLOCK_CELL_ASPECT * rows) / bounds.height)
+                .roundToInt()
+                .coerceAtLeast(1)
+            if (rows * cols >= length) break
+            rows++
+        }
+        if (rows * cols < length) {
+            cols = (length + rows - 1) / rows
+        }
+        val actualRows = (length + cols - 1) / cols
+        if (actualRows <= 1) {
+            return listOf(
+                ScreenLine(
+                    text, bounds, false, interpolateCharBoxes(text, bounds, false),
+                    source = LineSource.ACCESSIBILITY
+                )
+            )
+        }
+        val out = ArrayList<ScreenLine>(actualRows)
+        for (row in 0 until actualRows) {
+            val start = row * cols
+            val end = minOf(start + cols, length)
+            var from = start
+            var to = end
+            while (from < to && text[from].isWhitespace()) from++
+            while (to > from && text[to - 1].isWhitespace()) to--
+            if (from >= to) continue
+            val top = bounds.top + bounds.height * row / actualRows
+            val bottom = bounds.top + bounds.height * (row + 1) / actualRows
+            val charBoxes = List(to - from) { offset ->
+                val col = (from - start) + offset
+                Box(
+                    bounds.left + bounds.width * col / cols,
+                    top,
+                    bounds.left + bounds.width * (col + 1) / cols,
+                    bottom
+                )
+            }
+            val rowBounds = Box(
+                charBoxes.first().left,
+                top,
+                charBoxes.last().right.coerceAtLeast(charBoxes.first().left + 1),
+                bottom
+            )
+            out.add(
+                ScreenLine(
+                    text.substring(from, to), rowBounds, false, charBoxes,
+                    source = LineSource.ACCESSIBILITY
+                )
+            )
+        }
+        return out
     }
 
     /**
@@ -138,9 +230,16 @@ object AccessibilityLines {
                         kept.maxOf { it.right }, kept.maxOf { it.bottom }
                     )
                     if (bounds.width > 0 && bounds.height > 0) {
+                        val lineText = chars.substring(from, to)
+                        val isVertical = vertical == true
+                        val charBoxes = if (kept.size > 1 && kept.all { it == kept[0] }) {
+                            interpolateCharBoxes(lineText, bounds, isVertical)
+                        } else {
+                            kept
+                        }
                         out.add(
                             ScreenLine(
-                                chars.substring(from, to), bounds, vertical == true, kept,
+                                lineText, bounds, isVertical, charBoxes,
                                 source = LineSource.ACCESSIBILITY
                             )
                         )
@@ -175,7 +274,8 @@ object AccessibilityLines {
             val current = union
             if (current != null) {
                 val previous = boxes.last { it.width > 0 && it.height > 0 }
-                if (!continuesLine(current, previous, rect, vertical)) {
+                val nextValid = if (vertical == null) nextValidRect(text, rects, index + 1) else null
+                if (!continuesLine(current, previous, rect, vertical, nextValid)) {
                     flush()
                 } else if (vertical == null) {
                     vertical = orientationOf(current, rect)
@@ -198,16 +298,43 @@ object AccessibilityLines {
         else -> null
     }
 
-    private fun continuesLine(line: Box, previous: Box, next: Box, vertical: Boolean?): Boolean {
+    private fun nextValidRect(text: String, rects: List<Box?>, fromIndex: Int): Box? {
+        for (i in fromIndex until text.length) {
+            val ch = text[i]
+            if (ch == '\n' || ch == '\r') return null
+            val r = rects[i]
+            if (r != null && r.width > 0 && r.height > 0) return r
+            if (!ch.isWhitespace() && Character.getType(ch) != Character.FORMAT.toInt()) return null
+        }
+        return null
+    }
+
+    private fun continuesLine(
+        line: Box,
+        previous: Box,
+        next: Box,
+        vertical: Boolean?,
+        nextValid: Box?
+    ): Boolean {
         val asRow = overlapFraction(line.top, line.bottom, next.top, next.bottom) >= 0.5 &&
-            next.centreX >= previous.left
+            next.centreX >= previous.left &&
+            (next.centreX > previous.centreX ||
+                abs(next.centreY - previous.centreY) <= minOf(previous.height, next.height) / 4)
         val asColumn = overlapFraction(line.left, line.right, next.left, next.right) >= 0.5 &&
-            next.centreY >= previous.top
+            next.centreY >= previous.top &&
+            (next.centreY > previous.centreY ||
+                abs(next.centreX - previous.centreX) <= minOf(previous.width, next.width) / 4)
         return when (vertical) {
             false -> asRow
             true -> asColumn
-            null -> asRow || asColumn
+            null -> asRow || (asColumn && !continuesHorizontally(next, nextValid))
         }
+    }
+
+    private fun continuesHorizontally(first: Box, second: Box?): Boolean {
+        if (second == null) return false
+        return overlapFraction(first.top, first.bottom, second.top, second.bottom) >= 0.5 &&
+            second.centreX > first.centreX
     }
 
     /** Overlap of two spans over the shorter one, 0 when they do not touch. */
