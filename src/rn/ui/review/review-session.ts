@@ -167,6 +167,22 @@ export function restoreOrder<T extends {index: number; part: string}>(
   return kept.concat(full.filter((prompt) => !handled.has(key(prompt))));
 }
 
+export function subjectProgress<T extends {index: number}>(
+  order: readonly T[],
+  cursor: number
+): {done: number; total: number} {
+  const subjects = new Set<number>();
+  const remaining = new Set<number>();
+  const start = Math.max(0, cursor);
+  for (let position = 0; position < order.length; position += 1) {
+    const subject = order[position].index;
+    subjects.add(subject);
+    if (position >= start) remaining.add(subject);
+  }
+  const total = subjects.size;
+  return {done: total - remaining.size, total};
+}
+
 // --- Session size -------------------------------------------------------------------------------
 
 /** 0 asks for every due subject. */

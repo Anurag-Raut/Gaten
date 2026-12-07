@@ -57,6 +57,7 @@ import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {subjectProgress} from "./review-session";
 import type {WaniKaniSession} from "./review-store";
 import {AnswerRefusal, WaniKaniAnswerDetails} from "./WaniKaniAnswerDetails";
 
@@ -108,7 +109,8 @@ export function WaniKaniReview({
   // A single kanji gets the larger hero step; words use a wrapped display size that leaves room
   // for longer vocabulary on narrow screens.
   const single = characters != null && [...characters].length === 1;
-  const progress = session.doneParts / Math.max(1, session.totalParts);
+  const {done, total} = subjectProgress(session.order, session.cursor);
+  const progress = done / Math.max(1, total);
   // The typed answer wears the outcome: red on the wrong answer held for its retry, green on a
   // correct one while it is sent. The underline beneath it stays the action accent either way.
   const answerColor = reviewed
@@ -121,30 +123,25 @@ export function WaniKaniReview({
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
         <SubHeader
           title="WaniKani"
-          right={`${session.cursor + 1} of ${session.totalParts}`}
+          right={`${Math.min(done + 1, total)} of ${total}`}
+          action={
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={session.wrapUp ? "Resume the full session" : "Wrap up this session"}
+              accessibilityState={{disabled: submitting || failed}}
+              disabled={submitting || failed}
+              onPress={onToggleWrapUp}
+              style={styles.wrapUpAction}
+            >
+              <Text style={[styles.wrapUpLabel, {color: colors.accent, opacity: submitting || failed ? 0.4 : 1}]}>
+                {session.wrapUp ? "Resume all" : "Wrap up"}
+              </Text>
+            </PressableScale>
+          }
           onBack={onBack}
         />
         <View style={{paddingHorizontal: contentInset}}>
           <ProgressLine value={progress} height={3} />
-        </View>
-        {/* Wrap up sits under the progress line, quiet: text, not a button. On, it says how many
-            prompts are left and offers the whole queue back. */}
-        <View style={[styles.wrapUpRow, {paddingHorizontal: contentInset}]}>
-          <Text style={[styles.wrapUpStatus, {color: colors.onSurfaceVariant}]}>
-            {session.wrapUp ? `Wrapping up · ${session.totalParts - session.cursor} left` : ""}
-          </Text>
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel={session.wrapUp ? "Resume the full session" : "Wrap up this session"}
-            accessibilityState={{disabled: submitting || failed}}
-            disabled={submitting || failed}
-            onPress={onToggleWrapUp}
-            style={styles.wrapUpAction}
-          >
-            <Text style={[styles.wrapUpLabel, {color: colors.accent, opacity: submitting || failed ? 0.4 : 1}]}>
-              {session.wrapUp ? "Resume all" : "Wrap up"}
-            </Text>
-          </PressableScale>
         </View>
         {/* The footer sits under the keyboard while the reader types, so a save in flight is stated
             above the scrolling card instead: it stays on screen at any scroll position and the
@@ -282,9 +279,7 @@ const styles = StyleSheet.create({
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
-  wrapUpRow: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44},
-  wrapUpStatus: {...typeScale.bodySmall, flexShrink: 1},
-  wrapUpAction: {minHeight: 44, justifyContent: "center", paddingStart: spacing.m},
+  wrapUpAction: {minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.m},
   wrapUpLabel: {...typeScale.labelMedium},
   promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
   promptWord: {...typeScale.displayMedium, ...HERO_LETTERING},
