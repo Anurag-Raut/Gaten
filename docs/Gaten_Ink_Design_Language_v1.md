@@ -365,10 +365,16 @@ configured deck through the same export store as Word details, shows a spinner, 
 failure shows the error glyph (tap to retry) and one error line under the row. Without AnkiDroid the
 list is unfiltered and has no add buttons.
 
-Empty is one quiet line in `onSurfaceVariant`: **Words you look up more than once will appear here.**
-Loading shows the history-tray artwork with the accent spinner and **Loading words looked up often**;
-failure shows the tray with a warning mark, **Words looked up often could not be loaded**, and Try
-again. Existing entries remain visible if only their refresh fails.
+The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
+up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five
+strokes are `iconSecondary` outlines at 0.6 opacity with round caps, the first one a faint accent so
+the tally reads as just starting. Keep this approved exception sparse; do not substitute a mascot or
+colored feature panel.
+
+Loading shows the same tray with the accent spinner in place of the tally and **Loading words looked
+up often** beneath it, so the section keeps its place until the words land. Failure shows the tray
+with a warning mark, **Words looked up often could not be loaded**, and Try again. Existing entries
+remain visible if only their refresh fails.
 
 ### 5.5 Recently looked up (search screen)
 

@@ -159,8 +159,12 @@ export function NoStreakArtwork({width = 110, height = 105, dark = false}: Artwo
   return <Artwork name="sprout_no_streak" width={width} height={height} dark={dark} />;
 }
 
-/** The open history tray shared by the empty, loading and error states; `mark` fills the circle above it. */
-function RecentTray({mark}: {mark: React.ReactNode}) {
+/**
+ * The open history tray shared by the empty, loading and error states; `mark` sits above it. The
+ * `backdrop` disc is for a mark that rings it: an open one would leave the disc's notch showing in
+ * the tray's top edge.
+ */
+function RecentTray({mark, backdrop = true}: {mark: React.ReactNode; backdrop?: boolean}) {
   const {colors} = useTheme();
   return (
     <Svg width="100%" height={148} viewBox="0 0 340 148" fill="none" style={{maxWidth: 340}}>
@@ -172,7 +176,7 @@ function RecentTray({mark}: {mark: React.ReactNode}) {
         <Path d="M158 111h24" strokeOpacity={0.25} />
       </G>
 
-      <Circle cx={170} cy={36} r={22} fill={colors.surface} />
+      {backdrop ? <Circle cx={170} cy={36} r={22} fill={colors.surface} /> : null}
       {mark}
       <Circle cx={98} cy={62} r={4} fill={colors.accent} fillOpacity={0.08} />
       <Circle cx={243} cy={96} r={2.5} fill={colors.iconSecondary} fillOpacity={0.18} />
@@ -181,7 +185,31 @@ function RecentTray({mark}: {mark: React.ReactNode}) {
   );
 }
 
-/** The same tray with a warning mark where the history clock sits: "could not be loaded". */
+/**
+ * An open, empty tray under a 正 tally: nothing counted yet. Neutral outlines carry the shape; only
+ * the first stroke takes a faint accent, a tally just starting. The strokes are the lookup chip's
+ * 20 × 20 正 drawn at twice the size from (150, 14).
+ */
+export function EmptyFrequentArtwork() {
+  const {colors} = useTheme();
+  return (
+    <RecentTray
+      backdrop={false}
+      mark={
+        <>
+          <Circle cx={170} cy={34} r={14} fill={colors.accent} fillOpacity={0.03} />
+          <G strokeWidth={1.8} strokeLinecap="round">
+            <Path d="M156 20H184" stroke={colors.accent} strokeOpacity={0.45} />
+            <Path d="M170 20V48M170 34H180M160 32V48M154 48H186" stroke={colors.iconSecondary} strokeOpacity={0.6} />
+          </G>
+          <Path d="M170 7V2" stroke={colors.iconSecondary} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap="round" />
+        </>
+      }
+    />
+  );
+}
+
+/** The same tray with a warning mark where the history clock sat: "could not be loaded". */
 export function RecentErrorArtwork() {
   const {colors} = useTheme();
   return (
@@ -198,7 +226,7 @@ export function RecentErrorArtwork() {
   );
 }
 
-/** The same tray with the shared spinner turning in the circle where the history clock sits. */
+/** The same tray with the shared spinner turning in the circle where the history clock sat. */
 export function RecentLoadingArtwork() {
   return (
     <View style={{width: "100%", maxWidth: 340, height: 148, alignItems: "center"}}>

@@ -24,6 +24,7 @@ import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
 import {
   AnkiServiceMark,
+  EmptyFrequentArtwork,
   RecentErrorArtwork,
   RecentLoadingArtwork,
   StreakDayMark,
@@ -540,9 +541,12 @@ function FrequentLookups({
           </PressableScale>
         </View>
       ) : (
-        <Text style={[typeScale.bodyMedium, styles.frequentEmpty, {color: colors.onSurfaceVariant}]}>
-          Words you look up more than once will appear here.
-        </Text>
+        <View accessible accessibilityLabel="Words you look up more than once will appear here." style={styles.noRecentLookups}>
+          <View style={styles.emptyArtwork} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <EmptyFrequentArtwork />
+          </View>
+          <Text style={[styles.emptyTitle, {color: colors.onSurface}]}>Words you look up more than once will appear here.</Text>
+        </View>
       )}
       {frequentLookups.length > 0 && frequentLookupsError ? (
         <PressableScale
@@ -743,7 +747,6 @@ const styles = StyleSheet.create({
   recentStatusText: {textAlign: "center"},
   errorMessage: {marginTop: spacing.xs},
   recentError: {minHeight: 48, justifyContent: "center", alignItems: "center"},
-  frequentEmpty: {marginTop: spacing.m},
   frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right"},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
   // 44 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
