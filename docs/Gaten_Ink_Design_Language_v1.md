@@ -382,10 +382,10 @@ been opened, the search artwork and its caption stand in.
 ### 5.6 Lookup count chip
 
 From a word's second lookup in 30 days, the lookup sheet and Word details draw one neutral chip, 10 dp
-under the headword's meta line: a left-aligned pill sized to its content, filled with `surfaceVariant`,
+under the headword's meta line: a left-aligned pill sized to its content, filled with `surfaceContainerHighest`,
 with no border (padding 5 dp vertical, 8 dp on the tally side and 10 dp on the text side, 6 dp gap).
 It holds a 13 dp 正 tally (five strokes in a 20 × 20 box, 2.2 stroke, round caps; the first
-min(count, 5) strokes in the accent, the rest in `outline`) and **4 lookups · 30 days** in `onSurface`
+min(count, 5) strokes in the accent, the rest in `fine`) and **4 lookups · 30 days** in `onSurface`
 (`labelMedium`, 12 sp / 600). The tally is the only accent in the chip. A screen reader hears
 "Looked up 4 times in the last 30 days". The count includes the lookup being shown.
 
