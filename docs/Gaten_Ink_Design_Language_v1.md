@@ -284,8 +284,8 @@ at rest and accent-colored on focus. Focus starts through the reader's action.
 
 Focusing search switches Home into search mode: hide the brand/dashboard and bottom bar,
 retain the search field, and show a 48 dp circular outlined Cancel control.
-When the query is empty, show recent search terms or the supplied example chips and sparse
-search artwork. Typed results replace the prompt. Loading, unsupported input, failure and
+When the query is empty, show the recently looked up rows (§5.5), or sparse search artwork when
+there are none. Typed results replace the prompt. Loading, unsupported input, failure and
 no matches have their own explanatory states.
 
 Cancel or Android Back exits search mode, clears the query and restores the dashboard.
@@ -372,10 +372,10 @@ again. Existing entries remain visible if only their refresh fails.
 
 ### 5.5 Recently looked up (search screen)
 
-The empty search prompt — Home's search and the lookup sheet's full-screen search — lists the twelve
-most recently opened entries under **Recent searches**, labelled **Recently looked up** in the same
-label style, using the shared lookup row. The search artwork gives way while the list shows. A row
-reopens the entry without counting it as a lookup.
+The empty search prompt — Home's search and the lookup sheet's full-screen search — is only the
+twelve most recently opened entries as shared lookup rows: no heading, no past queries and no example
+chips. A row reopens the entry without counting it as a lookup. Until a word has been opened, the
+search artwork and its caption stand in.
 
 ### 5.6 Lookup count line
 
@@ -853,8 +853,8 @@ the keyboard waits until expansion settles. Back reverses the transition to the 
 There is no visible **Dictionary query** heading; the field keeps its accessible name. The first
 query starts blank. Typing searches automatically after the same **250 ms** debounce as Home,
 including ordinary edits and IME composing text; the keyboard Search action searches immediately.
-The idle prompt offers the same example words or saved recent searches; tapping a chip searches
-immediately. Submit and opening a result remember the query, while typing alone does not.
+The idle prompt is Home’s (§5.5): recently looked up rows or, before there are any, the search
+artwork and caption. Submit and opening a result remember the query, while typing alone does not.
 Japanese and romaji are both accepted, and the existing offline `DictionarySearch` helper and the
 already-open repository are used verbatim. Result cards and the prefix section follow Home’s
 search layout, preserving that helper’s bounded order and exposing their exact,
