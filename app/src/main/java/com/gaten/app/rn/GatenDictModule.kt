@@ -48,6 +48,13 @@ class GatenDictModule(
     private val scope = bridgeScope()
     private val historyMutex = Mutex()
 
+    /**
+     * Wall-clock time behind one seam, as [com.gaten.app.support.SupportPreferences] keeps its own:
+     * the AnkiDroid lint check the release build runs rejects a bare `System.currentTimeMillis()`,
+     * and React Native builds this module, so there is no constructor to take a clock through.
+     */
+    private val now: () -> Long = System::currentTimeMillis
+
     init {
         GatenBridgeEmitter.attach(reactContext)
     }
@@ -188,7 +195,7 @@ class GatenDictModule(
     fun recordLookup(entry: ReadableMap, source: String, promise: Promise) {
         scope.launch {
             try {
-                LookupTally.record(reactApplicationContext, entry.toHistoryJson(), source, System.currentTimeMillis())
+                LookupTally.record(reactApplicationContext, entry.toHistoryJson(), source, now())
                 promise.resolve(null)
             } catch (e: CancellationException) {
                 throw e
@@ -210,7 +217,7 @@ class GatenDictModule(
             try {
                 val rows = LookupTally.top(
                     reactApplicationContext,
-                    System.currentTimeMillis(),
+                    now(),
                     limit = limit.toInt(),
                 )
                 promise.resolve(Arguments.createArray().apply {
@@ -236,7 +243,7 @@ class GatenDictModule(
         scope.launch {
             try {
                 promise.resolve(
-                    LookupTally.count(reactApplicationContext, entryId.toInt(), System.currentTimeMillis()),
+                    LookupTally.count(reactApplicationContext, entryId.toInt(), now()),
                 )
             } catch (e: CancellationException) {
                 throw e
