@@ -5,7 +5,7 @@
  */
 
 /**
- * The plain rules behind "Looked up often" and the lookup count line, kept free of React and of the
+ * The plain rules behind "Looked up often" and the lookup count chip, kept free of React and of the
  * native modules so they run under node's test runner.
  */
 
@@ -18,27 +18,15 @@ export const FREQUENT_CANDIDATES = 15;
 /** A lookup count shows on a word from its second lookup on. */
 export const COUNT_LINE_MIN = 2;
 
-/** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th … 21st, 22nd, 101st, 111th. */
-export function ordinal(n: number): string {
-  const whole = Math.trunc(n);
-  const lastTwo = Math.abs(whole) % 100;
-  if (lastTwo >= 11 && lastTwo <= 13) return `${whole}th`;
-  switch (Math.abs(whole) % 10) {
-    case 1:
-      return `${whole}st`;
-    case 2:
-      return `${whole}nd`;
-    case 3:
-      return `${whole}rd`;
-    default:
-      return `${whole}th`;
-  }
-}
-
-/** The count line's text, or null when the word has not been looked up often enough to show one. */
+/** The count chip's text, or null when the word has not been looked up often enough to show one. */
 export function lookupCountText(count: number | null | undefined): string | null {
   if (count == null || count < COUNT_LINE_MIN) return null;
-  return `${ordinal(count)} lookup in 30 days`;
+  return `${count} lookups · 30 days`;
+}
+
+/** What a screen reader says for the chip, in place of its compact text. */
+export function lookupCountLabel(count: number): string {
+  return `Looked up ${count} times in the last 30 days`;
 }
 
 /**
