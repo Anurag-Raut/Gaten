@@ -22,21 +22,15 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
 
 const model = loadTypeScript('src/rn/ui/search/frequentLookups.ts');
 
-test('ordinal suffixes follow English, including the teens', () => {
-  const cases = {
-    1: '1st', 2: '2nd', 3: '3rd', 4: '4th', 10: '10th', 11: '11th', 12: '12th', 13: '13th',
-    14: '14th', 21: '21st', 22: '22nd', 23: '23rd', 101: '101st', 111: '111th', 112: '112th',
-  };
-  for (const [n, expected] of Object.entries(cases)) {
-    assert.equal(model.ordinal(Number(n)), expected);
-  }
-});
-
-test('the count line shows from the second lookup', () => {
+test('the count chip shows from the second lookup', () => {
   assert.equal(model.lookupCountText(null), null);
   assert.equal(model.lookupCountText(1), null);
-  assert.equal(model.lookupCountText(2), '2nd lookup in 30 days');
-  assert.equal(model.lookupCountText(4), '4th lookup in 30 days');
+  assert.equal(model.lookupCountText(2), '2 lookups · 30 days');
+  assert.equal(model.lookupCountText(5), '5 lookups · 30 days');
+});
+
+test('the count chip reads out as a sentence', () => {
+  assert.equal(model.lookupCountLabel(5), 'Looked up 5 times in the last 30 days');
 });
 
 test('selection skips words already in Anki and keeps the first five', async () => {

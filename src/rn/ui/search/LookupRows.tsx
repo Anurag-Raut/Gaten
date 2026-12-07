@@ -7,8 +7,8 @@
 /**
  * The pieces every surface that lists or counts the reader's own lookups shares: the compact word
  * row (Home's "Looked up often" and the search screen's "Recently looked up" are the same element,
- * so they are the same component), and the 正 tally with its "Nth lookup in 30 days" line, which the
- * lookup sheet and Word details both draw under the headword.
+ * so they are the same component), and the lookup count chip with its 正 tally, which the lookup sheet
+ * and Word details both draw under the headword.
  */
 import React, {useState, type ReactNode} from "react";
 import {
@@ -23,7 +23,7 @@ import {useTheme} from "../theme";
 import {PressableScale} from "../PressableScale";
 import {spacing, typeScale} from "../tokens";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
-import {lookupCountText} from "./frequentLookups";
+import {lookupCountLabel, lookupCountText} from "./frequentLookups";
 
 /**
  * One looked-up word: headword over reading, a short gloss, and an optional trailing slot (Home puts
@@ -134,15 +134,19 @@ export function TallyMark({count, size = 14}: {count: number; size?: number}) {
   );
 }
 
-/** "4th lookup in 30 days" under a headword, from the second lookup on; nothing before that. */
+/** "4 lookups · 30 days" as a neutral chip under a headword, from the second lookup on. */
 export function LookupCountLine({count}: {count: number | null | undefined}) {
   const {colors} = useTheme();
   const text = lookupCountText(count);
   if (text == null || count == null) return null;
   return (
-    <View accessible accessibilityLabel={text} style={styles.countLine}>
-      <TallyMark count={count} />
-      <Text style={[typeScale.labelMedium, styles.countText, {color: colors.accent}]}>{text}</Text>
+    <View
+      accessible
+      accessibilityLabel={lookupCountLabel(count)}
+      style={[styles.countChip, {backgroundColor: colors.surfaceVariant}]}
+    >
+      <TallyMark count={count} size={13} />
+      <Text style={[typeScale.labelMedium, styles.countText, {color: colors.onSurface}]}>{text}</Text>
     </View>
   );
 }
@@ -166,6 +170,17 @@ const styles = StyleSheet.create({
   glossStacked: {width: "100%", textAlign: "left"},
   withTrailing: {flexDirection: "row", alignItems: "center"},
   trailing: {flexDirection: "row", alignItems: "center", gap: spacing.xs},
-  countLine: {flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.s},
+  // Sized to its content: a pill at the headword's left edge, never a full-width band.
+  countChip: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 5,
+    paddingLeft: spacing.s,
+    paddingRight: 10,
+    borderRadius: 999,
+  },
   countText: {fontVariant: ["tabular-nums"]},
 });
