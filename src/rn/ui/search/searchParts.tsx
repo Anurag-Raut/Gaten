@@ -17,6 +17,7 @@ import {describeWithProgress, lookupRequests, requestKey} from "../wanikani/look
 import {useLookupProgress} from "../wanikani/useLookupProgress";
 import React, {useMemo, useRef} from "react";
 import {
+  AppState,
   StyleSheet,
   Text,
   TextInput,
@@ -333,21 +334,34 @@ export function SearchIdlePrompt({
 }
 
 /**
- * The entries opened most recently on this device, read when the empty prompt appears. A read that
- * fails leaves the list empty — the prompt still works without it — and says so in the log.
+ * The entries opened most recently on this device, read when the empty prompt appears and again
+ * whenever a word is opened or the app returns to the foreground: the prompt stays mounted behind
+ * the entry. A read that fails keeps what was there — the prompt still works without it — and says
+ * so in the log.
  */
 function useRecentLookups(enabled: boolean): SearchResult[] {
   const [entries, setEntries] = React.useState<SearchResult[]>([]);
   React.useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    void GatenDict.recentLookups()
-      .then((list) => {
-        if (!cancelled) setEntries(list);
-      })
-      .catch((error: unknown) => console.warn("Could not read the recent lookups", error));
+    // Only the newest read may land: an older one can answer after it.
+    let newest = 0;
+    const read = () => {
+      const ticket = ++newest;
+      void GatenDict.recentLookups()
+        .then((list) => {
+          if (ticket === newest) setEntries(list);
+        })
+        .catch((error: unknown) => console.warn("Could not read the recent lookups", error));
+    };
+    read();
+    const unsubscribe = GatenDict.onRecentLookupsChanged(read);
+    const appState = AppState.addEventListener("change", (status) => {
+      if (status === "active") read();
+    });
     return () => {
-      cancelled = true;
+      newest++;
+      unsubscribe();
+      appState.remove();
     };
   }, [enabled]);
   return entries;
