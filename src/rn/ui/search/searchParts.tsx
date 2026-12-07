@@ -5,7 +5,7 @@
  */
 
 /**
- * The pieces the search surfaces share: the capsule field, the example chips, the row list and its
+ * The pieces the search surfaces share: the capsule field, the empty prompt, the row list and its
  * cards. They were the Search tab's own file; the Home tab now shows the same field and the same
  * rows inline, so both screens draw from here rather than from two copies. Nothing here holds
  * state — the query, the results and the reading position all live in `searchStore`, and every
@@ -33,7 +33,6 @@ import Animated, {
 } from "react-native-reanimated";
 import {CommonChip, Icon, PressableCard} from "../components";
 import {InkIcon} from "../InkIcon";
-import {PressableScale} from "../PressableScale";
 import {useTheme} from "../theme";
 import {
   CONTENT_COLUMN,
@@ -48,16 +47,12 @@ import * as GatenDict from "../../native/GatenDict";
 import {LookupWordRow} from "./LookupRows";
 import {SearchArtwork} from "./SearchArtwork";
 import * as store from "./searchStore";
-import {useSearchStore} from "./searchStore";
 
 /** How long the field's focus ring takes to fade in or out. */
 const FOCUS_MS = 150;
 
 /** The empty search's drawing is drawn for this column; wider, and it stops reading as a mark. */
 const ART_MAX_WIDTH = 300;
-
-/** The examples the empty prompt offers, as a direct choice rather than something to type. */
-export const SEARCH_EXAMPLES = ["猫", "たべる", "食べた", "ありがとう", "学校", "面白い"];
 
 /** One row of the results list: the count, the prefix header, or a hit. */
 export type SearchRow =
@@ -247,88 +242,47 @@ export function SearchRowSeparator({flat = false}: {flat?: boolean}) {
 }
 
 /**
- * The empty search's own content: the words to tap rather than type, and the drawing under them.
- * Until the reader has searched at all those words are the examples; once they have, their own
- * searched words take their place under a line naming them — the words they came back for, not a
- * lesson on what the field takes. A chip is a choice rather than typing, so it is asked for at once
- * — anything half-typed is cancelled so it cannot land over it.
+ * The empty search's own content: the words the reader opened lately, as bare rows. Until there are
+ * any, the drawing and its caption stand in so the screen is not blank.
  */
 export function SearchIdlePrompt({
-  flat = false,
   onOpenLookup,
 }: {
-  flat?: boolean;
   /**
    * Opens a word from the recently-looked-up list. Reopening is not a lookup: the host shows the
-   * entry without counting it. Without it the list is not drawn.
+   * entry without counting it.
    */
-  onOpenLookup?: (entry: SearchResult) => void;
+  onOpenLookup: (entry: SearchResult) => void;
 }) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
-  const searchStore = useSearchStore();
-  const {recentSearches} = React.useSyncExternalStore(
-    searchStore.subscribe,
-    searchStore.getState,
-  );
-  const recentLookups = useRecentLookups(onOpenLookup != null);
-  const firstSearch = recentSearches.length === 0;
-  const showLookups = onOpenLookup != null && recentLookups.length > 0;
+  const recentLookups = useRecentLookups();
+  // Nothing until the first read answers: the drawing must not flash up ahead of the list.
+  if (recentLookups == null) return null;
+  if (recentLookups.length > 0) {
+    return (
+      <View style={styles.prompt}>
+        {recentLookups.map((hit, index) => (
+          <LookupWordRow
+            key={hit.id}
+            hit={hit}
+            last={index === recentLookups.length - 1}
+            onPress={() => onOpenLookup(hit)}
+          />
+        ))}
+      </View>
+    );
+  }
   // The list already insets itself by the screen's own content inset; the drawing takes what is
   // left of that column, up to the width it is drawn for.
   const inset = contentInsetFor(width);
   const artWidth = Math.min(ART_MAX_WIDTH, width - (inset + spacing.l) * 2);
   return (
-    <View style={styles.prompt}>
-      {!firstSearch && (
-        <Text style={[typeScale.labelLarge, {color: colors.onSurfaceVariant}]}>
-          Recent searches
-        </Text>
-      )}
-      <View style={[styles.flowRow, !firstSearch && styles.recentRow]}>
-        {(firstSearch ? SEARCH_EXAMPLES : recentSearches).map((word) => (
-          <PressableScale
-            key={word}
-            accessibilityRole="button"
-            accessibilityLabel={`Search for ${word}`}
-            onPress={() => {
-              searchStore.onQueryChange(word);
-              searchStore.searchNow();
-            }}
-            style={[styles.exampleChip, flat ? styles.exampleChipFlat : {backgroundColor: colors.surfaceVariant}]}
-          >
-            <Text numberOfLines={1} style={[typeScale.titleMedium, {color: colors.onSurface}]}>
-              {word}
-            </Text>
-          </PressableScale>
-        ))}
-      </View>
-      {showLookups ? (
-        // The words the reader opened lately, under the words they searched with. The drawing gives
-        // way to them: the list is the more useful thing to fill the screen with.
-        <View style={styles.recentLookups}>
-          <Text style={[typeScale.labelLarge, {color: colors.onSurfaceVariant}]}>
-            Recently looked up
-          </Text>
-          <View style={styles.recentLookupList}>
-            {recentLookups.map((hit, index) => (
-              <LookupWordRow
-                key={hit.id}
-                hit={hit}
-                last={index === recentLookups.length - 1}
-                onPress={() => onOpenLookup?.(hit)}
-              />
-            ))}
-          </View>
-        </View>
-      ) : (
-        <View style={styles.art}>
-          <SearchArtwork width={artWidth} />
-          <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
-            Search by kanji, kana, romaji, or an English meaning.
-          </Text>
-        </View>
-      )}
+    <View style={[styles.prompt, styles.art]}>
+      <SearchArtwork width={artWidth} />
+      <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
+        Search by kanji, kana, romaji, or an English meaning.
+      </Text>
     </View>
   );
 }
@@ -336,13 +290,12 @@ export function SearchIdlePrompt({
 /**
  * The entries opened most recently on this device, read when the empty prompt appears and again
  * whenever a word is opened or the app returns to the foreground: the prompt stays mounted behind
- * the entry. A read that fails keeps what was there — the prompt still works without it — and says
- * so in the log.
+ * the entry. Null until the first read answers. A read that fails keeps what was there, or counts as
+ * none if there was nothing yet — the prompt still works without it — and says so in the log.
  */
-function useRecentLookups(enabled: boolean): SearchResult[] {
-  const [entries, setEntries] = React.useState<SearchResult[]>([]);
+function useRecentLookups(): SearchResult[] | null {
+  const [entries, setEntries] = React.useState<SearchResult[] | null>(null);
   React.useEffect(() => {
-    if (!enabled) return;
     // Only the newest read may land: an older one can answer after it.
     let newest = 0;
     const read = () => {
@@ -351,7 +304,10 @@ function useRecentLookups(enabled: boolean): SearchResult[] {
         .then((list) => {
           if (ticket === newest) setEntries(list);
         })
-        .catch((error: unknown) => console.warn("Could not read the recent lookups", error));
+        .catch((error: unknown) => {
+          console.warn("Could not read the recent lookups", error);
+          if (ticket === newest) setEntries((previous) => previous ?? []);
+        });
     };
     read();
     const unsubscribe = GatenDict.onRecentLookupsChanged(read);
@@ -363,7 +319,7 @@ function useRecentLookups(enabled: boolean): SearchResult[] {
       unsubscribe();
       appState.remove();
     };
-  }, [enabled]);
+  }, []);
   return entries;
 }
 
@@ -568,29 +524,8 @@ export const SEARCH_LIST_CONTENT = {
 
 const styles = StyleSheet.create({
   prompt: {padding: spacing.l},
-  flowRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.s,
-    marginTop: spacing.l,
-  },
-  // The searched words sit under the line that names them, a step closer to it than to nothing.
-  recentRow: {marginTop: spacing.s},
-  art: {alignItems: "center", marginTop: spacing.xl},
-  recentLookups: {marginTop: spacing.xl},
-  recentLookupList: {marginTop: spacing.s},
+  art: {alignItems: "center", paddingTop: spacing.xl},
   artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
-  exampleChip: {
-    borderRadius: shape.small,
-    minHeight: 48,
-    maxWidth: "100%",
-    justifyContent: "center",
-    paddingHorizontal: spacing.l,
-    paddingVertical: spacing.m,
-  },
-  // Flat, the chip is the bare word: the fill and its rounding go, but the 48 dp target stays —
-  // `minWidth` is what keeps a one-character example from shrinking below it.
-  exampleChipFlat: {borderRadius: 0, paddingHorizontal: 0, minWidth: 48},
   fieldShell: {
     flexDirection: "row",
     alignItems: "center",

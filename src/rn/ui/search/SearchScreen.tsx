@@ -6,7 +6,7 @@
 
 /**
  * The state notice the dictionary screens share: what happened and — when something can be done —
- * the one action. The search field, the result rows and the example chips live in `searchParts`;
+ * the one action. The search field, the result rows and the empty prompt live in `searchParts`;
  * this file is only the notice, because Home, the word detail and the reference pages all raise the
  * same one and a second copy of it would drift.
  */

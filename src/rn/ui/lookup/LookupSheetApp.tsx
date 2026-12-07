@@ -494,7 +494,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
               ]}
               ListHeaderComponent={
                 searchState.query.length === 0 ? (
-                  <SearchIdlePrompt flat onOpenLookup={pickRecent} />
+                  <SearchIdlePrompt onOpenLookup={pickRecent} />
                 ) : null
               }
               ListEmptyComponent={
