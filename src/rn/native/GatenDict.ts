@@ -34,6 +34,18 @@ export interface SentenceExample {
   english: string;
 }
 
+/** Where a counted lookup came from: the lookup sheet, or a word opened from a search result. */
+export type LookupSource = "sheet" | "search";
+
+/** A word the reader looked up more than once lately: its entry, how often, and when last. */
+export interface FrequentLookup {
+  entry: SearchResult;
+  /** Lookups in the last 30 days; two within half an hour count once. */
+  count: number;
+  /** The latest of them, epoch milliseconds. */
+  lastAt: number;
+}
+
 interface GatenDictNative {
   search(query: string): Promise<SearchResult[]>;
   examples(term: string): Promise<SentenceExample[]>;
@@ -42,6 +54,9 @@ interface GatenDictNative {
   rememberLookup(entry: SearchResult): Promise<void>;
   recentSearches(): Promise<string[]>;
   rememberSearch(query: string): Promise<void>;
+  recordLookup(entry: SearchResult, source: LookupSource): Promise<void>;
+  frequentLookups(limit: number): Promise<FrequentLookup[]>;
+  lookupCount(entryId: number): Promise<number>;
 }
 
 export function displayHeadword(hit: Pick<SearchResult, "primary" | "headword">): string {
@@ -87,4 +102,19 @@ export function recentSearches(): Promise<string[]> {
 /** Records a query the reader searched with. */
 export function rememberSearch(query: string): Promise<void> {
   return GatenDict.rememberSearch(query);
+}
+
+/** Counts one lookup of `entry` towards how often the reader looks the word up. */
+export function recordLookup(entry: SearchResult, source: LookupSource): Promise<void> {
+  return GatenDict.recordLookup(entry, source);
+}
+
+/** Words looked up at least twice in the last 30 days, most often first, then most recent. */
+export function frequentLookups(limit: number): Promise<FrequentLookup[]> {
+  return GatenDict.frequentLookups(limit);
+}
+
+/** How many times the word was looked up in the last 30 days. */
+export function lookupCount(entryId: number): Promise<number> {
+  return GatenDict.lookupCount(entryId);
 }

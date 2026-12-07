@@ -111,6 +111,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchedEntry, setSearchedEntry] = useState<SearchResult | null>(null);
   const [searchedQuery, setSearchedQuery] = useState<string | null>(null);
+  // How the searched entry was reached: a search result counts as a lookup, a word reopened from the
+  // recently-looked-up list does not.
+  const [searchedOrigin, setSearchedOrigin] = useState<"search" | "recent">("search");
   const [references, setReferences] = useState<ReferenceTarget[]>([]);
   const [wanikaniConfigured, setWanikaniConfigured] = useState(false);
   const input = useRef<TextInput>(null);
@@ -214,8 +217,12 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   // duplicate state. This is the same work the Home word detail does on focus, without needing a
   // navigator in the overlay.
   const recordedEntryId = useRef<number | null>(null);
+  const countedEntryId = useRef<number | null>(null);
+  // How often the shown word was looked up in 30 days, read after this showing is counted.
+  const [lookupCount, setLookupCount] = useState<{entryId: number; count: number} | null>(null);
   useEffect(() => {
     if (displayedEntry == null) return;
+    let cancelled = false;
     void GatenWaniKani.isConfigured().then(setWanikaniConfigured);
     if (recordedEntryId.current !== displayedEntry.id) {
       recordedEntryId.current = displayedEntry.id;
@@ -224,7 +231,33 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         console.warn("Could not save the recent word lookup", error);
       });
     }
+    // The word the sheet found on screen is a lookup, and so is one picked from the sheet's search
+    // results; one reopened from the recent list is not.
+    const source: GatenDict.LookupSource | null =
+      searchedEntry == null ? "sheet" : searchedOrigin === "search" ? "search" : null;
+    const entry = displayedEntry;
+    const readCount = () => {
+      void GatenDict.lookupCount(entry.id)
+        .then((count) => {
+          if (!cancelled) setLookupCount({entryId: entry.id, count});
+        })
+        .catch((error: unknown) => console.warn("Could not read the lookup count", error));
+    };
+    if (source != null && countedEntryId.current !== entry.id) {
+      countedEntryId.current = entry.id;
+      void GatenDict.recordLookup(entry, source)
+        .catch((error: unknown) => {
+          countedEntryId.current = null;
+          console.warn("Could not count the word lookup", error);
+        })
+        .finally(readCount);
+    } else {
+      readCount();
+    }
     void anki.prepareExport(displayedEntry);
+    return () => {
+      cancelled = true;
+    };
   }, [displayedEntry]);
 
   const searchState = useSyncExternalStore(lookupSearch.subscribe, lookupSearch.getState);
@@ -271,12 +304,25 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         lookupSearch.rememberSearchedQuery(committedQuery);
         setSearchedEntry(hit);
         setSearchedQuery(committedQuery);
+        setSearchedOrigin("search");
       }
       input.current?.blur();
       setSearchOpen(false);
     },
     [lookupSearch],
   );
+
+  /**
+   * A word from the recently-looked-up list: shown in the sheet the way a search result is — the
+   * sheet has no Word details page of its own — but reopened rather than looked up, so not counted.
+   */
+  const pickRecent = useCallback((entry: SearchResult) => {
+    setSearchedEntry(entry);
+    setSearchedQuery(null);
+    setSearchedOrigin("recent");
+    input.current?.blur();
+    setSearchOpen(false);
+  }, []);
 
   // A WaniKani page opened over the entry is a nested layer of the same shell: the shell's height
   // and the landing content's own scroll state are untouched, and the page crossfades in.
@@ -377,6 +423,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
           ) : (
             <EntryDetail
               entry={displayedEntry}
+              lookupCount={lookupCount?.entryId === displayedEntry.id ? lookupCount.count : null}
               words={state.words}
               selected={state.selected}
               searched={searchedEntry != null}
@@ -446,7 +493,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                 {paddingBottom: spacing.xxl + insets.bottom},
               ]}
               ListHeaderComponent={
-                searchState.query.length === 0 ? <SearchIdlePrompt flat /> : null
+                searchState.query.length === 0 ? (
+                  <SearchIdlePrompt flat onOpenLookup={pickRecent} />
+                ) : null
               }
               ListEmptyComponent={
                 searchState.query.length > 0 && searchNotice != null ? searchNotice : null
@@ -520,6 +569,7 @@ function EmptyState({
  * content's own last item in both orientations, never a bar pinned to the panel's bottom. */
 function EntryDetail({
   entry,
+  lookupCount,
   words,
   selected,
   searched,
@@ -534,6 +584,7 @@ function EntryDetail({
   onClose,
 }: {
   entry: SearchResult;
+  lookupCount: number | null;
   words: bridge.LookupSheetWord[];
   selected: number;
   searched: boolean;
@@ -606,7 +657,7 @@ function EntryDetail({
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <HeadwordSection hit={entry} />
+        <HeadwordSection hit={entry} lookupCount={lookupCount} />
         {/* Keyed by entry so another word starts with its lists collapsed. */}
         <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
         <OtherSpellingsRow

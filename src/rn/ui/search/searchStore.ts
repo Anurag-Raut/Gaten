@@ -400,9 +400,12 @@ export function createSearchStore(): SearchStore {
     return state.hits.find((hit) => hit.id === entryId) ?? recentHits.get(entryId) ?? null;
   }
 
-  /** Makes locally persisted lookup rows resolvable by the existing word-detail route. */
+  /**
+   * Makes locally persisted lookup rows resolvable by the existing word-detail route. Home's frequent
+   * list and the search screen's recent list both prime it, so a call adds to what is there rather
+   * than replacing it; a newer snapshot of the same entry replaces the older one.
+   */
   function primeRecentLookupHits(entries: readonly SearchResult[]): void {
-    recentHits.clear();
     for (const entry of entries) {
       recentHits.set(entry.id, entry);
     }

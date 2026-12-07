@@ -4,26 +4,26 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import React, {useState} from "react";
+import React from "react";
 import {
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
-  type TextLayoutEvent,
 } from "react-native";
 import {useTheme} from "../theme";
 import {Icon, StatusDot} from "../components";
-import {Collapsible} from "../Collapsible";
 import {PressableScale} from "../PressableScale";
 import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
-import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type FrequentLookup, type SearchResult} from "../../native/GatenDict";
+import {LookupWordRow} from "../search/LookupRows";
+import {useAnkiExport, type AnkiExport, type ExportState} from "../search/useAnkiExport";
+import type {WordOrigin} from "../navigation";
 import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
 import {
   AnkiServiceMark,
-  EmptyRecentArtwork,
   RecentErrorArtwork,
   RecentLoadingArtwork,
   StreakDayMark,
@@ -37,7 +37,7 @@ type HomeDashboardProps = {
   onOpenAnki: () => void;
   /** The review flow on WaniKani: its connection state, or the queue behind it. */
   onOpenWaniKani: () => void;
-  onOpenWord: (entryId: number) => void;
+  onOpenWord: (entryId: number, origin: WordOrigin) => void;
 };
 
 /** The home dashboard follows the reader's actual Anki activity and service snapshots. */
@@ -62,7 +62,7 @@ export function HomeDashboard({
           onRefresh={home.refreshWaniKani}
         />
       </View>
-      <RecentLookups home={home} onOpenWord={onOpenWord} onRefresh={home.refreshRecentLookups} />
+      <FrequentLookups home={home} onOpenWord={onOpenWord} onRefresh={home.refreshFrequentLookups} />
     </View>
   );
 }
@@ -478,74 +478,57 @@ function ServiceCard({
   );
 }
 
-/** Recent words stay compact and open the same word route as a search result. */
-function RecentLookups({
+/**
+ * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
+ * worth a card. Each row opens the word, shows how often it was looked up in 30 days, and — when
+ * AnkiDroid is connected — adds it to the configured deck in one tap, the way Word details does.
+ */
+function FrequentLookups({
   home,
   onOpenWord,
   onRefresh,
 }: {
   home: HomeDashboardData;
-  onOpenWord: (entryId: number) => void;
+  onOpenWord: (entryId: number, origin: WordOrigin) => void;
   onRefresh: () => void;
 }) {
   const {colors} = useTheme();
-  const [expanded, setExpanded] = useState(false);
-  const {recentLookups, recentLookupsError, recentLookupsStatus} = home;
+  const {frequentLookups, frequentLookupsError, frequentLookupsStatus, frequentAnkiReady} = home;
 
   return (
     <View style={styles.recentSection}>
       <View style={styles.recentHeading}>
-        <Text style={[typeScale.titleLarge, styles.recentTitle, {color: colors.onSurface}]}>Recently looked up</Text>
-        {recentLookups.length > 3 ? (
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel={expanded ? "Show fewer recent lookups" : "See all recent lookups"}
-            accessibilityState={{expanded}}
-            onPress={() => setExpanded((value) => !value)}
-            style={styles.seeAllButton}
-          >
-            <Text style={[typeScale.labelMedium, {color: colors.accent}]}>
-              {expanded ? "Show less" : "See all"}
-            </Text>
-          </PressableScale>
-        ) : null}
+        <Text accessibilityRole="header" style={[typeScale.titleLarge, styles.recentTitle, {color: colors.onSurface}]}>
+          Looked up often
+        </Text>
       </View>
-      {recentLookups.length > 0 ? (
+      {frequentLookups.length > 0 ? (
         <View style={styles.recentList}>
-          {recentLookups.slice(0, 3).map((hit, index) => (
-            <RecentLookupRow
-              key={hit.id}
-              hit={hit}
-              last={index === Math.min(recentLookups.length, 3) - 1 && !expanded}
-              onPress={() => onOpenWord(hit.id)}
+          {frequentLookups.map((row, index) => (
+            <FrequentLookupRow
+              key={row.entry.id}
+              row={row}
+              last={index === frequentLookups.length - 1}
+              canAdd={frequentAnkiReady}
+              onOpen={() => onOpenWord(row.entry.id, "home")}
             />
           ))}
-          <Collapsible expanded={expanded}>
-            {recentLookups.slice(3).map((hit, index) => (
-              <RecentLookupRow
-                key={hit.id}
-                hit={hit}
-                last={index === recentLookups.length - 4}
-                onPress={() => onOpenWord(hit.id)}
-              />
-            ))}
-          </Collapsible>
         </View>
-      ) : recentLookupsStatus === "loading" ? (
-        <View accessible accessibilityLabel="Loading recent lookups" style={styles.noRecentLookups}>
+      ) : frequentLookupsStatus === "loading" ? (
+        <View accessible accessibilityLabel="Loading words looked up often" style={styles.noRecentLookups}>
           <View style={styles.emptyArtwork} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <RecentLoadingArtwork />
           </View>
-          <Text style={[styles.emptyTitle, {color: colors.onSurface}]}>Loading recent lookups</Text>
+          <Text style={[styles.emptyTitle, {color: colors.onSurface}]}>Loading words looked up often</Text>
         </View>
-      ) : recentLookupsStatus === "error" ? (
+      ) : frequentLookupsStatus === "error" ? (
         <View style={styles.noRecentLookups}>
           <View style={styles.emptyArtwork} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <RecentErrorArtwork />
           </View>
-          <Text style={[styles.emptyTitle, {color: colors.error}]}>Recent lookups could not be loaded</Text>
+          <Text style={[styles.emptyTitle, {color: colors.error}]}>Words looked up often could not be loaded</Text>
           <Text style={[typeScale.bodySmall, styles.recentStatusText, styles.errorMessage, {color: colors.onSurfaceVariant}]}>
-            {recentLookupsError ?? "Try loading them again."}
+            {frequentLookupsError ?? "Try loading them again."}
           </Text>
           <PressableScale
             accessibilityRole="button"
@@ -557,92 +540,121 @@ function RecentLookups({
           </PressableScale>
         </View>
       ) : (
-        <View accessible accessibilityLabel="No recent searches found" style={styles.noRecentLookups}>
-          <View style={styles.emptyArtwork} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <EmptyRecentArtwork />
-          </View>
-          <Text style={[styles.emptyTitle, {color: colors.onSurface}]}>No recent searches found</Text>
-        </View>
+        <Text style={[typeScale.bodyMedium, styles.frequentEmpty, {color: colors.onSurfaceVariant}]}>
+          Words you look up more than once will appear here.
+        </Text>
       )}
-      {recentLookups.length > 0 && recentLookupsError ? (
+      {frequentLookups.length > 0 && frequentLookupsError ? (
         <PressableScale
           accessibilityRole="button"
-          accessibilityLabel="Refresh recent lookups"
+          accessibilityLabel="Refresh words looked up often"
           onPress={onRefresh}
           style={styles.recentError}
         >
-          <Text style={[typeScale.labelMedium, {color: colors.error}]}>Could not refresh recent lookups. Try again.</Text>
+          <Text style={[typeScale.labelMedium, {color: colors.error}]}>Could not refresh this list. Try again.</Text>
         </PressableScale>
       ) : null}
     </View>
   );
 }
 
-function RecentLookupRow({
-  hit,
+/** One word looked up often: the shared lookup row, its count, and the one-tap add. */
+function FrequentLookupRow({
+  row,
   last,
-  onPress,
+  canAdd,
+  onOpen,
 }: {
-  hit: SearchResult;
+  row: FrequentLookup;
   last: boolean;
-  onPress: () => void;
+  canAdd: boolean;
+  onOpen: () => void;
 }) {
   const {colors} = useTheme();
-  const {fontScale} = useWindowDimensions();
-  const headword = displayHeadword(hit);
-  // Larger text moves the definition below the word to give it more room to wrap.
-  const stacked = fontScale > 1.2;
-  const reading = hit.kana[0] ?? "";
-  const gloss = hit.glosses[0] ?? "";
-  // Android draws the tail ellipsis as U+2026, which this face sets a third of an em above the
-  // baseline. Once the platform has reported where it cut the second line, swap that character for
-  // three periods, which sit on the baseline and measure a hair narrower, so the cut text and its
-  // marker still fit on one line with no second ellipsis.
-  const [cutGloss, setCutGloss] = useState<string | null>(null);
-  const onGlossLayout = (event: TextLayoutEvent) => {
-    if (cutGloss !== null) return;
-    const first = event.nativeEvent.lines[0];
-    const second = event.nativeEvent.lines[1];
-    if (!second) return;
-    const cut = second.text.split("\u2026")[0];
-    if (cut === second.text) return; // the platform drew no ellipsis: nothing was cut
-    setCutGloss(`${first.text.trimEnd()}\n${cut}...`);
-  };
+  const anki = useAnkiExport();
+  const exportState = anki.exportFor(row.entry.id);
+  const failure = exportState.kind === "failed" ? exportState.message : null;
+  return (
+    <View>
+      <LookupWordRow
+        hit={row.entry}
+        last={last && failure == null}
+        onPress={onOpen}
+        trailing={
+          <>
+            <Text
+              accessibilityLabel={`Looked up ${row.count} times`}
+              style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
+            >
+              {row.count}×
+            </Text>
+            {canAdd ? <QuickAddButton entry={row.entry} anki={anki} exportState={exportState} /> : null}
+          </>
+        }
+      />
+      {failure != null ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            typeScale.bodySmall,
+            styles.frequentFailure,
+            {color: colors.error},
+            !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant},
+          ]}
+        >
+          Could not add {displayHeadword(row.entry)} to Anki. {failure}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The row's `+`: the same add Word details' button runs (the shared export store), so a word added
+ * here reads as added there. A spinner while it runs, a check once it is in, the error glyph — which
+ * tries again — when it failed. The row goes on the next read of the list.
+ */
+function QuickAddButton({
+  entry,
+  anki,
+  exportState,
+}: {
+  entry: SearchResult;
+  anki: AnkiExport;
+  exportState: ExportState;
+}) {
+  const {colors} = useTheme();
+  const headword = displayHeadword(entry);
+  const busy = exportState.kind === "busy" || exportState.kind === "checking" || exportState.kind === "removing";
+  const done = exportState.kind === "done";
+  const failed = exportState.kind === "failed";
+  const label = done
+    ? `${headword} is in Anki`
+    : failed
+      ? `Could not add ${headword} to Anki. Try again`
+      : busy
+        ? `Adding ${headword} to Anki`
+        : `Add ${headword} to Anki`;
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`Open ${headword}${reading ? `, ${reading}` : ""}${gloss ? `, ${gloss}` : ""}`}
-      onPress={onPress}
-      style={[
-        styles.lookupRow,
-        stacked && styles.lookupRowStacked,
-        !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant},
-      ]}
+      accessibilityLabel={label}
+      accessibilityState={{disabled: busy || done, busy}}
+      disabled={busy || done}
+      onPress={() => void anki.addToAnki(entry)}
+      style={styles.quickAddTarget}
     >
-      <View style={styles.lookupWord}>
-        <Text numberOfLines={1} style={[typeScale.titleSmall, {color: colors.onSurface}]}>
-          {headword}
-        </Text>
-        {reading ? (
-          <Text numberOfLines={1} style={[typeScale.labelMedium, {color: colors.onSurfaceVariant}]}>
-            {reading}
-          </Text>
-        ) : null}
+      <View style={[styles.quickAdd, {backgroundColor: failed ? colors.errorContainer : colors.accentSubtle}]}>
+        {busy ? (
+          <BusySpinner size={18} color={colors.accent} />
+        ) : (
+          <Icon
+            name={done ? "check" : failed ? "error" : "add"}
+            size={20}
+            color={failed ? colors.error : colors.accent}
+          />
+        )}
       </View>
-      {gloss ? (
-        <Text
-          numberOfLines={2}
-          onTextLayout={onGlossLayout}
-          style={[
-            typeScale.bodySmall,
-            styles.lookupGloss,
-            stacked && styles.lookupGlossStacked,
-            {color: colors.onSurfaceVariant},
-          ]}
-        >
-          {cutGloss ?? gloss}
-        </Text>
-      ) : null}
     </PressableScale>
   );
 }
@@ -723,23 +735,7 @@ const styles = StyleSheet.create({
     gap: spacing.s,
   },
   recentTitle: {flex: 1, flexShrink: 1},
-  seeAllButton: {minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.xs},
   recentList: {marginTop: 8},
-  lookupRow: {
-    minHeight: 58,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.m,
-    paddingHorizontal: spacing.m,
-    paddingVertical: spacing.xs,
-  },
-  lookupRowStacked: {flexDirection: "column", alignItems: "stretch", gap: spacing.xs},
-  lookupWord: {flex: 1, minWidth: 0},
-  // The meaning is centred on the row's own height, whatever the left column holds: a word alone, or a
-  // word over its reading. In the stacked layout this is the cross axis and the 100 % lane fills it, so
-  // nothing moves there.
-  lookupGloss: {width: "34%", textAlign: "right", alignSelf: "center"},
-  lookupGlossStacked: {width: "100%", textAlign: "left"},
   noRecentLookups: {alignItems: "center", marginTop: 20, paddingBottom: spacing.m},
   emptyArtwork: {width: "100%", maxWidth: 340, marginBottom: spacing.m},
   emptyTitle: {...typeScale.homeCaption, textAlign: "center"},
@@ -747,4 +743,10 @@ const styles = StyleSheet.create({
   recentStatusText: {textAlign: "center"},
   errorMessage: {marginTop: spacing.xs},
   recentError: {minHeight: 48, justifyContent: "center", alignItems: "center"},
+  frequentEmpty: {marginTop: spacing.m},
+  frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right"},
+  frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
+  // 44 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
+  quickAddTarget: {minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center"},
+  quickAdd: {width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center"},
 });

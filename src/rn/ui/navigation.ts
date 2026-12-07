@@ -17,6 +17,9 @@
 import {Keyboard} from "react-native";
 import type {NavigationState, NavigatorScreenParams} from "@react-navigation/native";
 
+/** Where Word details was opened from: a search result, Home's "Looked up often", or a recent lookup. */
+export type WordOrigin = "search" | "home" | "recent";
+
 /** The three tabs, in the order the bar shows them. Each holds a nested stack (v7's typing). */
 export type RootTabParamList = {
   Home: NavigatorScreenParams<HomeStackParamList> | undefined;
@@ -44,8 +47,12 @@ export type HomeStackParamList = {
    * this page is pushed, so the page has no params: it draws whatever the store was asked for.
    */
   Review: undefined;
-  /** A dictionary entry, by its JMdict/JMnedict id. */
-  Word: {entryId: number};
+  /**
+   * A dictionary entry, by its JMdict/JMnedict id, and where the reader opened it from. Only an
+   * entry opened from search results counts towards how often the word is looked up; one reopened
+   * from Home's "Looked up often" or the recently-looked-up list does not. Absent counts as neither.
+   */
+  Word: {entryId: number; origin?: WordOrigin};
   /** A WaniKani kanji, by its character. */
   Kanji: {character: string};
   /** A WaniKani radical, by its id. */

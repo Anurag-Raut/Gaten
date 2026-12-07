@@ -79,6 +79,7 @@ const searchParts = loadTypeScript('src/rn/ui/search/searchParts.tsx', (name) =>
   if (name === '../theme') return {useTheme: () => ({colors: {}})};
   if (name === '../tokens') return {CONTENT_COLUMN: {}, contentInsetFor: () => 22, PRESS_EASING_REANIMATED: {}, shape: {small: 14}, spacing: {xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32, contentInset: 22}, typeScale: {bodyMedium: {}}};
   if (name === './SearchArtwork') return {SearchArtwork: 'SearchArtwork'};
+  if (name === './LookupRows') return {LookupWordRow: 'LookupWordRow'};
   throw new Error(`Unexpected import: ${name}`);
 });
 

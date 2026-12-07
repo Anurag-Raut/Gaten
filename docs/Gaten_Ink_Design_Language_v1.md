@@ -11,7 +11,7 @@ links.
 | Area | Rule |
 | --- | --- |
 | Visual language | Quiet, mostly monochrome pages; flat rows, whitespace and 1 dp separators establish hierarchy. |
-| Home | Gaten wordmark → search → Daily streak → Anki and WaniKani rows → Recently looked up. The service rows are the study actions; there is no separate Start studying button. |
+| Home | Gaten wordmark → search → Daily streak → Anki and WaniKani rows → Looked up often. The service rows are the study actions; there is no separate Start studying button. |
 | Study hubs | Anki and WaniKani share one flat row grammar: a 48 dp art or icon holder, a title with sublines, one trailing count lane or an accent check, and a chevron only on an actionable row. Each hub carries a flat **Today** block above its destinations. |
 | Review and lessons | Anki review renders the note's template; WaniKani review and lessons share one field, feedback and pinned footer. Meaning is teal and Reading is violet in both, independent of the reader's accent. |
 | Analytics | One page, no source switcher: Anki → WaniKani → Study activity → Accuracy → Level progress, with no cards at all — hairline-separated sections, paired figures split by a single vertical rule, unboxed charts. |
@@ -270,7 +270,7 @@ The centered shadow is part of the navigation treatment, not a reusable card sha
 
 ### 5.1 Composition and search
 
-Resting order: **Gaten → search → Daily streak → Anki → WaniKani → Recently looked up**.
+Resting order: **Gaten → search → Daily streak → Anki → WaniKani → Looked up often**.
 There is no separate filled study CTA and no optional split-card variant in the current baseline.
 
 The header has 12 dp top/bottom padding; the brand adds 11 dp above and 20 dp below.
@@ -343,27 +343,46 @@ The trailing lane is capped at 132 dp normally. When `width / fontScale < 270`, 
 the outcome below the title area, still aligned to the trailing edge with its chevron.
 This is a responsive row, not a two-column tile layout.
 
-### 5.4 Recently looked up
+### 5.4 Looked up often
 
-Start this section 34 dp after the services. Use the 17 / 22 heading and show the first
-three recent entries. More entries expose **See all**, then **Show less**, with an accessible
-expanded state. Recent lookups are opened entries; search-mode recent terms are a separate list.
+Start this section 34 dp after the services. Use the 17 / 22 heading. It lists up to five words the
+reader looked up at least twice in the last 30 days (two lookups within 30 minutes count once), most
+often first, then most recent, leaving out words already in Anki. Only real lookups count: the lookup
+sheet showing a word, or a word opened from search results. Reopening a word from this list or from
+the recently-looked-up list does not.
 
-Rows have a 58 dp minimum height, 12 dp horizontal and 4 dp vertical padding, a headword/reading
-block and a trailing gloss, with 1 dp separators between entries. At normal scale the gloss occupies
-at most 34 % of the row, right-aligned on the row's content bottom edge, and clamps to two lines
-(`numberOfLines={2}`). Above 1.2 font scale it moves below the word, left-aligned at full width, and
-still clamps to two lines. A clamped gloss draws its tail ellipsis as three baseline periods — swapped
-in from the platform's `…` once layout reports the cut — and keeps the full gloss as its
-accessibility label.
+Rows are the shared lookup row (`LookupWordRow`, also used by the search screen's recent list): a 58 dp
+minimum height, 12 dp horizontal and 4 dp vertical padding, a headword/reading block and a trailing
+gloss, with 1 dp separators between entries. At normal scale the gloss occupies at most 34 % of the
+row, right-aligned, and clamps to two lines (`numberOfLines={2}`). Above 1.2 font scale it moves below
+the word, left-aligned at full width, and still clamps to two lines. A clamped gloss draws its tail
+ellipsis as three baseline periods — swapped in from the platform's `…` once layout reports the cut —
+and keeps the full gloss as its accessibility label.
 
-The current empty state is a centered, theme-aware **history tray and clock** SVG,
-up to 340 × 148 dp, followed by **No recent searches found**. Keep this approved exception sparse;
-do not substitute a mascot or colored feature panel.
+Home's rows end in the count in the accent (`4×`, tabular figures) and, when AnkiDroid is connected, a
+32 dp `+` disc in `accentSubtle` with an accent glyph inside a 44 dp target. It adds the word to the
+configured deck through the same export store as Word details, shows a spinner, then a check; a
+failure shows the error glyph (tap to retry) and one error line under the row. Without AnkiDroid the
+list is unfiltered and has no add buttons.
 
-Loading shows the same history-tray artwork as the empty state with the accent spinner turning in place of the clock and **Loading recent lookups** beneath it,
-so the section keeps its place until the entries land. Failure shows the same history-tray artwork as the empty state with a warning mark, **Recent lookups could not be loaded** beneath it, and Try again.
-Existing entries remain visible if only their refresh fails.
+Empty is one quiet line in `onSurfaceVariant`: **Words you look up more than once will appear here.**
+Loading shows the history-tray artwork with the accent spinner and **Loading words looked up often**;
+failure shows the tray with a warning mark, **Words looked up often could not be loaded**, and Try
+again. Existing entries remain visible if only their refresh fails.
+
+### 5.5 Recently looked up (search screen)
+
+The empty search prompt — Home's search and the lookup sheet's full-screen search — lists the twelve
+most recently opened entries under **Recent searches**, labelled **Recently looked up** in the same
+label style, using the shared lookup row. The search artwork gives way while the list shows. A row
+reopens the entry without counting it as a lookup.
+
+### 5.6 Lookup count line
+
+From a word's second lookup in 30 days, the lookup sheet and Word details draw one line under the
+headword's meta line: a 14 dp 正 tally (five strokes in a 20 × 20 box, 2.2 stroke, round caps; the first
+min(count, 5) strokes in the accent, the rest in `outline`) and **4th lookup in 30 days** in the accent.
+The count includes the lookup being shown.
 
 ## 6. Analytics
 

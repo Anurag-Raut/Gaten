@@ -43,14 +43,21 @@ import {lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
+import {LookupCountLine} from "./LookupRows";
+import type {WordOrigin} from "../navigation";
 
 export interface SearchWordScreenProps {
   entryId: number;
+  /**
+   * Where the reader opened the word from. Only "search" — a search result — counts as a lookup;
+   * a word reopened from Home's "Looked up often" or the recent list, or with no origin, does not.
+   */
+  origin?: WordOrigin;
   onBack: () => void;
   onOpenKanji: (character: string) => void;
 }
 
-export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScreenProps) {
+export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchWordScreenProps) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
   const {width} = useWindowDimensions();
@@ -62,6 +69,9 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
   // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
   const ankiBarPresent = anki.ankiStatus === "ready";
   const recordedEntryId = useRef<number | null>(null);
+  const countedEntryId = useRef<number | null>(null);
+  // How often this word was looked up in 30 days, read after this visit's own lookup is counted.
+  const [lookupCount, setLookupCount] = useState<{entryId: number; count: number} | null>(null);
   // The WaniKani kanji section is only there when WaniKani can answer for it, so the token's
   // presence is read here rather than assumed. It is stored or forgotten on the WaniKani settings
   // page, which this screen returns from, so reading on arrival covers every way it changes.
@@ -86,12 +96,30 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
             console.warn("Could not save the recent word lookup", error);
           });
         }
+        const readCount = () => {
+          void GatenDict.lookupCount(entry.id)
+            .then((count) => {
+              if (!cancelled) setLookupCount({entryId: entry.id, count});
+            })
+            .catch((error: unknown) => console.warn("Could not read the lookup count", error));
+        };
+        if (origin === "search" && countedEntryId.current !== entry.id) {
+          countedEntryId.current = entry.id;
+          void GatenDict.recordLookup(entry, "search")
+            .catch((error: unknown) => {
+              countedEntryId.current = null;
+              console.warn("Could not count the word lookup", error);
+            })
+            .finally(readCount);
+        } else {
+          readCount();
+        }
         void anki.prepareExport(entry);
       }
       return () => {
         cancelled = true;
       };
-    }, [entryId]),
+    }, [entryId, origin]),
   );
 
   if (!hit) {
@@ -134,7 +162,10 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
           {paddingHorizontal: inset, paddingBottom: ankiBarPresent ? 0 : insets.bottom + spacing.xl},
         ]}
       >
-        <HeadwordSection hit={hit} />
+        <HeadwordSection
+          hit={hit}
+          lookupCount={lookupCount?.entryId === hit.id ? lookupCount.count : null}
+        />
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
         <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
@@ -163,7 +194,14 @@ function WordAppBar({onBack}: {onBack: () => void}) {
   );
 }
 
-export function HeadwordSection({hit}: {hit: SearchResult}) {
+export function HeadwordSection({
+  hit,
+  lookupCount,
+}: {
+  hit: SearchResult;
+  /** Lookups of this word in 30 days, drawn as the tally line from the second one on. */
+  lookupCount?: number | null;
+}) {
   const {colors} = useTheme();
   const headword = displayHeadword(hit);
   const readings = hit.kana.filter((reading) => reading !== headword);
@@ -196,6 +234,7 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
           {posSummary && <Text style={{color: colors.primary}}>{posSummary}</Text>}
         </Text>
       )}
+      <LookupCountLine count={lookupCount} />
     </View>
   );
 }
