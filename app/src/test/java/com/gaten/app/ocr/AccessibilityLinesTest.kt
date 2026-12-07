@@ -114,8 +114,9 @@ class AccessibilityLinesTest {
         val refine = { line: ScreenLine -> refined++; line.copy(bounds = Box(1, 1, 2, 2)) }
         val oneRow = AccessibilityLines.linesFor(node("犬猫犬猫", null, Box(0, 0, 400, 60)), refine).single()
         assertEquals(Box(1, 1, 2, 2), oneRow.bounds)
-        val block = AccessibilityLines.linesFor(node("犬猫犬猫犬猫犬猫", null, Box(0, 0, 100, 400)), refine).single()
-        assertEquals(Box(0, 0, 100, 400), block.bounds)
+        val block = AccessibilityLines.linesFor(node("犬猫犬猫犬猫犬猫", null, Box(0, 0, 100, 400)), refine)
+        assertTrue(block.size > 1)
+        assertTrue(block.none { it.bounds == Box(1, 1, 2, 2) })
         // Exact rectangles are never "refined" off the ink.
         AccessibilityLines.linesFor(node("犬猫", row(2, 0, 0)), refine)
         assertEquals(1, refined)
@@ -283,5 +284,64 @@ class AccessibilityLinesTest {
         val ocr = ScreenText(listOf(ocrLine("今日はいい天気ですね", 40, 600)), 1080, 2400)
         val stale = listOf(exactLine("子供の", 40, 600), exactLine("頃から", 160, 600))
         assertEquals(emptyList<ScreenLine>(), AccessibilityLines.matchingFrame(stale, ocr))
+    }
+
+    @Test
+    fun aChromeShapedBlockWithoutRectsSplitsIntoVisualRowsWithPerCharBoxes() {
+        val text = "今日は猫と一緒に勉強します。明日は友達と公園で遊ぶ予定です。とても楽しみにしています。天気"
+        val bounds = Box(50, 351, 1030, 966)
+        val lines = AccessibilityLines.linesFor(node(text, null, bounds))
+        assertEquals(
+            listOf(
+                "今日は猫と一緒に勉",
+                "強します。明日は友",
+                "達と公園で遊ぶ予定",
+                "です。とても楽しみ",
+                "にしています。天気"
+            ),
+            lines.map { it.text }
+        )
+        assertTrue(lines.all { it.source == LineSource.ACCESSIBILITY && !it.vertical })
+        assertTrue(lines.all { it.charBoxes.size == it.text.length })
+        assertEquals(351, lines[0].bounds.top)
+        assertEquals(966, lines[4].bounds.bottom)
+        assertTrue(lines[0].charBoxes.last().left > lines[1].charBoxes.first().right)
+    }
+
+    @Test
+    fun degenerateIdenticalCharRectsFallBackToBlockGridSplitting() {
+        val text = "今日は猫と一緒に勉強します。明日は友達と公園で遊ぶ予定です。とても楽しみにしています。天気"
+        val bounds = Box(50, 351, 1030, 966)
+        val degenerateRects = List(text.length) { bounds }
+        val lines = AccessibilityLines.linesFor(node(text, degenerateRects, bounds))
+        assertEquals(5, lines.size)
+        assertEquals("今日は猫と一緒に勉", lines[0].text)
+        assertEquals("強します。明日は友", lines[1].text)
+        assertTrue(lines.all { it.charBoxes.size == it.text.length })
+    }
+
+    @Test
+    fun aSingleCharFirstRowFollowedByHorizontalRowIsNotTreatedAsVertical() {
+        val rects = listOf(
+            Box(50, 100, 90, 160),
+            Box(50, 160, 90, 220),
+            Box(90, 160, 130, 220)
+        )
+        val lines = AccessibilityLines.linesFor(node("猫犬鳥", rects))
+        assertEquals(listOf("猫", "犬鳥"), lines.map { it.text })
+        assertTrue(lines.none { it.vertical })
+    }
+
+    @Test
+    fun perRowIdenticalCharRectsAreInterpolatedIntoPerCharBoxes() {
+        val rects = listOf(
+            Box(50, 100, 250, 160),
+            Box(50, 100, 250, 160),
+            Box(50, 160, 250, 220),
+            Box(50, 160, 250, 220)
+        )
+        val lines = AccessibilityLines.linesFor(node("今日は猫", rects))
+        assertEquals(listOf("今日", "は猫"), lines.map { it.text })
+        assertEquals(listOf(Box(50, 100, 150, 160), Box(150, 100, 250, 160)), lines[0].charBoxes)
     }
 }

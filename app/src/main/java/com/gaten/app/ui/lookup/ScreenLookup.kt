@@ -182,10 +182,24 @@ fun lookupFromTap(
     val cachedLookup = memoizedLookup(lookup)
     val text = if (line.isExact) line.text else OcrRepair.repair(line.text, cachedLookup)
     if (maxWords <= 0) return TapLookup(LookupResult(text, emptyList()), line.bounds)
+    val prevIndex = previousContinuationLine(screen, lineIndex)
+    val prevLine = prevIndex?.let { screen.lines[it] }?.takeIf { it.text.isNotEmpty() }
+    val prevText = prevLine?.let { if (it.isExact) it.text else OcrRepair.repair(it.text, cachedLookup) }
     val nextIndex = nextContinuationLine(screen, lineIndex)
     val nextLine = nextIndex?.let { screen.lines[it] }?.takeIf { it.text.isNotEmpty() }
     val nextText = nextLine?.let { if (it.isExact) it.text else OcrRepair.repair(it.text, cachedLookup) }
-    val result = scanTapLines(line, text, nextLine, nextText, x, y, cachedLookup, maxWords)
+    val result = scanTapLines(
+        line = line,
+        text = text,
+        nextLine = nextLine,
+        nextText = nextText,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        maxWords = maxWords,
+        prevLine = prevLine,
+        prevText = prevText
+    )
     return TapLookup(result, line.bounds)
 }
 
@@ -207,7 +221,7 @@ internal fun nextContinuationLine(screen: ScreenText, lineIndex: Int): Int? {
 
     screen.lines.forEachIndexed { index, cand ->
         if (index == lineIndex) return@forEachIndexed
-        if (cand.vertical != line.vertical || cand.isExact != line.isExact) return@forEachIndexed
+        if (cand.vertical != line.vertical) return@forEachIndexed
         if (cand.charBoxes.isEmpty() || cand.bounds.width <= 0 || cand.bounds.height <= 0) return@forEachIndexed
 
         val thickness2 = if (cand.vertical) cand.bounds.width else cand.bounds.height
@@ -248,59 +262,137 @@ internal fun nextContinuationLine(screen: ScreenText, lineIndex: Int): Int? {
     return bestIndex
 }
 
+internal fun previousContinuationLine(screen: ScreenText, lineIndex: Int): Int? {
+    val line = screen.lines.getOrNull(lineIndex) ?: return null
+    if (line.charBoxes.isEmpty() || line.bounds.width <= 0 || line.bounds.height <= 0) return null
+    val thickness1 = if (line.vertical) line.bounds.width else line.bounds.height
+    var bestIndex: Int? = null
+    var bestPrimary = Int.MAX_VALUE
+    var bestSecondary = Int.MAX_VALUE
+
+    screen.lines.forEachIndexed { index, cand ->
+        if (index == lineIndex) return@forEachIndexed
+        if (cand.vertical != line.vertical) return@forEachIndexed
+        if (cand.charBoxes.isEmpty() || cand.bounds.width <= 0 || cand.bounds.height <= 0) return@forEachIndexed
+
+        val thickness2 = if (cand.vertical) cand.bounds.width else cand.bounds.height
+        if (maxOf(thickness1, thickness2) > minOf(thickness1, thickness2) * 2) return@forEachIndexed
+
+        if (!line.vertical) {
+            val xOverlap = cand.bounds.left < line.bounds.right && line.bounds.left < cand.bounds.right
+            if (!xOverlap) return@forEachIndexed
+            if (cand.bounds.centreY >= line.bounds.centreY || cand.bounds.top >= line.bounds.top) return@forEachIndexed
+            if (line.bounds.top < cand.bounds.bottom - minOf(thickness1, thickness2) / 3) return@forEachIndexed
+            val gap = line.bounds.top - cand.bounds.bottom
+            if (gap > maxOf(thickness1, thickness2)) return@forEachIndexed
+
+            val primary = -cand.bounds.bottom
+            val secondary = abs(cand.bounds.left - line.bounds.left)
+            if (bestIndex == null || primary < bestPrimary || (primary == bestPrimary && secondary < bestSecondary)) {
+                bestIndex = index
+                bestPrimary = primary
+                bestSecondary = secondary
+            }
+        } else {
+            val yOverlap = cand.bounds.top < line.bounds.bottom && line.bounds.top < cand.bounds.bottom
+            if (!yOverlap) return@forEachIndexed
+            if (cand.bounds.centreX <= line.bounds.centreX || cand.bounds.right <= line.bounds.right) return@forEachIndexed
+            if (line.bounds.right > cand.bounds.left + minOf(thickness1, thickness2) / 3) return@forEachIndexed
+            val gap = cand.bounds.left - line.bounds.right
+            if (gap > maxOf(thickness1, thickness2)) return@forEachIndexed
+
+            val primary = cand.bounds.left
+            val secondary = abs(cand.bounds.top - line.bounds.top)
+            if (bestIndex == null || primary < bestPrimary || (primary == bestPrimary && secondary < bestSecondary)) {
+                bestIndex = index
+                bestPrimary = primary
+                bestSecondary = secondary
+            }
+        }
+    }
+    return bestIndex
+}
+
 /**
  * Scans [line1] ([text1]) and optionally its wrapped continuation [line2] ([text2]), keeping only
  * words starting on [line1], ranked nearest `(x, y)`. When the top-ranked word spans into [line2],
  * `highlightBoxes` covers the matched characters on both lines.
  */
 internal fun scanTapLines(
-    line1: ScreenLine,
-    text1: String,
-    line2: ScreenLine?,
-    text2: String?,
+    line: ScreenLine,
+    text: String,
+    nextLine: ScreenLine?,
+    nextText: String?,
     x: Int,
     y: Int,
     lookup: (String) -> List<DictEntry>,
-    maxWords: Int = 24
+    maxWords: Int = 24,
+    prevLine: ScreenLine? = null,
+    prevText: String? = null
 ): LookupResult {
-    if (text1.isBlank() || maxWords <= 0) return LookupResult(text1, emptyList())
+    if (text.isBlank() || maxWords <= 0) return LookupResult(text, emptyList())
     val cachedLookup = memoizedLookup(lookup)
-    val boxes1 = alignedBoxesFor(line1, text1)
-    val contText = text2?.takeIf { it.isNotBlank() }
-    if (line2 == null || contText == null) {
+    val currBoxes = alignedBoxesFor(line, text)
+    val pText = prevText?.takeIf { prevLine != null && it.isNotBlank() }
+    val nText = nextText?.takeIf { nextLine != null && it.isNotBlank() }
+    if (pText == null && nText == null) {
         val words = WordScanner
-            .scan(text1, cachedLookup, maxOf(24, text1.length))
-            .map { it.copy(context = text1) }
-        val ranked = rankWordsByTapDistance(words, boxes1, x, y)
+            .scan(text, cachedLookup, maxOf(24, text.length))
+            .map { it.copy(context = text) }
+        val ranked = rankWordsByTapDistance(words, currBoxes, x, y)
             .distinctBy { it.surface }
             .take(maxWords)
-        return LookupResult(ocrText = text1, words = ranked)
+        return LookupResult(ocrText = text, words = ranked)
     }
 
-    val len1 = text1.length
-    val combinedText = text1 + contText
-    val boxes2 = alignedBoxesFor(line2, contText)
-    val combinedBoxes = boxes1 + boxes2
+    val prevBoxes = if (pText != null) alignedBoxesFor(prevLine!!, pText) else emptyList()
+    val nextBoxes = if (nText != null) alignedBoxesFor(nextLine!!, nText) else emptyList()
+    val currStart = pText?.length ?: 0
+    val currEnd = currStart + text.length
+    val combinedText = (pText ?: "") + text + (nText ?: "")
+    val combinedBoxes = prevBoxes + currBoxes + nextBoxes
     val scanned = WordScanner
         .scan(combinedText, cachedLookup, maxOf(24, combinedText.length))
-        .filter { it.start < len1 }
-    val crossesBreak = scanned.any { it.end > len1 }
-    val resultText = if (crossesBreak) combinedText else text1
-    val words = scanned.map { it.copy(context = resultText) }
-    val ranked = rankWordsByTapDistance(words, combinedBoxes, x, y)
+        .filter { it.start < currEnd && it.end > currStart }
+    val crossesPrev = pText != null && scanned.any { it.start < currStart }
+    val crossesNext = nText != null && scanned.any { it.end > currEnd }
+    val contextOffset = if (crossesPrev) 0 else currStart
+    val resultText = (if (crossesPrev) pText else "") + text + (if (crossesNext) nText else "")
+    val rankedCombined = rankWordsByTapDistance(scanned, combinedBoxes, x, y)
         .distinctBy { it.surface }
         .take(maxWords)
+    val words = rankedCombined.map {
+        it.copy(
+            start = it.start - contextOffset,
+            end = it.end - contextOffset,
+            context = resultText
+        )
+    }
 
-    val top = ranked.firstOrNull()
-    val highlightBoxes = if (top != null && top.end > len1) {
-        val box1 = unionBoxes(boxes1.subList(top.start.coerceIn(0, len1), len1))
-        val end2 = (top.end - len1).coerceIn(0, boxes2.size)
-        val box2 = if (end2 > 0) unionBoxes(boxes2.subList(0, end2)) else null
-        listOfNotNull(box1, box2)
+    val top = rankedCombined.firstOrNull()
+    val highlightBoxes = if (top != null && (top.start < currStart || top.end > currEnd)) {
+        val prevBox = if (top.start < currStart && prevBoxes.isNotEmpty()) {
+            val from = top.start.coerceIn(0, prevBoxes.size)
+            val to = minOf(top.end, currStart).coerceIn(from, prevBoxes.size)
+            if (to > from) unionBoxes(prevBoxes.subList(from, to)) else null
+        } else {
+            null
+        }
+        val currFrom = (top.start - currStart).coerceIn(0, currBoxes.size)
+        val currTo = (top.end - currStart).coerceIn(currFrom, currBoxes.size)
+        val currBox = if (currTo > currFrom) unionBoxes(currBoxes.subList(currFrom, currTo)) else null
+        val nextBox = if (top.end > currEnd && nextBoxes.isNotEmpty()) {
+            val from = (top.start - currEnd).coerceIn(0, nextBoxes.size)
+            val to = (top.end - currEnd).coerceIn(from, nextBoxes.size)
+            if (to > from) unionBoxes(nextBoxes.subList(from, to)) else null
+        } else {
+            null
+        }
+        listOfNotNull(prevBox, currBox, nextBox)
     } else {
         emptyList()
     }
-    return LookupResult(ocrText = resultText, words = ranked, highlightBoxes = highlightBoxes)
+    return LookupResult(ocrText = resultText, words = words, highlightBoxes = highlightBoxes)
 }
 
 private fun alignedBoxesFor(line: ScreenLine, text: String): List<Box> {

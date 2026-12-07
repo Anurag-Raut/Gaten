@@ -278,22 +278,46 @@ internal suspend fun runTapLookup(
 ): LookupResult = withContext(Dispatchers.Default) {
     val line = screen.lines[lineIndex]
     val lookup: (String) -> List<DictEntry> = if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) }
+    val prevLine = previousContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
     val nextLine = nextContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
 
-    // The app's own string is the reading: no crop is cut, nothing is recognised or repaired.
+    suspend fun readNeighbor(neighbor: ScreenLine?): String? = when {
+        neighbor == null -> null
+        neighbor.isExact -> neighbor.text
+        else -> readTapLineCrop(context, screenshot, neighbor, cache)
+    }
+
     if (line.isExact) {
+        if (line.text.isBlank()) return@withContext LookupResult(line.text, emptyList())
+        val prevReading = readNeighbor(prevLine)
+        val nextReading = readNeighbor(nextLine)
         return@withContext exactTapLookupResult(
-            line, x, y, lookup, nextLine = nextLine?.takeIf { it.isExact }
+            line = line,
+            x = x,
+            y = y,
+            lookup = lookup,
+            nextLine = nextLine,
+            nextReading = nextReading,
+            prevLine = prevLine,
+            prevReading = prevReading
         )
     }
 
     val reading = readTapLineCrop(context, screenshot, line, cache)
-    val nextReading = if (acceptedReading(reading) != null && nextLine != null && !nextLine.isExact) {
-        readTapLineCrop(context, screenshot, nextLine, cache)
-    } else {
-        null
-    }
-    tapLookupResult(line, reading, x, y, lookup, nextLine = nextLine, nextReading = nextReading)
+    val hasReading = acceptedReading(reading) != null
+    val prevReading = if (hasReading) readNeighbor(prevLine) else null
+    val nextReading = if (hasReading) readNeighbor(nextLine) else null
+    tapLookupResult(
+        line = line,
+        reading = reading,
+        x = x,
+        y = y,
+        lookup = lookup,
+        nextLine = nextLine,
+        nextReading = nextReading,
+        prevLine = prevLine,
+        prevReading = prevReading
+    )
 }
 
 private suspend fun readTapLineCrop(
@@ -328,15 +352,30 @@ internal fun exactTapLookupResult(
     y: Int,
     lookup: (String) -> List<DictEntry>,
     maxWords: Int = 24,
-    nextLine: ScreenLine? = null
+    nextLine: ScreenLine? = null,
+    nextReading: String? = null,
+    prevLine: ScreenLine? = null,
+    prevReading: String? = null
 ): LookupResult {
     val text = line.text
     if (text.isBlank() || maxWords <= 0) return LookupResult(text, emptyList())
-    val exactNext = nextLine?.takeIf { it.isExact && it.text.isNotBlank() }
-    return scanTapLines(line, text, exactNext, exactNext?.text, x, y, lookup, maxWords)
+    val cachedLookup = memoizedLookup(lookup)
+    val resolvedPrev = resolveContinuationLine(prevLine, prevReading, cachedLookup)
+    val resolvedNext = resolveContinuationLine(nextLine, nextReading, cachedLookup)
+    return scanTapLines(
+        line = line,
+        text = text,
+        nextLine = resolvedNext?.first,
+        nextText = resolvedNext?.second,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        maxWords = maxWords,
+        prevLine = resolvedPrev?.first,
+        prevText = resolvedPrev?.second
+    )
 }
 
-/** Uses only recognized text; the index supplies geometry for ordering, never dictionary words. */
 internal fun tapLookupResult(
     line: ScreenLine,
     reading: String?,
@@ -346,28 +385,43 @@ internal fun tapLookupResult(
     maxWords: Int = 24,
     error: String = UNREADABLE_READING,
     nextLine: ScreenLine? = null,
-    nextReading: String? = null
+    nextReading: String? = null,
+    prevLine: ScreenLine? = null,
+    prevReading: String? = null
 ): LookupResult {
     val text = acceptedReading(reading) ?: return readingLookupResult(reading, lookup, error)
     val cachedLookup = memoizedLookup(lookup)
     val corrected = line.withText(OcrRepair.repair(text, cachedLookup))
     if (maxWords <= 0) return LookupResult(corrected.text, emptyList())
-    val contText = acceptedReading(nextReading)
-    val correctedNext = if (nextLine != null && contText != null) {
-        nextLine.withText(OcrRepair.repair(contText, cachedLookup))
-    } else {
-        null
-    }
+    val resolvedPrev = resolveContinuationLine(prevLine, prevReading, cachedLookup)
+    val resolvedNext = resolveContinuationLine(nextLine, nextReading, cachedLookup)
     return scanTapLines(
-        corrected,
-        corrected.text,
-        correctedNext,
-        correctedNext?.text,
-        x,
-        y,
-        cachedLookup,
-        maxWords
+        line = corrected,
+        text = corrected.text,
+        nextLine = resolvedNext?.first,
+        nextText = resolvedNext?.second,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        maxWords = maxWords,
+        prevLine = resolvedPrev?.first,
+        prevText = resolvedPrev?.second
     )
+}
+
+private fun resolveContinuationLine(
+    neighbor: ScreenLine?,
+    reading: String?,
+    cachedLookup: (String) -> List<DictEntry>
+): Pair<ScreenLine, String>? {
+    if (neighbor == null) return null
+    if (neighbor.isExact) {
+        val text = neighbor.text.takeIf { it.isNotBlank() } ?: return null
+        return neighbor to text
+    }
+    val accepted = acceptedReading(reading) ?: return null
+    val corrected = neighbor.withText(OcrRepair.repair(accepted, cachedLookup))
+    return corrected to corrected.text
 }
 
 internal fun mergePrimary(primary: LookupResult, supplement: LookupResult, maxWords: Int = 24): LookupResult =
