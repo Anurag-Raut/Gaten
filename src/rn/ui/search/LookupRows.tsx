@@ -114,7 +114,7 @@ export function LookupWordRow({
 /** The five strokes of 正, in stroke order, in a 20 × 20 box. */
 const TALLY_STROKES = ["M3 3H17", "M10 3V17", "M10 10H15", "M5 9V17", "M2 17H18"];
 
-/** 正 as a tally: the first min(count, 5) strokes in the accent, the rest in the outline tone. */
+/** 正 as a tally: the first min(count, 5) strokes in the accent, the rest in the fine tone. */
 export function TallyMark({count, size = 14}: {count: number; size?: number}) {
   const {colors} = useTheme();
   const filled = Math.min(Math.max(count, 0), TALLY_STROKES.length);
@@ -124,7 +124,7 @@ export function TallyMark({count, size = 14}: {count: number; size?: number}) {
         <Path
           key={d}
           d={d}
-          stroke={index < filled ? colors.accent : colors.outline}
+          stroke={index < filled ? colors.accent : colors.fine}
           strokeWidth={2.2}
           strokeLinecap="round"
           fill="none"
@@ -143,7 +143,7 @@ export function LookupCountLine({count}: {count: number | null | undefined}) {
     <View
       accessible
       accessibilityLabel={lookupCountLabel(count)}
-      style={[styles.countChip, {backgroundColor: colors.surfaceVariant}]}
+      style={[styles.countChip, {backgroundColor: colors.surfaceContainerHighest}]}
     >
       <TallyMark count={count} size={13} />
       <Text style={[typeScale.labelMedium, styles.countText, {color: colors.onSurface}]}>{text}</Text>
