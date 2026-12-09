@@ -60,11 +60,12 @@ There is no account and no server. Reading runs on the device and works in airpl
 ## At a glance
 
 ```
- Trigger ──▶ Capture ──▶ Detect ──▶ Read ──▶ Tap or circle ──▶ Dictionary ──▶ Anki / WaniKani
- bubble,     frozen      ML Kit     selected   pick a line,      JMdict +       save the word,
- tile, key   screenshot  finds the  OCR engine  or lasso text     JMnedict       study the kanji
-                         lines      reads them
+Trigger ─▶ Capture ─▶ Detect ─▶ Read ─▶ Select ─▶ Look up ─▶ Save
 ```
+
+**Trigger** (bubble, tile or key) · **Capture** (frozen screenshot) · **Detect** (ML Kit finds the
+lines) · **Read** (your OCR engine) · **Select** (tap a line or circle text) · **Look up** (JMdict and
+JMnedict) · **Save** (Anki, or study the kanji in WaniKani)
 
 The numbered [How it works](#how-it-works) walk-through below covers each step in detail.
 
