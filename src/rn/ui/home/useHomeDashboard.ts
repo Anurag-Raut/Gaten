@@ -10,11 +10,17 @@ import {AppState} from "react-native";
 import * as Anki from "../../native/GatenAnki";
 import * as GatenDict from "../../native/GatenDict";
 import type {AnkiDeckResult} from "../../native/GatenAnki";
-import type {SearchResult} from "../../native/GatenDict";
+import type {FrequentLookup} from "../../native/GatenDict";
 import type {WaniKaniFailure} from "../../native/GatenWaniKani";
 import {loadAnkiDecks, useAnkiDecks, type AnkiDecksState} from "../anki/useAnkiDecks";
 import {useWaniKaniStats} from "../analytics/useWaniKaniStats";
 import {primeRecentLookupHits} from "../search/searchStore";
+import {buildAnkiCard} from "../search/useAnkiExport";
+import {FREQUENT_CANDIDATES, selectFrequent} from "../search/frequentLookups";
+import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
+import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
+
+export type {HomeStreakState, HomeWeekday} from "./streak";
 
 export type HomeAnkiStatus =
   | "loading"
@@ -58,47 +64,24 @@ export interface HomeWaniKaniState {
   refreshing: boolean;
 }
 
-export interface HomeWeekday {
-  key: string;
-  /** Local calendar weekday for this position in Anki's study-day sequence. */
-  label: string;
-  daysAgo: number;
-  active: boolean | null;
-  completed: number | null;
-  today: boolean;
-}
-
-export interface HomeStreakState {
-  status: "loading" | "ready" | "unavailable";
-  /** Current consecutive Anki study days, capped to the observed seven-day window. */
-  days: number | null;
-  /** True when all seven observed days are active, so the actual streak may be longer. */
-  atLeastSevenDays: boolean;
-  /** True when the streak reaches the oldest observed day, so older activity could extend it. */
-  capped: boolean;
-  /** Monday through Sunday for the local week; future days are null, past activity uses Anki study days. */
-  weekdays: HomeWeekday[];
-  /** Distinct cards reviewed today across the whole Anki collection. */
-  completedToday: number | null;
-  error: string | null;
-}
-
-export type RecentLookupsStatus = "loading" | "ready" | "error";
+export type FrequentLookupsStatus = "loading" | "ready" | "error";
 
 export interface HomeDashboardData {
   anki: HomeAnkiState;
   waniKani: HomeWaniKaniState;
   streak: HomeStreakState;
-  recentLookups: SearchResult[];
-  recentLookupsStatus: RecentLookupsStatus;
-  recentLookupsError: string | null;
+  /** Up to five words looked up at least twice in 30 days, without the ones already in Anki. */
+  frequentLookups: FrequentLookup[];
+  frequentLookupsStatus: FrequentLookupsStatus;
+  frequentLookupsError: string | null;
+  /** AnkiDroid answered when the list was read, so its words were filtered and can be added. */
+  frequentAnkiReady: boolean;
   refreshAnki: () => void;
   refreshWaniKani: () => void;
-  refreshRecentLookups: () => void;
+  refreshFrequentLookups: () => void;
 }
 
 /** How many study days Home's week and its streak are drawn from, today first. */
-const STUDY_DAYS = 7;
 
 const EMPTY_ANKI: HomeAnkiState = {
   status: "loading",
@@ -120,6 +103,8 @@ const EMPTY_STREAK: HomeStreakState = {
   weekdays: [],
   completedToday: null,
   error: null,
+  includesAnki: false,
+  includesWaniKani: false,
 };
 
 const EMPTY_WANIKANI: HomeWaniKaniState = {
@@ -143,71 +128,6 @@ function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   const code = errorCode(error);
   return code === "PROVIDER" ? String(error) : code;
-}
-
-function weekday(date: Date): string {
-  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()];
-}
-
-function localDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-/** Turns Anki's current-to-older study-day counts into the current calendar week and a bounded streak. */
-function makeStreak(daily: Array<number | null>): HomeStreakState {
-  const todayCount = daily[0] ?? null;
-  const today = new Date();
-  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const daysSinceMonday = (todayDate.getDay() + 6) % 7;
-  const monday = new Date(todayDate);
-  monday.setDate(monday.getDate() - daysSinceMonday);
-  const weekdays = Array.from({length: 7}, (_, index): HomeWeekday => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    const daysAgo = Math.round((todayDate.getTime() - date.getTime()) / 86_400_000);
-    const completed = daysAgo < 0 ? null : daily[daysAgo] ?? null;
-    return {
-      key: localDateKey(date),
-      label: weekday(date),
-      daysAgo,
-      active: completed == null ? null : completed > 0,
-      completed,
-      today: daysAgo === 0,
-    };
-  });
-  const completeWeek = daily.filter((count): count is number => count != null);
-  if (daily.length !== 7 || completeWeek.length !== 7) {
-    return {
-      status: "unavailable",
-      days: null,
-      atLeastSevenDays: false,
-      capped: false,
-      weekdays,
-      completedToday: todayCount,
-      error: "Anki could not answer all seven study-day counts",
-    };
-  }
-
-  // A streak remains active during today's study day until it ends, even before the first review.
-  let index = completeWeek[0] > 0 ? 0 : 1;
-  let days = 0;
-  while (index < completeWeek.length && completeWeek[index] > 0) {
-    days += 1;
-    index += 1;
-  }
-  const capped = days > 0 && index === completeWeek.length;
-  return {
-    status: "ready",
-    days,
-    atLeastSevenDays: days >= 7,
-    capped,
-    weekdays,
-    completedToday: todayCount,
-    error: null,
-  };
 }
 
 /** The seven study-day searches Home's week and its streak need, today first. */
@@ -273,8 +193,8 @@ function ankiCard(decks: AnkiDecksState, completedToday: number | null): HomeAnk
  * foreground or Home comes back to the front of its own stack. Independent reads keep a history
  * failure from masking either study service.
  *
- * [focused] is Home's own visibility, as the screen's `useIsFocused` reports it. The recent lookups
- * follow it: a word opened from Home's search or from the lookup overlay is recorded while Home sits
+ * [focused] is Home's own visibility, as the screen's `useIsFocused` reports it. The words looked
+ * up often follow it: a word opened from Home's search or from the lookup overlay is recorded while Home sits
  * behind that page, so the list is read again as soon as Home is back in front. The study services
  * are only read on a mount or a foreground return, which is what keeps a tab switch from asking
  * AnkiDroid anything.
@@ -284,9 +204,10 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const decks = useAnkiDecks();
   const [daily, setDaily] = useState<Array<number | null> | null>(null);
   const [dailyError, setDailyError] = useState<string | null>(null);
-  const [recentLookups, setRecentLookups] = useState<SearchResult[]>([]);
-  const [recentLookupsStatus, setRecentLookupsStatus] = useState<RecentLookupsStatus>("loading");
-  const [recentLookupsError, setRecentLookupsError] = useState<string | null>(null);
+  const [frequentLookups, setFrequentLookups] = useState<FrequentLookup[]>([]);
+  const [frequentLookupsStatus, setFrequentLookupsStatus] = useState<FrequentLookupsStatus>("loading");
+  const [frequentLookupsError, setFrequentLookupsError] = useState<string | null>(null);
+  const [frequentAnkiReady, setFrequentAnkiReady] = useState(false);
   const daysGeneration = useRef(0);
   const historyGeneration = useRef(0);
 
@@ -306,29 +227,44 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
       });
   }, []);
 
-  const loadRecentLookups = useCallback(() => {
+  /**
+   * Reads the words looked up often and drops the ones already in Anki — asking AnkiDroid only when it
+   * is installed and permitted, and only until five remain. Without AnkiDroid the list is unfiltered
+   * and Home offers no add button.
+   */
+  const loadFrequentLookups = useCallback(() => {
     const mine = historyGeneration.current + 1;
     historyGeneration.current = mine;
-    setRecentLookupsStatus((current) => current === "ready" ? "ready" : "loading");
-    setRecentLookupsError(null);
-    void GatenDict.recentLookups()
-      .then((entries) => {
+    setFrequentLookupsStatus((current) => current === "ready" ? "ready" : "loading");
+    setFrequentLookupsError(null);
+    void (async () => {
+      const candidates = await GatenDict.frequentLookups(FREQUENT_CANDIDATES);
+      const ankiReady = await Anki.status().then((status) => status === "ready", () => false);
+      const kept = await selectFrequent(
+        candidates,
+        ankiReady ? (row) => Anki.isDuplicate(buildAnkiCard(row.entry)) : null,
+      );
+      return {kept, ankiReady};
+    })()
+      .then(({kept, ankiReady}) => {
         if (mine !== historyGeneration.current) return;
-        primeRecentLookupHits(entries);
-        setRecentLookups(entries);
-        setRecentLookupsStatus("ready");
-        setRecentLookupsError(null);
+        // Word details resolves its entry from the search store; these rows have no search behind them.
+        primeRecentLookupHits(kept.map((row) => row.entry));
+        setFrequentLookups(kept);
+        setFrequentAnkiReady(ankiReady);
+        setFrequentLookupsStatus("ready");
+        setFrequentLookupsError(null);
       })
       .catch((error: unknown) => {
         if (mine !== historyGeneration.current) return;
-        setRecentLookupsStatus("error");
-        setRecentLookupsError(errorMessage(error));
+        setFrequentLookupsStatus("error");
+        setFrequentLookupsError(errorMessage(error));
       });
   }, []);
 
   /**
    * The two reads a mount, a foreground return and the Anki card's own retry all want: the shared
-   * deck list and Home's week of study days. The recent lookups are deliberately not in here — they
+   * deck list and Home's week of study days. The words looked up often are deliberately not in here — they
    * follow Home's own visibility below, which a foreground return does not change.
    */
   const loadServices = useCallback(() => {
@@ -344,35 +280,36 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     const subscription = AppState.addEventListener("change", (status) => {
       if (status !== "active") return;
       loadServices();
-      loadRecentLookups();
+      loadFrequentLookups();
     });
     return () => subscription.remove();
-  }, [loadServices, loadRecentLookups]);
+  }, [loadServices, loadFrequentLookups]);
 
   // Nothing tells Home that the lookup history grew — the word was opened from a page pushed over it
   // — so the list is read again every time Home is back in front, not only at startup. A tab switch
   // counts: the reader may have looked a word up from the lookup mode's own overlay while away. The
-  // study reads above are left out of this, so a tab switch never asks AnkiDroid anything.
+  // study reads above are left out of this; the only AnkiDroid queries a tab switch makes are the
+  // few duplicate checks that keep words already in Anki off the list.
   useEffect(() => {
     if (focused) {
-      loadRecentLookups();
+      loadFrequentLookups();
     }
-  }, [focused, loadRecentLookups]);
+  }, [focused, loadFrequentLookups]);
 
+  const waniKaniConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
+  const ledger = useWaniKaniLedger(waniKaniConnected, focused);
   const anki = ankiCard(decks, daily?.[0] ?? null);
-  const accessLost =
+  const ankiUnavailable =
     decks.status === "unavailable" &&
     (decks.failure === "NOT_INSTALLED" || decks.failure === "PERMISSION" || decks.failure === "NOT_SET_UP");
-  let streak: HomeStreakState;
-  if (accessLost) {
-    // AnkiDroid is gone or unreadable: the week drawn from it is not one we can still claim.
-    streak = {...EMPTY_STREAK, status: "unavailable", error: dailyError ?? "Anki could not be read"};
-  } else if (daily == null) {
-    streak = {...EMPTY_STREAK, status: dailyError == null ? "loading" : "unavailable", error: dailyError};
-  } else {
-    const week = makeStreak(daily);
-    streak = dailyError == null ? week : {...week, error: dailyError};
-  }
+  const streak = resolveHomeStreak({
+    ankiUnavailable,
+    daily,
+    dailyError,
+    waniKaniConnected,
+    waniKaniLoading: waniKaniStats.status === "loading",
+    ledger,
+  });
 
   let waniKani: HomeWaniKaniState;
   switch (waniKaniStats.status) {
@@ -413,11 +350,12 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     anki,
     waniKani,
     streak,
-    recentLookups,
-    recentLookupsStatus,
-    recentLookupsError,
+    frequentLookups,
+    frequentLookupsStatus,
+    frequentLookupsError,
+    frequentAnkiReady,
     refreshAnki: loadServices,
     refreshWaniKani: waniKaniStats.refresh,
-    refreshRecentLookups: loadRecentLookups,
+    refreshFrequentLookups: loadFrequentLookups,
   };
 }

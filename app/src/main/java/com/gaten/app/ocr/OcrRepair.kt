@@ -164,7 +164,7 @@ object OcrRepair {
      */
     private fun coveredPositions(text: String, lookup: (String) -> List<DictEntry>): BooleanArray {
         val covered = BooleanArray(text.length)
-        for (word in WordScanner.scan(text, lookup, MAX_WORDS)) {
+        for (word in WordScanner.scan(text, lookup, MAX_WORDS, allowContinuativeStem = false)) {
             for (position in word.start until word.end) covered[position] = true
         }
         return covered
@@ -249,7 +249,7 @@ object OcrRepair {
     private fun coverage(text: String, lookup: (String) -> List<DictEntry>): Coverage {
         var characters = 0
         var longest = 0
-        for (word in WordScanner.scan(text, lookup, MAX_WORDS)) {
+        for (word in WordScanner.scan(text, lookup, MAX_WORDS, allowContinuativeStem = false)) {
             val length = word.end - word.start
             characters += length
             if (length > longest) longest = length

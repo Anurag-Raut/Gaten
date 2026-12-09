@@ -2,6 +2,8 @@
 
 ## Current
 
+- [Gaten guide](GUIDE.md) — the full reference that used to live in the top-level README: the
+  lookup pipeline, setup, recognition engines, WaniKani and Anki, project layout, privacy, credits.
 - [Gaten / Ink — Design Language](Gaten_Ink_Design_Language_v1.md) — the single current design
   authority: present-tense rules for Home, the study hubs, review and lessons, Analytics, Settings,
   the screen lookup and the shared tokens. The filename keeps `v1` for stable links.

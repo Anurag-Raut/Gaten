@@ -144,10 +144,50 @@ private fun decodeReviewSubject(resource: JSONObject): WaniKaniReviewItem? {
         readings = readings,
         primaryReading = readings.firstOrNull(),
         level = data.optInt("level", 0),
-        meaningMnemonic = plainWaniKaniText(data.optionalText("meaning_mnemonic") ?: ""),
-        readingMnemonic = plainWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
-        contextSentences = decodeContextSentences(data.optJSONArray("context_sentences"))
+        meaningMnemonic = markedWaniKaniText(data.optionalText("meaning_mnemonic") ?: ""),
+        readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
+        contextSentences = decodeContextSentences(data.optJSONArray("context_sentences")),
+        readingType = decodePrimaryReadingType(data.optJSONArray("readings")),
+        otherReadings = decodeOtherReadings(data.optJSONArray("readings")),
+        audios = decodeAudiosFor(type, data)
     )
+}
+
+/**
+ * The `type` of the primary accepted reading, falling back to the first accepted one when none is
+ * marked primary; null when no accepted reading names a type.
+ */
+private fun decodePrimaryReadingType(array: JSONArray?): String? {
+    if (array == null) return null
+    var first: String? = null
+    for (index in 0 until array.length()) {
+        val entry = array.optJSONObject(index) ?: continue
+        if (!entry.optBoolean("accepted_answer", false)) continue
+        val type = entry.optionalText("type") ?: continue
+        if (entry.optBoolean("primary", false)) return type
+        if (first == null) first = type
+    }
+    return first
+}
+
+/**
+ * The readings WaniKani lists but does not accept, folded to hiragana and paired with their type, in
+ * the order listed and without repeats. A reading that is also accepted under another entry is left
+ * out: it would be right, so it can never be a near miss.
+ */
+private fun decodeOtherReadings(array: JSONArray?): List<WaniKaniReadingHint> {
+    if (array == null) return emptyList()
+    val accepted = decodeReviewReadings(array).toSet()
+    val others = LinkedHashSet<WaniKaniReadingHint>()
+    for (index in 0 until array.length()) {
+        val entry = array.optJSONObject(index) ?: continue
+        if (entry.optBoolean("accepted_answer", false)) continue
+        val type = entry.optionalText("type") ?: continue
+        val folded = readingAnswerHiragana(entry.optionalText("reading") ?: continue)
+        if (folded.isEmpty() || folded in accepted) continue
+        others.add(WaniKaniReadingHint(folded, type))
+    }
+    return others.toList()
 }
 
 /**
@@ -307,8 +347,8 @@ internal fun decodeLessonSubject(resource: JSONObject, assignmentId: Int): WaniK
         primaryMeaning = accepted.first(),
         readings = readings,
         primaryReading = readings.firstOrNull(),
-        readingMnemonic = plainWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
-        meaningMnemonic = plainWaniKaniText(data.optionalText("meaning_mnemonic") ?: ""),
+        readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
+        meaningMnemonic = markedWaniKaniText(data.optionalText("meaning_mnemonic") ?: ""),
         components = decodeIds(data.optJSONArray("component_subject_ids"))
             .map { WaniKaniComponent(it, null, null) },
         contextSentences = decodeContextSentences(data.optJSONArray("context_sentences")),
@@ -320,9 +360,20 @@ internal fun decodeLessonSubject(resource: JSONObject, assignmentId: Int): WaniK
             decodeIds(data.optJSONArray("amalgamation_subject_ids")).take(30)
         } else {
             emptyList()
-        }
+        },
+        audios = decodeAudiosFor(type, data),
+        readingType = decodePrimaryReadingType(data.optJSONArray("readings")),
+        otherReadings = decodeOtherReadings(data.optJSONArray("readings"))
     )
 }
+
+/** The playable `pronunciation_audios` of a vocabulary subject; none for the kinds that have no recording. */
+private fun decodeAudiosFor(type: String, data: JSONObject): List<WaniKaniAudio> =
+    if (type == "vocabulary" || type == "kana_vocabulary") {
+        decodePronunciationAudios(data.optJSONArray("pronunciation_audios"))
+    } else {
+        emptyList()
+    }
 
 /** The `ja`/`en` pairs of a subject's `context_sentences`, dropping any entry missing either half. */
 private fun decodeContextSentences(array: JSONArray?): List<WaniKaniContextSentence> {
@@ -380,7 +431,10 @@ internal fun decodeEntitlement(text: String): WaniKaniEntitlement? {
     return WaniKaniEntitlement(
         maxLevelGranted = subscription.optInt("max_level_granted", WaniKaniEntitlement.FREE_LEVEL),
         type = type,
-        periodEndsAt = periodEndsAt
+        periodEndsAt = periodEndsAt,
+        lessonsBatchSize = decodeLessonsBatchSize(
+            resource.optJSONObject("data")?.optJSONObject("preferences")
+        )
     )
 }
 
@@ -398,7 +452,14 @@ internal fun decodeCachedEntitlement(text: String): WaniKaniEntitlement? {
         else -> WaniKaniEntitlement.Type.UNKNOWN
     }
     val periodEndsAt = if (cached.isNull("period_ends_at")) null else cached.optLong("period_ends_at", 0L)
-    return WaniKaniEntitlement(granted, type, periodEndsAt)
+    val batch = if (cached.isNull("lessons_batch_size")) null else cached.optInt("lessons_batch_size", 0)
+    return WaniKaniEntitlement(granted, type, periodEndsAt, batch?.takeIf { it > 0 })
+}
+
+/** `preferences.lessons_batch_size` when it is a whole number WaniKani could have sent, else null. */
+private fun decodeLessonsBatchSize(preferences: JSONObject?): Int? {
+    if (preferences == null || preferences.isNull("lessons_batch_size")) return null
+    return preferences.optInt("lessons_batch_size", 0).takeIf { it in 1..MAX_ACCOUNT_LESSON_BATCH }
 }
 
 /**
@@ -411,8 +472,32 @@ internal fun plainWaniKaniText(text: String): String {
     if (text.isEmpty()) return text
     val withoutTags = if ('<' in text) MARKUP.replace(text, "") else text
     val plain = if ('&' in withoutTags) ENTITY.replace(withoutTags) { decodeEntity(it.groupValues[1]) } else withoutTags
+    return MARK_STRIP.replace(plain, "").trim()
+}
+
+/**
+ * Like [plainWaniKaniText], but the words WaniKani highlights keep a marker so a screen can colour
+ * them as its site does: `<radical>`, `<kanji>`, `<vocabulary>`, `<reading>` and `<ja>` become
+ * `MARK_OPEN kind MARK_SEP words MARK_CLOSE`, using three private-use characters. Every other tag is
+ * dropped and the entities are decoded; any private-use character already in the remote text is
+ * removed first, so a marker can only come from here. [plainWaniKaniText] strips the markers again.
+ */
+internal fun markedWaniKaniText(text: String): String {
+    if (text.isEmpty()) return text
+    val clean = MARK_CHARS.replace(text, "")
+    val marked = HIGHLIGHT.replace(clean) { "$MARK_OPEN${it.groupValues[1]}$MARK_SEP${it.groupValues[2]}$MARK_CLOSE" }
+    val withoutTags = if ('<' in marked) MARKUP.replace(marked, "") else marked
+    val plain = if ('&' in withoutTags) ENTITY.replace(withoutTags) { decodeEntity(it.groupValues[1]) } else withoutTags
     return plain.trim()
 }
+
+internal const val MARK_OPEN = '\uE000'
+internal const val MARK_SEP = '\uE001'
+internal const val MARK_CLOSE = '\uE002'
+private val MARK_CHARS = Regex("[\uE000-\uE002]")
+/** A marker with the kind word it carries, or a stray marker character: nothing a reader should see. */
+private val MARK_STRIP = Regex("\uE000[a-z]*\uE001|[\uE000-\uE002]")
+private val HIGHLIGHT = Regex("<(radical|kanji|vocabulary|reading|ja)>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL)
 
 private fun jsonObject(text: String): JSONObject? = try {
     JSONObject(text)
@@ -436,7 +521,7 @@ private fun decodeSubject(resource: JSONObject): DecodedSubject? {
 
     val level = data.optInt("level", 0)
     val documentUrl = decodeDocumentUrl(data.optionalText("document_url"))
-    val meaningMnemonic = plainWaniKaniText(data.optionalText("meaning_mnemonic") ?: "")
+    val meaningMnemonic = markedWaniKaniText(data.optionalText("meaning_mnemonic") ?: "")
     val subject = if (kind == "kanji") {
         val character = characters ?: return null
         WaniKaniSubject.Kanji(
@@ -452,7 +537,7 @@ private fun decodeSubject(resource: JSONObject): DecodedSubject? {
             meanings = meanings,
             primaryMeaning = primaryMeaning,
             meaningMnemonic = meaningMnemonic,
-            readingMnemonic = plainWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
+            readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
             documentUrl = documentUrl
         )
     } else {

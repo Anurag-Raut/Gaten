@@ -180,6 +180,29 @@ class OcrRepairTest {
         // not move, because nothing in this dictionary covers more of the line once it does.
         assertRepair("猫が水を飲む未", "描が水を飲む未", dictionaryOf("猫", "水", "飲む"))
     }
+
+    @Test
+    fun repairDoesNotRewriteCorrectTextIntoAContinuativeStemMatch() {
+        // 干る has continuative stem 干り, and 千/干 is a confusable pair; repair must leave 千り alone.
+        val verbs = { term: String ->
+            if (term == "干る") {
+                listOf(
+                    com.gaten.app.dict.DictEntry(
+                        id = 1,
+                        primary = "干る",
+                        kanji = listOf("干る"),
+                        kana = listOf("ひる"),
+                        glosses = listOf("to dry"),
+                        pos = listOf("Godan verb with 'ru' ending"),
+                        common = false
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+        assertRepair("千り", "千り", verbs)
+    }
 }
 
 /** A lookup lambda that only knows [terms]; every other term has no entries. */

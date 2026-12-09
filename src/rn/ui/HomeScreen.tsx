@@ -47,8 +47,14 @@ import {
 } from "./search/searchParts";
 import {PressableScale} from "./PressableScale";
 import * as store from "./search/searchStore";
+import type {SearchResult} from "../native/GatenDict";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./search/SearchScreen";
-import {openSettingsPage, type HomeStackParamList, type RootTabParamList} from "./navigation";
+import {
+  openSettingsPage,
+  type HomeStackParamList,
+  type RootTabParamList,
+  type WordOrigin,
+} from "./navigation";
 import {useHomeDashboard} from "./home/useHomeDashboard";
 import {reviewStore} from "./review/review-store";
 
@@ -58,7 +64,7 @@ type HomeScreenProps = Partial<
     MaterialTopTabScreenProps<RootTabParamList>
   >
 > & {
-  onOpenWord?: (entryId: number) => void;
+  onOpenWord?: (entryId: number, origin: WordOrigin) => void;
   /** Opens the review flow on AnkiDroid — its deck list, or the state that stops it. */
   onOpenAnki?: () => void;
   /** Opens the review flow on WaniKani — its connection state, or its queue. */
@@ -164,13 +170,13 @@ export function HomeScreen({
   }, [exitSearch, focused, searchMode]);
 
   const openRow = useCallback(
-    (entryId: number) => {
+    (entryId: number, origin: WordOrigin) => {
       searchInput.current?.blur();
       if (onOpenWord != null) {
-        onOpenWord(entryId);
+        onOpenWord(entryId, origin);
         return;
       }
-      navigation?.navigate("Word", {entryId});
+      navigation?.navigate("Word", {entryId, origin});
     },
     [navigation, onOpenWord],
   );
@@ -182,7 +188,16 @@ export function HomeScreen({
   const openSearchRow = useCallback(
     (entryId: number) => {
       store.rememberSearchedQuery(store.getSearchState().hitsQuery);
-      openRow(entryId);
+      openRow(entryId, "search");
+    },
+    [openRow],
+  );
+
+  /** A word from the search screen's recently-looked-up list: reopened, not counted as a lookup. */
+  const openRecentLookup = useCallback(
+    (entry: SearchResult) => {
+      store.primeRecentLookupHits([entry]);
+      openRow(entry.id, "recent");
     },
     [openRow],
   );
@@ -216,8 +231,8 @@ export function HomeScreen({
     searchState.status === "unsupported" ? (
       <SearchNotice
         icon="translate"
-        title="Search in Japanese"
-        body="Type kanji or kana, or a reading in romaji such as neko or tokyo."
+        title="Search by word or meaning"
+        body="Type kanji, kana, romaji, or an English word."
       />
     ) : searchState.status === "failed" ? (
       <SearchNotice
@@ -245,7 +260,7 @@ export function HomeScreen({
             entering={FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
             exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
           >
-            <SearchIdlePrompt />
+            <SearchIdlePrompt onOpenLookup={openRecentLookup} />
           </Animated.View>
         )
     : (

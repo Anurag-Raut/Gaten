@@ -21,7 +21,7 @@
  * reference lookup the kanji pages use and cached on the device. That is the only way such a subject
  * can be asked about at all — its name is the answer, so the name cannot be the prompt.
  */
-import React, {useEffect, useMemo, useRef, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -40,7 +40,6 @@ import {
   typeScale,
 } from "../tokens";
 import {useTheme} from "../theme";
-import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {PressableScale} from "../PressableScale";
 import {
   ActionFooter,
@@ -58,74 +57,9 @@ import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
 import {useJudgedAnswer} from "./useJudgedAnswer";
-import type {WaniKaniReviewItem} from "../../native/GatenWaniKani";
+import {subjectProgress} from "./review-session";
 import type {WaniKaniSession} from "./review-store";
-import {DETAIL_TAB_LABELS, defaultDetailTab, type DetailTab} from "./wanikani-detail-tabs";
-
-/**
- * The expanded answer behind "Show answer": the meaning or reading the subject carries, its mnemonic,
- * or its example sentences. Only what the subject actually has is offered, so a radical never grows a
- * fabricated reading and a subject without examples never grows a context tab.
- */
-function ReviewDetails({item, tab}: {item: WaniKaniReviewItem; tab: DetailTab}) {
-  const {colors} = useTheme();
-  if (tab === "reading") {
-    return (
-      <View style={styles.detailBlock}>
-        <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary reading</Text>
-        <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryReading ?? ""}</Text>
-        {item.readingMnemonic !== "" && (
-          <>
-            <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-              Mnemonic
-            </Text>
-            <Text style={[styles.detailText, {color: colors.onSurface}]}>{item.readingMnemonic}</Text>
-          </>
-        )}
-      </View>
-    );
-  }
-  if (tab === "context") {
-    return (
-      <View style={styles.detailBlock}>
-        {item.contextSentences.map((sentence, index) => (
-          <View key={index} style={index > 0 ? styles.contextSpaced : undefined}>
-            <Text style={[styles.detailText, {color: colors.onSurface}]}>{sentence.japanese}</Text>
-            <Text style={[styles.contextEnglish, {color: colors.onSurfaceVariant}]}>{sentence.english}</Text>
-          </View>
-        ))}
-      </View>
-    );
-  }
-  // What WaniKani marks primary is the one big line of this tab, wearing the same hero lettering the
-  // primary reading does; every other accepted meaning follows in the quiet ink, so a word with a
-  // dozen of them still reads as one answer.
-  const alternates = item.meanings.filter((meaning) => meaning !== item.primaryMeaning);
-  return (
-    <View style={styles.detailBlock}>
-      <Text style={[styles.detailLabel, {color: colors.onSurfaceVariant}]}>Primary meaning</Text>
-      <Text style={[styles.detailJapanese, {color: colors.onSurface}]}>{item.primaryMeaning}</Text>
-      {alternates.length > 0 && (
-        <>
-          <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-            Other meanings
-          </Text>
-          <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}>
-            {alternates.join(" · ")}
-          </Text>
-        </>
-      )}
-      {item.meaningMnemonic !== "" && (
-        <>
-          <Text style={[styles.detailLabel, styles.detailLabelSpaced, {color: colors.onSurfaceVariant}]}>
-            Mnemonic
-          </Text>
-          <Text style={[styles.detailText, {color: colors.onSurface}]}>{item.meaningMnemonic}</Text>
-        </>
-      )}
-    </View>
-  );
-}
+import {AnswerRefusal, WaniKaniAnswerDetails} from "./WaniKaniAnswerDetails";
 
 export function WaniKaniReview({
   session,
@@ -135,6 +69,7 @@ export function WaniKaniReview({
   onCheck,
   onContinue,
   onRetrySubmit,
+  onToggleWrapUp,
 }: {
   session: WaniKaniSession;
   busy: boolean;
@@ -143,6 +78,7 @@ export function WaniKaniReview({
   onCheck: () => void;
   onContinue: () => void;
   onRetrySubmit: () => void;
+  onToggleWrapUp: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -156,18 +92,8 @@ export function WaniKaniReview({
   const correct = session.phase === "correct";
   const failed = session.phase === "submitFailed";
 
-  const [revealed, setRevealed] = useState(false);
-  const [activeTab, setActiveTab] = useState<DetailTab>("meaning");
   const inputRef = useRef<TextInput>(null);
 
-  // A new part or a new subject starts with the answer hidden; the reader opens `Show answer` when
-  // they want it, and a wrong answer never opens it for them. When they do open it, the details open
-  // on the part being asked — Reading for a reading prompt — and a manual tab choice then holds
-  // until the next subject or part resets the panel.
-  useEffect(() => {
-    setRevealed(false);
-    setActiveTab(defaultDetailTab(session.part, item));
-  }, [session.index, session.part]);
   // Continue re-arms the same card; the field it cleared is the one the reader now needs.
   useEffect(() => {
     if (session.phase === "answering" && session.retrying) inputRef.current?.focus();
@@ -177,20 +103,14 @@ export function WaniKaniReview({
   // it earns the same shake and the same buzz: the tap did not go through.
   const shakeKey = useJudgedAnswer(reviewCue, session);
 
-  const tabs = useMemo<DetailTab[]>(() => {
-    const list: DetailTab[] = ["meaning"];
-    if (item != null && item.readings.length > 0) list.push("reading");
-    if (item != null && item.contextSentences.length > 0) list.push("context");
-    return list;
-  }, [item]);
-
   if (item == null) return null;
 
   const characters = item.characters;
   // A single kanji gets the larger hero step; words use a wrapped display size that leaves room
   // for longer vocabulary on narrow screens.
   const single = characters != null && [...characters].length === 1;
-  const progress = session.doneParts / Math.max(1, session.totalParts);
+  const {done, total} = subjectProgress(session.order, session.cursor);
+  const progress = done / Math.max(1, total);
   // The typed answer wears the outcome: red on the wrong answer held for its retry, green on a
   // correct one while it is sent. The underline beneath it stays the action accent either way.
   const answerColor = reviewed
@@ -203,7 +123,21 @@ export function WaniKaniReview({
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
         <SubHeader
           title="WaniKani"
-          right={`${session.cursor + 1} of ${session.totalParts}`}
+          right={`${Math.min(done + 1, total)} of ${total}`}
+          action={
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={session.wrapUp ? "Resume the full session" : "Wrap up this session"}
+              accessibilityState={{disabled: submitting || failed}}
+              disabled={submitting || failed}
+              onPress={onToggleWrapUp}
+              style={styles.wrapUpAction}
+            >
+              <Text style={[styles.wrapUpLabel, {color: colors.accent, opacity: submitting || failed ? 0.4 : 1}]}>
+                {session.wrapUp ? "Resume all" : "Wrap up"}
+              </Text>
+            </PressableScale>
+          }
           onBack={onBack}
         />
         <View style={{paddingHorizontal: contentInset}}>
@@ -253,13 +187,23 @@ export function WaniKaniReview({
                   handler consumes the key's action without blurring, so focus — and the keyboard the
                   IME chooses to leave up — survive the judgement. */}
               <AnswerShake shakeKey={shakeKey}>
+                {/* Drawn here, not as the input's native hint: once the text is erased Android places
+                    the caret from the hint's layout and it lands at the right edge. With no hint the
+                    empty field centres its caret like any other centred text. */}
+                {session.entry === "" && (
+                  <Text
+                    pointerEvents="none"
+                    accessible={false}
+                    style={[styles.answerPlaceholder, {color: colors.onSurfaceVariant}]}
+                  >
+                    {reading ? "こたえ" : "Type the meaning"}
+                  </Text>
+                )}
                 <AnswerInput
                   ref={inputRef}
                   key={`${session.index}:${session.part}`}
                   value={session.entry}
                   onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
-                  placeholder={reading ? "こたえ" : "Type the meaning"}
-                  selectionColor={colors.accent}
                   editable={session.phase !== "submitFailed"}
                   autoFocus
                   autoCapitalize="none"
@@ -268,7 +212,7 @@ export function WaniKaniReview({
                   returnKeyType="done"
                   submitBehavior="submit"
                   accessibilityLabel={reading ? "Reading answer" : "Meaning answer"}
-                  style={[styles.answerText, {color: answerColor}]}
+                  style={{color: answerColor}}
                   onSubmitEditing={() => {
                     if (correct || reviewed) onContinue();
                     else if (session.phase === "answering" && session.entry.trim() !== "") onCheck();
@@ -276,61 +220,17 @@ export function WaniKaniReview({
                 />
               </AnswerShake>
             </View>
-            {session.entryRefused && (
-              <Text accessibilityLiveRegion="polite" style={[styles.refused, {color: colors.onSurfaceVariant}]}>
-                Remove invalid characters
-              </Text>
-            )}
+            {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
             {session.feedback != null && (
-              <Feedback tone={session.feedback.tone} text={session.feedback.text} />
+              <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
             )}
+            {/* Keyed by the prompt, so a new part or subject starts with the answer hidden. */}
             {session.feedback != null && (
-              <>
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityState={{expanded: revealed}}
-                  accessibilityLabel={revealed ? "Hide answer" : "Show answer"}
-                  onPress={() => setRevealed((open) => !open)}
-                  style={[styles.revealRow, {borderTopColor: colors.outlineVariant}]}
-                >
-                  <Text style={[styles.revealLabel, {color: colors.onSurface}]}>
-                    {revealed ? "Hide answer" : "Show answer"}
-                  </Text>
-                  <DisclosureChevron expanded={revealed} size={20} color={colors.onSurfaceVariant} />
-                </PressableScale>
-                <Collapsible expanded={revealed}>
-                  {tabs.length > 1 && (
-                    <View style={[styles.tabRow, {borderBottomColor: colors.outlineVariant}]}>
-                      {tabs.map((tab) => {
-                        const selected = tab === activeTab;
-                        return (
-                          <PressableScale
-                            key={tab}
-                            accessibilityRole="tab"
-                            accessibilityState={{selected}}
-                            onPress={() => setActiveTab(tab)}
-                            style={styles.tabCell}
-                          >
-                            <Text
-                              style={[
-                                styles.tabLabel,
-                                {
-                                  color: selected ? colors.onSurface : colors.onSurfaceVariant,
-                                  fontWeight: selected ? "700" : "500",
-                                },
-                              ]}
-                            >
-                              {DETAIL_TAB_LABELS[tab]}
-                            </Text>
-                            {selected && <View style={[styles.tabUnderline, {backgroundColor: colors.accent}]} />}
-                          </PressableScale>
-                        );
-                      })}
-                    </View>
-                  )}
-                  <ReviewDetails item={item} tab={activeTab} />
-                </Collapsible>
-              </>
+              <WaniKaniAnswerDetails
+                key={`${session.index}:${session.part}`}
+                item={item}
+                part={session.part}
+              />
             )}
             {failed && (
               <Text accessibilityLiveRegion="polite" style={[styles.failure, {color: colors.error}]}>
@@ -366,7 +266,7 @@ export function WaniKaniReview({
   );
 }
 
-/** Lettering of the card's big hero character; the primary reading echoes it so they can't drift. */
+/** Lettering of the card's big hero character. */
 const HERO_LETTERING = KANJI_LETTERING;
 
 const styles = StyleSheet.create({
@@ -379,33 +279,23 @@ const styles = StyleSheet.create({
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
   prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
+  wrapUpAction: {minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.m},
+  wrapUpLabel: {...typeScale.labelMedium},
   promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
   promptWord: {...typeScale.displayMedium, ...HERO_LETTERING},
   taskPillWrap: {marginTop: spacing.m},
   answerField: {position: "relative", width: "100%", marginTop: spacing.s},
-  // The answer is written under the prompt, which is centred: the placeholder and the typed text
-  // centre with it. The stroke under the field is drawn by AnswerShake and stays full width.
-  answerText: {textAlign: "center"},
-  revealRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    minHeight: 52,
-    borderTopWidth: 1,
+  answerPlaceholder: {
+    ...typeScale.headline,
+    letterSpacing: 0,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    textAlign: "center",
+    textAlignVertical: "center",
   },
-  revealLabel: {...typeScale.labelMedium},
-  refused: {...typeScale.bodySmall, marginTop: spacing.s},
-  tabRow: {flexDirection: "row", alignItems: "stretch", minHeight: 50, borderBottomWidth: 1},
-  tabCell: {flex: 1, minWidth: 0, alignItems: "center", justifyContent: "center"},
-  tabLabel: {...typeScale.bodySmall},
-  tabUnderline: {position: "absolute", bottom: 0, width: "70%", height: 3, borderRadius: 2},
-  detailBlock: {paddingVertical: spacing.l},
-  detailLabel: {...typeScale.labelMedium},
-  detailLabelSpaced: {marginTop: spacing.l},
-  detailText: {...typeScale.bodyMedium, marginTop: spacing.xs},
-  detailJapanese: {...typeScale.glyphMedium, marginTop: spacing.xs, ...HERO_LETTERING},
-  contextSpaced: {marginTop: spacing.l},
-  contextEnglish: {...typeScale.bodySmall, marginTop: spacing.xs},
-  failure: {...typeScale.bodySmall, marginTop: spacing.m},
+  failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
   pending: {marginTop: spacing.m},
 });

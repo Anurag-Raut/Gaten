@@ -125,6 +125,28 @@ object ScreenTextScanner {
         return ScreenLine(text, bounds, vertical, boxes, detectorBounds = mlKit)
     }
 
+    /**
+     * [line] — an accessibility line that has only its node's box — with the box tightened onto the
+     * ink and the character cells cut from it, as [toScreenLine] does for OCR lines. The text is
+     * never touched. [line] itself when the ink says nothing usable (a threshold failure, an empty
+     * crop), so the node's box and its even split stay.
+     */
+    internal fun tightenedLine(bitmap: Bitmap, line: ScreenLine): ScreenLine {
+        val crop = cropFor(bitmap, line.bounds) ?: return line
+        val gray = luminance(bitmap, crop)
+        val span = InkProjection.tighten(gray, crop.width, crop.height, line.vertical) ?: return line
+        val originalMain = if (line.vertical) line.bounds.height else line.bounds.width
+        if ((span.mainEnd - span.mainStart) * 2 < originalMain) return line
+        val bounds = tightenedBounds(span, crop.left, crop.top, line.bounds, line.vertical)
+        if (bounds.width <= 0 || bounds.height <= 0) return line
+        val boxes = if (isFullWidthText(line.text)) {
+            gridCharBoxes(gray, crop, span, line.text, line.vertical, bounds)
+        } else {
+            interpolateCharBoxes(line.text, bounds, line.vertical)
+        }
+        return line.copy(bounds = bounds, charBoxes = boxes, detectorBounds = line.bounds)
+    }
+
     /** The line's [bounds] grown by [TIGHTEN_MARGIN] px and clamped to [bitmap]'s edges, or null. */
     private fun cropFor(bitmap: Bitmap, bounds: Box): Crop? {
         val left = (bounds.left - TIGHTEN_MARGIN).coerceAtLeast(0)

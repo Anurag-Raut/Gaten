@@ -23,7 +23,10 @@ import com.gaten.app.ocr.OcrRepair
 import com.gaten.app.ocr.PpOcrModel
 import com.gaten.app.ocr.RecognitionMode
 import com.gaten.app.ocr.RecognitionPreference
+import com.gaten.app.ocr.LineSpan
+import com.gaten.app.ocr.ScreenHits
 import com.gaten.app.ocr.ScreenLine
+import com.gaten.app.ocr.ScreenText
 import com.gaten.app.ocr.withText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -37,7 +40,8 @@ private const val LOOKUP_TAG = "GatenLookup"
 data class LookupResult(
     val ocrText: String,
     val words: List<ScannedWord>,
-    val error: String? = null
+    val error: String? = null,
+    val highlightBoxes: List<Box> = emptyList()
 )
 
 /** The dictionary accessor when the dictionary failed to open: every word list comes back empty. */
@@ -129,18 +133,87 @@ internal suspend fun runLookup(
     screenshot: Bitmap,
     selection: Rect,
     repo: JmdictRepository?,
-    cache: ExactCropOcrCache? = null
+    cache: ExactCropOcrCache? = null,
+    screen: ScreenText? = null
 ): LookupResult {
     val box = clampedBox(screenshot, Box(selection.left.toInt(), selection.top.toInt(),
         selection.right.toInt(), selection.bottom.toInt()))
+    val lookup: (String) -> List<DictEntry> = if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) }
+
+    // Text the apps handed over is looked up as it is. Only a screen with accessibility lines under
+    // the loop takes this branch; every other loop reads its crop exactly as before.
+    val exactSpans = screen?.let { ScreenHits.exactSpansInSelection(it, box) }.orEmpty()
+    if (screen != null && exactSpans.isNotEmpty()) {
+        val exact = withContext(Dispatchers.Default) { exactSelectionResult(screen, exactSpans, lookup) }
+        // OCR is still needed when the loop also encloses text nobody exposed (an image, a caption).
+        val ocrLines = screen.lines.filter { !it.isExact && it.charBoxes.isNotEmpty() && it.bounds.overlaps(box) }
+        if (ocrLines.isEmpty()) return exact
+        val crop = withContext(Dispatchers.Default) {
+            maskedCrop(screenshot, box, screen.lines.filter { it.isExact && it.bounds.overlaps(box) }.map { it.bounds })
+        }
+        val reading = readExactCrop(context, crop, box, null)
+        val ocr = withContext(Dispatchers.Default) { readingLookupResult(reading, lookup) }
+        return if (ocr.error != null) exact else mergeExactAndOcr(exact, ocr)
+    }
+
     val crop = Bitmap.createBitmap(screenshot, box.left, box.top, box.width, box.height)
     val reading = readExactCrop(context, crop, box, cache)
-    return withContext(Dispatchers.Default) {
-        readingLookupResult(
-            reading,
-            if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) }
+    return withContext(Dispatchers.Default) { readingLookupResult(reading, lookup) }
+}
+
+/**
+ * The answer for the exact lines a lasso enclosed: each span's text and the words inside it, with
+ * the line's own text as every word's context. No repair and no recogniser — the text is the app's.
+ * Spans come in index order; the lines' texts are joined with newlines.
+ */
+internal fun exactSelectionResult(
+    screen: ScreenText,
+    spans: List<LineSpan>,
+    lookup: (String) -> List<DictEntry>,
+    maxWords: Int = 24
+): LookupResult {
+    val cachedLookup = memoizedLookup(lookup)
+    val words = ArrayList<ScannedWord>()
+    val selected = ArrayList<String>(spans.size)
+    for (span in spans) {
+        val text = screen.lines[span.lineIndex].text
+        if (span.start >= span.endExclusive || span.endExclusive > text.length) continue
+        selected.add(text.substring(span.start, span.endExclusive))
+        words.addAll(
+            WordScanner.scanLine(text, span.start, span.endExclusive, cachedLookup)
+                .map { it.copy(context = text) }
         )
     }
+    return LookupResult(ocrText = selected.joinToString("\n"), words = words.distinctBy { it.surface }.take(maxWords))
+}
+
+/** The exact answer first, then what OCR read of the rest of the selection, words deduplicated. */
+internal fun mergeExactAndOcr(exact: LookupResult, ocr: LookupResult, maxWords: Int = 24): LookupResult =
+    LookupResult(
+        ocrText = listOf(exact.ocrText, ocr.ocrText).filter { it.isNotEmpty() }.joinToString("\n"),
+        words = (exact.words + ocr.words).distinctBy { it.surface }.take(maxWords)
+    )
+
+/**
+ * [screenshot]'s [box] with each of [exact] painted over in the colour just outside it, so the
+ * recogniser reads only the text that has no accessibility string and never re-reads what the app
+ * already gave exactly.
+ */
+private fun maskedCrop(screenshot: Bitmap, box: Box, exact: List<Box>): Bitmap {
+    val crop = Bitmap.createBitmap(screenshot, box.left, box.top, box.width, box.height)
+        .copy(Bitmap.Config.ARGB_8888, true)
+    val canvas = android.graphics.Canvas(crop)
+    val paint = android.graphics.Paint()
+    for (cover in exact) {
+        val left = (cover.left - box.left).coerceIn(0, crop.width)
+        val top = (cover.top - box.top).coerceIn(0, crop.height)
+        val right = (cover.right - box.left).coerceIn(0, crop.width)
+        val bottom = (cover.bottom - box.top).coerceIn(0, crop.height)
+        if (right <= left || bottom <= top) continue
+        paint.color = crop.getPixel((left - 1).coerceAtLeast(0), (top - 1).coerceAtLeast(0))
+        canvas.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), paint)
+    }
+    return crop
 }
 
 /**
@@ -189,28 +262,120 @@ private suspend fun readExactCrop(
     }
 }
 
-/** Reads the entire tapped line with the selected recognizer, then ranks words nearest the tap. */
+/**
+ * Reads the entire tapped line (and, when it wraps directly to a continuation line, that next line)
+ * with the selected recognizer, then ranks words nearest the tap.
+ */
 internal suspend fun runTapLookup(
     context: Context,
     screenshot: Bitmap,
-    line: ScreenLine,
+    screen: ScreenText,
+    lineIndex: Int,
     x: Int,
     y: Int,
     repo: JmdictRepository?,
     cache: ExactCropOcrCache
 ): LookupResult = withContext(Dispatchers.Default) {
+    val line = screen.lines[lineIndex]
+    val lookup: (String) -> List<DictEntry> = if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) }
+    val prevLine = previousContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
+    val nextLine = nextContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
+
+    suspend fun readNeighbor(neighbor: ScreenLine?): String? = when {
+        neighbor == null -> null
+        neighbor.isExact -> neighbor.text
+        else -> readTapLineCrop(context, screenshot, neighbor, cache)
+    }
+
+    if (line.isExact) {
+        if (line.text.isBlank()) return@withContext LookupResult(line.text, emptyList())
+        val prevReading = readNeighbor(prevLine)
+        val nextReading = readNeighbor(nextLine)
+        return@withContext exactTapLookupResult(
+            line = line,
+            x = x,
+            y = y,
+            lookup = lookup,
+            nextLine = nextLine,
+            nextReading = nextReading,
+            prevLine = prevLine,
+            prevReading = prevReading
+        )
+    }
+
+    val reading = readTapLineCrop(context, screenshot, line, cache)
+    val hasReading = acceptedReading(reading) != null
+    val prevReading = if (hasReading) readNeighbor(prevLine) else null
+    val nextReading = if (hasReading) readNeighbor(nextLine) else null
+    tapLookupResult(
+        line = line,
+        reading = reading,
+        x = x,
+        y = y,
+        lookup = lookup,
+        nextLine = nextLine,
+        nextReading = nextReading,
+        prevLine = prevLine,
+        prevReading = prevReading
+    )
+}
+
+private suspend fun readTapLineCrop(
+    context: Context,
+    screenshot: Bitmap,
+    line: ScreenLine,
+    cache: ExactCropOcrCache
+): String? {
     // Pad before cutting: preprocessing cannot restore pixels outside an already-cut bitmap.
     val bounds = line.detectorBounds
     val pad = maxOf(2, ((if (line.vertical) bounds.width else bounds.height) * 0.1f).toInt())
-    val box = clampedBox(screenshot, Box(bounds.left - pad, bounds.top - pad,
-        bounds.right + pad, bounds.bottom + pad))
+    val box = clampedBox(
+        screenshot,
+        Box(bounds.left - pad, bounds.top - pad, bounds.right + pad, bounds.bottom + pad)
+    )
     val crop = Bitmap.createBitmap(screenshot, box.left, box.top, box.width, box.height)
-    val reading = readExactCrop(context, crop, box, cache)
-    tapLookupResult(line, reading, x, y,
-        if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) })
+    return try {
+        readExactCrop(context, crop, box, cache)
+    } finally {
+        if (crop !== screenshot) crop.recycle()
+    }
 }
 
-/** Uses only recognized text; the index supplies geometry for ordering, never dictionary words. */
+/**
+ * The tap answer for an exact (accessibility) line (and optional wrapped continuation line): its
+ * text as the app gave it, scanned whole and ranked nearest the tap. Unlike [tapLookupResult]
+ * nothing is repaired — there is no reading to repair, the text is the source.
+ */
+internal fun exactTapLookupResult(
+    line: ScreenLine,
+    x: Int,
+    y: Int,
+    lookup: (String) -> List<DictEntry>,
+    maxWords: Int = 24,
+    nextLine: ScreenLine? = null,
+    nextReading: String? = null,
+    prevLine: ScreenLine? = null,
+    prevReading: String? = null
+): LookupResult {
+    val text = line.text
+    if (text.isBlank() || maxWords <= 0) return LookupResult(text, emptyList())
+    val cachedLookup = memoizedLookup(lookup)
+    val resolvedPrev = resolveContinuationLine(prevLine, prevReading, cachedLookup)
+    val resolvedNext = resolveContinuationLine(nextLine, nextReading, cachedLookup)
+    return scanTapLines(
+        line = line,
+        text = text,
+        nextLine = resolvedNext?.first,
+        nextText = resolvedNext?.second,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        maxWords = maxWords,
+        prevLine = resolvedPrev?.first,
+        prevText = resolvedPrev?.second
+    )
+}
+
 internal fun tapLookupResult(
     line: ScreenLine,
     reading: String?,
@@ -218,16 +383,45 @@ internal fun tapLookupResult(
     y: Int,
     lookup: (String) -> List<DictEntry>,
     maxWords: Int = 24,
-    error: String = UNREADABLE_READING
+    error: String = UNREADABLE_READING,
+    nextLine: ScreenLine? = null,
+    nextReading: String? = null,
+    prevLine: ScreenLine? = null,
+    prevReading: String? = null
 ): LookupResult {
     val text = acceptedReading(reading) ?: return readingLookupResult(reading, lookup, error)
     val cachedLookup = memoizedLookup(lookup)
     val corrected = line.withText(OcrRepair.repair(text, cachedLookup))
     if (maxWords <= 0) return LookupResult(corrected.text, emptyList())
-    val words = WordScanner.scan(corrected.text, cachedLookup,
-        maxWords = maxOf(1, corrected.text.length)).map { it.copy(context = corrected.text) }
-    return LookupResult(corrected.text, rankWordsByTapDistance(words, corrected, x, y)
-        .distinctBy { it.surface }.take(maxWords))
+    val resolvedPrev = resolveContinuationLine(prevLine, prevReading, cachedLookup)
+    val resolvedNext = resolveContinuationLine(nextLine, nextReading, cachedLookup)
+    return scanTapLines(
+        line = corrected,
+        text = corrected.text,
+        nextLine = resolvedNext?.first,
+        nextText = resolvedNext?.second,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        maxWords = maxWords,
+        prevLine = resolvedPrev?.first,
+        prevText = resolvedPrev?.second
+    )
+}
+
+private fun resolveContinuationLine(
+    neighbor: ScreenLine?,
+    reading: String?,
+    cachedLookup: (String) -> List<DictEntry>
+): Pair<ScreenLine, String>? {
+    if (neighbor == null) return null
+    if (neighbor.isExact) {
+        val text = neighbor.text.takeIf { it.isNotBlank() } ?: return null
+        return neighbor to text
+    }
+    val accepted = acceptedReading(reading) ?: return null
+    val corrected = neighbor.withText(OcrRepair.repair(accepted, cachedLookup))
+    return corrected to corrected.text
 }
 
 internal fun mergePrimary(primary: LookupResult, supplement: LookupResult, maxWords: Int = 24): LookupResult =

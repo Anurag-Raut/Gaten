@@ -32,8 +32,20 @@ import type {
   WaniKaniSubject,
 } from "../../native/GatenWaniKani";
 import {Button, Icon, IconButton} from "../components";
-import {ReferenceBody, ReferenceSection, ReferenceTile, ReferenceValue} from "../reference/ReferenceText";
+import {
+  FIRST_SECTION_GAP,
+  ReferenceBody,
+  ReferenceSection,
+  ReferenceTile,
+  ReferenceTileGroup,
+  ReferenceValue,
+} from "../reference/ReferenceText";
+import {ReferenceMeanings} from "../reference/ReferenceMeanings";
+import {ReferenceNotice} from "../reference/ReferenceNotice";
 import {useTheme} from "../theme";
+import {ProgressPips} from "./LookupProgressMark";
+import {filledPips, lookupRequests, requestKey, statusLine} from "./lookupProgressModel";
+import {useLookupProgress} from "./useLookupProgress";
 import {
   CONTENT_COLUMN,
   contentInsetFor,
@@ -203,7 +215,7 @@ export function WaniKaniPanel({
     >
       {lookup === null && unreachable === null && <Skeleton compact={compact} flat={flat} />}
       {unreachable !== null && (
-        <PanelNotice
+        <ReferenceNotice
           message={`Could not load this page from WaniKani: ${unreachable}.`}
           action={{
             label: "Retry",
@@ -213,6 +225,9 @@ export function WaniKaniPanel({
       )}
       {lookup?.status === "available" && (
         <AvailableContent
+          // Keyed by target so another page starts with its lists collapsed.
+          key={targetKey}
+          flat={flat}
           kanji={lookup.subject.kind === "kanji" ? lookup.subject : null}
           radical={lookup.subject.kind === "radical" ? lookup.subject : null}
           stale={lookup.stale}
@@ -223,7 +238,7 @@ export function WaniKaniPanel({
         />
       )}
       {lookup?.status === "noEntry" && (
-        <PanelNotice
+        <ReferenceNotice
           message={
             target.kind === "kanji"
               ? `WaniKani has no entry for ${target.character}.`
@@ -232,7 +247,7 @@ export function WaniKaniPanel({
         />
       )}
       {lookup?.status === "restricted" && (
-        <PanelNotice
+        <ReferenceNotice
           message={
             target.kind === "kanji"
               ? `${target.character} is above the levels your WaniKani account includes.`
@@ -241,13 +256,13 @@ export function WaniKaniPanel({
         />
       )}
       {lookup?.status === "needsToken" && (
-        <PanelNotice
+        <ReferenceNotice
           message="Connect WaniKani to see kanji and radical pages here."
           action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
         />
       )}
       {lookup?.status === "authRejected" && (
-        <PanelNotice
+        <ReferenceNotice
           message="WaniKani rejected the saved token. Connect WaniKani again to keep seeing kanji and radical pages here."
           action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
         />
@@ -334,6 +349,32 @@ export function WaniKaniPanel({
   );
 }
 
+/**
+ * One line under a kanji page's heading saying where the kanji stands on the connected account, from
+ * the device's local copy: the pips, the group in words, and - only when that copy is more than a day
+ * old - when it is from. Nothing for a kanji the account does not track, or with the setting off.
+ */
+function KanjiStatusLine({character}: {character: string}) {
+  const {colors} = useTheme();
+  const requests = useMemo(() => lookupRequests(null, [character]), [character]);
+  const progress = useLookupProgress(requests);
+  const item = progress.items.get(requestKey({kind: "kanji", text: character}));
+  const line = item ? statusLine(item.progress, progress.syncedAt, Date.now()) : null;
+  if (item == null || line == null) {
+    return null;
+  }
+  return (
+    <View
+      accessible
+      accessibilityLabel={line}
+      style={{flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12}}
+    >
+      <ProgressPips progress={item.progress} size={7} gap={4} />
+      <Text style={[typeScale.labelSmall, {color: colors.onSurfaceVariant, flexShrink: 1}]}>{line}</Text>
+    </View>
+  );
+}
+
 function AvailableContent({
   kanji,
   radical,
@@ -342,6 +383,7 @@ function AvailableContent({
   onRadical,
   onRefresh,
   embedded,
+  flat,
 }: {
   kanji: KanjiSubject | null;
   radical: RadicalSubject | null;
@@ -352,6 +394,8 @@ function AvailableContent({
   onRefresh: () => void;
   /** The Anki answer's inline page: no heading row, so its page actions sit at the foot. */
   embedded: boolean;
+  /** The component pills drop their fill on a surface the host already paints. */
+  flat: boolean;
 }) {
   const {colors, dark} = useTheme();
   const subject: KanjiSubject | RadicalSubject | null = kanji ?? radical;
@@ -362,6 +406,7 @@ function AvailableContent({
 
   return (
     <View style={CONTENT_COLUMN}>
+      {kanji != null && <KanjiStatusLine character={kanji.character} />}
       {/* A radical's drawing is the page's anchor, so it leads the page on its own — no panel behind
           it and no rule under it; the meaning is the first section, the way every other page states
           one. */}
@@ -375,8 +420,8 @@ function AvailableContent({
         </View>
       )}
       {subject != null && (
-        <ReferenceSection title="Meaning">
-          <ReferenceValue>{[primaryMeaning, ...alternates].join(", ")}</ReferenceValue>
+        <ReferenceSection title="Meaning" topGap={FIRST_SECTION_GAP}>
+          <ReferenceMeanings meanings={[primaryMeaning, ...alternates]} />
           {meaningMnemonic.trim() !== "" && (
             <ReferenceBody selectable>{meaningMnemonic}</ReferenceBody>
           )}
@@ -423,7 +468,7 @@ function AvailableContent({
       )}
       {kanji != null && kanji.components.length > 0 && onRadical != null && (
         <ReferenceSection title="Radical composition">
-          <View style={styles.componentList}>
+          <ReferenceTileGroup>
             {kanji.components.map((component) => {
               const label = component.character ?? component.name ?? "…";
               return (
@@ -431,12 +476,13 @@ function AvailableContent({
                   key={component.id}
                   glyph={component.character}
                   name={component.name ?? (component.character == null ? "…" : null)}
+                  flat={flat}
                   onPress={() => onRadical(component.id)}
                   accessibilityLabel={`WaniKani details for the radical ${label}`}
                 />
               );
             })}
-          </View>
+          </ReferenceTileGroup>
         </ReferenceSection>
       )}
       {(cacheFailure !== undefined || stale) && (
@@ -507,32 +553,6 @@ function RadicalImage({
   );
 }
 
-/**
- * A state with no page to show: what happened, and — when something can be done about it — the one
- * action that can. A plain line of prose with the action under it, the way the rest of the app
- * states a state that needs something from the reader: no card and no badge, because none of it is
- * content from WaniKani and it must not read as a panel inside the page.
- */
-function PanelNotice({
-  message,
-  action,
-}: {
-  message: string;
-  action?: {label: string; onPress: () => void};
-}) {
-  const {colors} = useTheme();
-  return (
-    <View style={styles.notice}>
-      <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>{message}</Text>
-      {action != null && (
-        <View style={styles.noticeAction}>
-          <Button variant="outlined" label={action.label} onPress={action.onPress} />
-        </View>
-      )}
-    </View>
-  );
-}
-
 /** A label-sized block, in the same rhythm a real caption keeps: more gap above it than below. */
 function SkeletonLabel({compact, flat}: {compact: boolean; flat?: boolean}) {
   const {colors} = useTheme();
@@ -581,7 +601,7 @@ function Skeleton({compact, flat}: {compact: boolean; flat?: boolean}) {
   const {colors} = useTheme();
   return (
     <View
-      accessibilityLabel="Looking up WaniKani…"
+      accessibilityLabel="Looking up WaniKani"
       style={CONTENT_COLUMN}
     >
       <View style={styles.sectionBlock}>
@@ -610,9 +630,9 @@ function Skeleton({compact, flat}: {compact: boolean; flat?: boolean}) {
           {[0, 1, 2, 3].map((chip) => (
             <View
               key={chip}
+              // A pill's outline keeps its corners on a flat surface too, so its placeholder does.
               style={[
                 styles.skeletonBlock,
-                flat && styles.skeletonBlockFlat,
                 styles.skeletonChip,
                 {backgroundColor: colors.surfaceVariant},
               ]}
@@ -653,8 +673,6 @@ const styles = StyleSheet.create({
   // A reading keeps its two kinds apart when both exist: a small caption, its value, then the next.
   readingCaption: {marginBottom: spacing.xs},
   readingGroup: {marginTop: spacing.m},
-  // The radical breakdown is a vertical list of tiles, the way the lesson draws a composition.
-  componentList: {gap: spacing.s},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {
     paddingVertical: spacing.s,
@@ -662,9 +680,6 @@ const styles = StyleSheet.create({
   },
   sectionGap: {marginTop: spacing.l},
   notes: {gap: spacing.s, marginTop: spacing.s},
-  // A state with no page: one flat line of prose and, when there is one, the action under it.
-  notice: {...CONTENT_COLUMN, marginTop: spacing.s, marginBottom: spacing.l},
-  noticeAction: {marginTop: spacing.m, alignSelf: "flex-start"},
   // Flat, a loading block is a square bar: on a page that paints its own surface, rounding is what
   // would read as a card inside it.
   skeletonBlock: {borderRadius: shape.small},
@@ -673,6 +688,6 @@ const styles = StyleSheet.create({
   skeletonLine: {height: 14},
   skeletonLineGap: {marginTop: spacing.xs},
   skeletonTail: {width: 160, height: 14},
-  skeletonChip: {width: 28, height: 28},
-  skeletonChips: {flexDirection: "row", gap: spacing.s},
+  skeletonChip: {width: 88, height: 48},
+  skeletonChips: {flexDirection: "row", flexWrap: "wrap", gap: spacing.s},
 });

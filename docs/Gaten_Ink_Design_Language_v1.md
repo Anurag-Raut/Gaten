@@ -11,7 +11,7 @@ links.
 | Area | Rule |
 | --- | --- |
 | Visual language | Quiet, mostly monochrome pages; flat rows, whitespace and 1 dp separators establish hierarchy. |
-| Home | Gaten wordmark → search → Daily streak → Anki and WaniKani rows → Recently looked up. The service rows are the study actions; there is no separate Start studying button. |
+| Home | Gaten wordmark → search → Daily streak → Anki and WaniKani rows → Looked up often. The service rows are the study actions; there is no separate Start studying button. |
 | Study hubs | Anki and WaniKani share one flat row grammar: a 48 dp art or icon holder, a title with sublines, one trailing count lane or an accent check, and a chevron only on an actionable row. Each hub carries a flat **Today** block above its destinations. |
 | Review and lessons | Anki review renders the note's template; WaniKani review and lessons share one field, feedback and pinned footer. Meaning is teal and Reading is violet in both, independent of the reader's accent. |
 | Analytics | One page, no source switcher: Anki → WaniKani → Study activity → Accuracy → Level progress, with no cards at all — hairline-separated sections, paired figures split by a single vertical rule, unboxed charts. |
@@ -164,11 +164,12 @@ details and the lookup sheet alike. The colours are the theme's own roles, not n
 | Kind of text | Role | Colour |
 | --- | --- | --- |
 | Headword (word being studied: Anki answer, Word details, lookup sheet) | `displayMedium` 40 / 48 | onSurface |
-| Kanji glyph in chip / tile / panel heading | `displaySmall` 34 / 44 (+ `KANJI_LETTERING`) | onSurface |
+| Kanji glyph in a pill (`ReferenceTile`) | `valueLarge` 20 / 28 (+ `KANJI_LETTERING`) | onSurface (onPrimaryContainer when selected) |
+| Kanji panel heading | `displaySmall` 34 / 44 (+ `KANJI_LETTERING`) | onSurface |
 | Lesson/review hero (single kanji) / (word) | `glyphHero` 64 / 80 / `displayMedium` 40 / 48 | onSurface |
 | Kana reading line under a headword | `readingLine` 17 / 24 | onSurfaceVariant |
 | Metadata line (Common, part of speech summary) | `bodyMedium` | onSurfaceVariant, POS word in `colors.primary` |
-| Field caption (Meaning, Reading, Meanings, Part of speech, Keyword, Heisig’s story, Radical composition…) | `labelMedium` 12 / 18 600 | onSurfaceVariant |
+| Field caption (Meaning, Reading, Meanings for several senses, Part of speech, Keyword, Heisig’s story, Radical composition…) | `labelMedium` 12 / 18 600 | onSurfaceVariant |
 | Primary value (the meaning / the reading / the keyword) | `valueLarge` 20 / 28 600 | `colors.accent` (the reader's accent, never a fixed colour) |
 | Secondary senses, mnemonics, story text | `bodyMedium` | onSurfaceVariant for mnemonics/story; onSurface for 2nd+ dictionary senses |
 | Example sentence JA / EN | `bodyMedium` / `bodySmall` | onSurface / onSurfaceVariant |
@@ -178,6 +179,24 @@ details and the lookup sheet alike. The colours are the theme's own roles, not n
 | Small print | `micro` | onSurfaceVariant |
 
 The Meaning of anything is always a caption plus the accent-coloured `valueLarge`.
+
+### Shared reference components
+
+One concept has one component, in `src/rn/ui/reference/`, on every surface that shows it:
+
+| Concept | Component |
+| --- | --- |
+| Dictionary word senses and part of speech (Word details, lookup sheet, Anki vocabulary answer) | `MeaningSection` (`ReferenceSenses`): numbered senses, a lead with its synonyms as bullet rows; above 4 senses it shows 3 |
+| WaniKani subject meanings (panel, lesson, review details) | `ReferenceMeanings`: lead plus bulleted alternatives; above 5 alternatives it shows 5 |
+| Bullet rows, dimmed bracketed notes, readings | `ReferenceBulletList` / `ReferenceBulletRow`, `GlossText`, `ReferenceReading` |
+| Opening the rest of a long list | `ReferenceExpandToggle`: `Show N more` / `Show fewer`, 48 dp, 16 dp chevron, `onSurface` |
+| Kanji of a word | `KanjiPillList` (pill, meaning, WaniKani progress pips) |
+| Pills and their wrapping row | `ReferenceTile`, `ReferenceTileGroup` |
+| Example sentences and their loading / empty / failed states | `ReferenceExampleList`, `ExampleSentencesBody`, `useExampleSentences` |
+| Captioned section, state with no page | `ReferenceSection` (optional trailing count), `ReferenceNotice` |
+
+A page's first captioned section uses `FIRST_SECTION_GAP` (8 dp); later ones keep 24 dp. Section
+boundaries on Word details and the lookup sheet are 1 dp `outlineVariant` rules with 16 dp padding.
 
 The roles are the only place a size or a weight is written as a number, and
 `tests/typography-guard.test.cjs` enforces it: the test walks `src/rn/ui/**/*.ts(x)` and fails on any
@@ -251,7 +270,7 @@ The centered shadow is part of the navigation treatment, not a reusable card sha
 
 ### 5.1 Composition and search
 
-Resting order: **Gaten → search → Daily streak → Anki → WaniKani → Recently looked up**.
+Resting order: **Gaten → search → Daily streak → Anki → WaniKani → Looked up often**.
 There is no separate filled study CTA and no optional split-card variant in the current baseline.
 
 The header has 12 dp top/bottom padding; the brand adds 11 dp above and 20 dp below.
@@ -265,8 +284,8 @@ at rest and accent-colored on focus. Focus starts through the reader's action.
 
 Focusing search switches Home into search mode: hide the brand/dashboard and bottom bar,
 retain the search field, and show a 48 dp circular outlined Cancel control.
-When the query is empty, show recent search terms or the supplied example chips and sparse
-search artwork. Typed results replace the prompt. Loading, unsupported input, failure and
+When the query is empty, show the recently looked up rows (§5.5), or sparse search artwork when
+there are none. Typed results replace the prompt. Loading, unsupported input, failure and
 no matches have their own explanatory states.
 
 Cancel or Android Back exits search mode, clears the query and restores the dashboard.
@@ -324,26 +343,57 @@ The trailing lane is capped at 132 dp normally. When `width / fontScale < 270`, 
 the outcome below the title area, still aligned to the trailing edge with its chevron.
 This is a responsive row, not a two-column tile layout.
 
-### 5.4 Recently looked up
+### 5.4 Looked up often
 
-Start this section 34 dp after the services. Use the 17 / 22 heading and show the first
-three recent entries. More entries expose **See all**, then **Show less**, with an accessible
-expanded state. Recent lookups are opened entries; search-mode recent terms are a separate list.
+Start this section 34 dp after the services. Use the 17 / 22 heading. It lists up to five words the
+reader looked up at least twice in the last 30 days (two lookups within 30 minutes count once), most
+often first, then most recent, leaving out words already in Anki. Only real lookups count: the lookup
+sheet showing a word, or a word opened from search results. Reopening a word from this list or from
+the recently-looked-up list does not.
 
-Rows have a 58 dp minimum height, 12 dp horizontal and 4 dp vertical padding, a headword/reading
-block and a trailing gloss, with 1 dp separators between entries. At normal scale the gloss occupies
-at most 34 % of the row, right-aligned on the row's content bottom edge, and clamps to two lines
-(`numberOfLines={2}`). Above 1.2 font scale it moves below the word, left-aligned at full width, and
-still clamps to two lines. A clamped gloss draws its tail ellipsis as three baseline periods — swapped
-in from the platform's `…` once layout reports the cut — and keeps the full gloss as its
-accessibility label.
+Rows are the shared lookup row (`LookupWordRow`, also used by the search screen's recent list): a 58 dp
+minimum height, 12 dp horizontal and 4 dp vertical padding, a headword/reading block and a trailing
+gloss, with 1 dp separators between entries. At normal scale the gloss occupies at most 34 % of the
+row, right-aligned, and clamps to two lines (`numberOfLines={2}`). Above 1.2 font scale it moves below
+the word, left-aligned at full width, and still clamps to two lines. A clamped gloss draws its tail
+ellipsis as three baseline periods — swapped in from the platform's `…` once layout reports the cut —
+and keeps the full gloss as its accessibility label.
 
-The current empty state is a centered, theme-aware **history tray and clock** SVG,
-up to 340 × 148 dp, followed by **No recent searches found**. Keep this approved exception sparse;
-do not substitute a mascot or colored feature panel.
+Home's rows end in the count in the accent (`4×`, tabular figures) and, when AnkiDroid is connected, a
+32 dp `+` disc in `accentSubtle` with an accent glyph inside a 44 dp target. It adds the word to the
+configured deck through the same export store as Word details, shows a spinner, then a check; a
+failure shows the error glyph (tap to retry) and one error line under the row. Without AnkiDroid the
+list is unfiltered and has no add buttons.
 
-Loading and failure use compact icon/copy rows; failure provides Try again.
-Existing entries remain visible if only their refresh fails.
+The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
+up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five
+strokes are `iconSecondary` outlines at 0.6 opacity with round caps, the first one a faint accent so
+the tally reads as just starting. Keep this approved exception sparse; do not substitute a mascot or
+colored feature panel.
+
+Loading shows the same tray with the accent spinner in place of the tally and **Loading words looked
+up often** beneath it, so the section keeps its place until the words land. Failure shows the tray
+with a warning mark, **Words looked up often could not be loaded**, and Try again. Existing entries
+remain visible if only their refresh fails.
+
+### 5.5 Recently looked up (search screen)
+
+The empty search prompt — Home's search and the lookup sheet's full-screen search — is only the most
+recently opened entries as shared lookup rows: no heading, no past queries and no example chips. The
+latest five show; with more, an accent **Show more** text button (`labelMedium`, 48 dp tall) under
+the last row reveals the rest, up to twelve, and becomes **Show less**. Each opening of the search
+screen starts collapsed. A row reopens the entry without counting it as a lookup. Until a word has
+been opened, the search artwork and its caption stand in.
+
+### 5.6 Lookup count chip
+
+From a word's second lookup in 30 days, the lookup sheet and Word details draw one neutral chip, 10 dp
+under the headword's meta line: a left-aligned pill sized to its content, filled with `surfaceContainerHighest`,
+with no border (padding 5 dp vertical, 8 dp on the tally side and 10 dp on the text side, 6 dp gap).
+It holds a 13 dp 正 tally (five strokes in a 20 × 20 box, 2.2 stroke, round caps; the first
+min(count, 5) strokes in the accent, the rest in `fine`) and **4 lookups · 30 days** in `onSurface`
+(`labelMedium`, 12 sp / 600). The tally is the only accent in the chip. A screen reader hears
+"Looked up 4 times in the last 30 days". The count includes the lookup being shown.
 
 ## 6. Analytics
 
@@ -564,11 +614,14 @@ A figure the source did not answer is an em dash with a reason, never a zero.
 ### 9.1 Anki review
 
 An Anki question renders the note's own template and deck context. Revealing changes the step title to
-**Answer** and presents the known Gaten fields in a scalable **40 / 48 dp** expression, then 17 / 24 dp
-reading and meaning; other and imported templates keep Anki's HTML renderer. Example sentences sit
+**Answer** and presents the known Gaten fields in a scalable **40 / 48 dp** expression, then the 17 / 24 dp
+reading (omitted when it is empty or repeats the expression) and the same meaning and part-of-speech
+sections Word details draws; other and imported templates keep Anki's HTML renderer. Example sentences sit
 behind a **56 dp** accessible disclosure row and are read from the bundled Tanaka Corpus — no network.
 Up to three are shown shortest-first; a word the corpus lacks falls back to the note's own `Sentence`
-field, then to a quiet no-examples line. The rating footer stays pinned above the native system insets,
+field, then to a quiet no-examples line, and a failed read says so. Below them the word's kanji are
+pills under the selected reference's name; a word without kanji, or WaniKani without a stored token,
+has no such section. The rating footer stays pinned above the native system insets,
 and saving shows `Saving to AnkiDroid`.
 
 ### 9.2 WaniKani review and lessons
@@ -588,14 +641,23 @@ underline beneath it stays the accent.
 
 - **A wrong answer stops on its own card** behind **Continue**: it marks the answer incorrect in red
   and never reveals the correct one for the reader. **Show answer** is a disclosure that opens on the
-  part being asked (Reading for a reading prompt); **Primary meaning** is the hero and **Other
-  meanings** sit quiet under it, with mnemonic and context tabs. The reader can edit the held answer:
+  part being asked (Reading for a reading prompt), with Meaning, Reading and Context tabs: the
+  captioned meanings or readings with their mnemonic, and the example sentences. The reader can edit the held answer:
   **Done** / **Continue** rejudges changed, non-empty text in place, while unchanged or emptied text
   clears to re-arm the retry. The incorrect count and the same prompt are kept and nothing is
   submitted prematurely.
 - **A refused reading** (non-kana input) shows exactly **`Remove invalid characters`** in quiet
   `onSurfaceVariant` with the wrong-answer shake and buzz, judges and counts nothing, and clears the
   note on the next keystroke.
+- **A nudge** is a refusal with a reason, shown in the same quiet slot, with the same shake and buzz, counting
+  nothing: `That's the reading. Type the meaning.` (a reading on a meaning prompt), `We're looking for the
+  on'yomi` / `kun'yomi` (the other reading of a kanji), `Type the reading in kana.` (the kanji typed back),
+  `Type “nn” for ん before a vowel or y.` (こにゃ where こんや is wanted), and `That's the meaning. Type the
+  reading.` (English on a reading prompt). Reviews and lesson quizzes share these checks.
+- **Wrap up** is a quiet accent text control under the progress line. On, no new subject starts: subjects with a
+  part answered plus up to ten already queued are finished, then the normal summary; **Resume all** restores the
+  queue in order. Reviews per session (Settings, WaniKani: All or 10-100 in tens, per account) takes the first N
+  due subjects.
 - **Saving** is stated above the scrolling card, directly under the progress line, while
   `phase === submitting`: a `BusyRow` reading **`Saving to WaniKani`** stays on screen at any scroll
   position and above the keyboard — it is never in the footer. `BusyRow`'s ring is a custom 900 ms
@@ -610,8 +672,14 @@ underline beneath it stays the accent.
 
 A lesson flow teaches a batch of subjects one card at a time, then quizzes them. A teach card carries
 the kind and level, the character (or the radical drawing), the meanings and readings with their
-mnemonics, and up to two example sentences for vocabulary; Meaning and Reading keep their review
+mnemonics, and up to three example sentences for vocabulary; Meaning and Reading keep their review
 colours. The quiz reuses the review's field, placeholder, feedback and pinned footer exactly.
+
+A wrong quiz answer stops as a review's does — red held entry, **Show answer**, **Continue** (or Enter) —
+with the keyboard dismissed. Unlike a review it is read-only: there is no edit-and-recheck. The missed part
+comes back after two other prompts (at the end when fewer remain, at once when it is the only one); a passed
+part is never asked again. The count and progress line move only on passed prompts. In **Show answer** the
+Meaning tab also lists a kanji's radicals or a word's kanji as reference pills.
 
 A finished lesson is sent with **`PUT /assignments/<id>/start`**, never as a review, which WaniKani's
 reference forbids. Each subject is started the moment its quiz passes, so leaving mid-batch keeps what
@@ -772,11 +840,10 @@ the entry it belongs to, never a bar pinned to the panel's bottom.
 - **Word tabs** are transparent, 0 dp radius, selected = `primary` text +
   a **2 dp `primary` bottom rule** + a check in a reserved slot, unselected `onSurfaceVariant`. They
   live in the body scroller and are omitted when only one word can be selected.
-- **Entry**: headword `displaySmall` in **`onSurface`** (never accent — the word is content), reading
-  `titleMedium` `onSurfaceVariant`, metadata as plain text (`Common · {short POS}`), optional
-  `Also written:` / `From {}` lines in `bodySmall`, then a 1 dp rule and a **Meaning** caption with
-  numbered glosses in `bodyLarge` and **neutral** numbering, then the full part-of-speech line, then
-  the kanji strip as **bare `primary` glyph actions** (no tiles, borders or radii).
+- **Entry**: the Word details sections themselves — headword `displayMedium` in **`onSurface`** (never
+  accent — the word is content), `readingLine` reading, metadata as plain text (`Common · {short POS}`),
+  then the shared meaning and part-of-speech sections, **Other spellings**, the kanji as **flat
+  outlined pills** (transparent fill) and the example sentences, split by 1 dp rules and never boxed.
 - **Footer**: a tappable deck row with a change glyph plus one full-width **52 dp / 13 dp radius** accent action above the bottom
   inset, with 24 dp breathing room below the action and a 1 dp rule above the footer. Completion labels stay honest (`Added`, `Already in Anki`).
   The footer appears only while AnkiDroid is connected, and only an explicit activation ever writes to Anki.
@@ -797,8 +864,8 @@ the keyboard waits until expansion settles. Back reverses the transition to the 
 There is no visible **Dictionary query** heading; the field keeps its accessible name. The first
 query starts blank. Typing searches automatically after the same **250 ms** debounce as Home,
 including ordinary edits and IME composing text; the keyboard Search action searches immediately.
-The idle prompt offers the same example words or saved recent searches; tapping a chip searches
-immediately. Submit and opening a result remember the query, while typing alone does not.
+The idle prompt is Home’s (§5.5): recently looked up rows or, before there are any, the search
+artwork and caption. Submit and opening a result remember the query, while typing alone does not.
 Japanese and romaji are both accepted, and the existing offline `DictionarySearch` helper and the
 already-open repository are used verbatim. Result cards and the prefix section follow Home’s
 search layout, preserving that helper’s bounded order and exposing their exact,

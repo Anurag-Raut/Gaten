@@ -5,9 +5,11 @@
  */
 
 import React from "react";
+import {View} from "react-native";
 import Svg, {Circle, Ellipse, G, Path, Rect, SvgXml} from "react-native-svg";
 import {useTheme} from "../theme";
 import {homeSvgXml} from "./HomeSvgAssets";
+import {BusySpinner} from "../review/review-ui";
 
 type ArtworkSize = {width?: number; height?: number; dark?: boolean};
 type MarkProps = {size?: number; dark?: boolean};
@@ -157,8 +159,12 @@ export function NoStreakArtwork({width = 110, height = 105, dark = false}: Artwo
   return <Artwork name="sprout_no_streak" width={width} height={height} dark={dark} />;
 }
 
-/** An open, empty history tray; neutral outlines carry the shape and accent stays in small details. */
-export function EmptyRecentArtwork() {
+/**
+ * The open history tray shared by the empty, loading and error states; `mark` sits above it. The
+ * `backdrop` disc is for a mark that rings it: an open one would leave the disc's notch showing in
+ * the tray's top edge.
+ */
+function RecentTray({mark, backdrop = true}: {mark: React.ReactNode; backdrop?: boolean}) {
   const {colors} = useTheme();
   return (
     <Svg width="100%" height={148} viewBox="0 0 340 148" fill="none" style={{maxWidth: 340}}>
@@ -170,16 +176,64 @@ export function EmptyRecentArtwork() {
         <Path d="M158 111h24" strokeOpacity={0.25} />
       </G>
 
-      <Circle cx={170} cy={36} r={22} fill={colors.surface} />
-      <G stroke={colors.iconSecondary} strokeOpacity={0.6} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-        <Path d="M151 34a19 19 0 1 1 5 15" />
-        <Path d="M150 25v10h10M170 25v12l8 5" />
-      </G>
-      <Circle cx={170} cy={36} r={14} fill={colors.accent} fillOpacity={0.03} />
-      <Path d="M153 38v5M170 7V2M187 38v5" stroke={colors.iconSecondary} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap="round" />
+      {backdrop ? <Circle cx={170} cy={36} r={22} fill={colors.surface} /> : null}
+      {mark}
       <Circle cx={98} cy={62} r={4} fill={colors.accent} fillOpacity={0.08} />
       <Circle cx={243} cy={96} r={2.5} fill={colors.iconSecondary} fillOpacity={0.18} />
       <Path d="M238 45h10M243 40v10" stroke={colors.accent} strokeOpacity={0.08} strokeWidth={1.7} strokeLinecap="round" />
     </Svg>
+  );
+}
+
+/**
+ * An open, empty tray under a 正 tally: nothing counted yet. Neutral outlines carry the shape; only
+ * the first stroke takes a faint accent, a tally just starting. The strokes are the lookup chip's
+ * 20 × 20 正 drawn at twice the size from (150, 14).
+ */
+export function EmptyFrequentArtwork() {
+  const {colors} = useTheme();
+  return (
+    <RecentTray
+      backdrop={false}
+      mark={
+        <>
+          <Circle cx={170} cy={34} r={14} fill={colors.accent} fillOpacity={0.03} />
+          <G strokeWidth={1.8} strokeLinecap="round">
+            <Path d="M156 20H184" stroke={colors.accent} strokeOpacity={0.45} />
+            <Path d="M170 20V48M170 34H180M160 32V48M154 48H186" stroke={colors.iconSecondary} strokeOpacity={0.6} />
+          </G>
+          <Path d="M170 7V2" stroke={colors.iconSecondary} strokeOpacity={0.12} strokeWidth={1.5} strokeLinecap="round" />
+        </>
+      }
+    />
+  );
+}
+
+/** The same tray with a warning mark where the history clock sat: "could not be loaded". */
+export function RecentErrorArtwork() {
+  const {colors} = useTheme();
+  return (
+    <RecentTray
+      mark={
+        <>
+          <Circle cx={170} cy={36} r={19} stroke={colors.error} strokeOpacity={0.7} strokeWidth={1.8} />
+          <Circle cx={170} cy={36} r={14} fill={colors.error} fillOpacity={0.05} />
+          <Path d="M170 26v13" stroke={colors.error} strokeOpacity={0.8} strokeWidth={2.2} strokeLinecap="round" />
+          <Circle cx={170} cy={45} r={1.6} fill={colors.error} fillOpacity={0.8} />
+        </>
+      }
+    />
+  );
+}
+
+/** The same tray with the shared spinner turning in the circle where the history clock sat. */
+export function RecentLoadingArtwork() {
+  return (
+    <View style={{width: "100%", maxWidth: 340, height: 148, alignItems: "center"}}>
+      <RecentTray mark={null} />
+      <View style={{position: "absolute", top: 36 - 11, width: 22, height: 22}}>
+        <BusySpinner size={22} />
+      </View>
+    </View>
   );
 }

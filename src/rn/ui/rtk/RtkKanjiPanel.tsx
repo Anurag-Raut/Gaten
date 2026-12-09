@@ -20,10 +20,12 @@ import React, {useEffect, useState} from "react";
 import {Linking, ScrollView, StyleSheet, Text, View, useWindowDimensions} from "react-native";
 import * as GatenRtk from "../../native/GatenRtk";
 import type {RtkLookupResult, RtkMnemonic} from "../../native/GatenRtk";
-import {Collapsible, DisclosureChevron} from "../Collapsible";
+import {Collapsible} from "../Collapsible";
 import {IconButton} from "../components";
-import {ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
-import {PressableScale} from "../PressableScale";
+import {ReferenceExpandToggle} from "../reference/ReferenceExpandToggle";
+import {ReferenceNotice} from "../reference/ReferenceNotice";
+import {FIRST_SECTION_GAP, ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
+import {capitaliseGloss} from "../search/meaningList";
 import {useTheme} from "../theme";
 import {
   CONTENT_COLUMN,
@@ -107,10 +109,10 @@ export function RtkKanjiPanel({
     >
       {current == null && <RtkSkeleton flat={flat} />}
       {current?.failed === true && (
-        <Notice message="Could not read the Remembering the Kanji data on this device." />
+        <ReferenceNotice message="Could not read the Remembering the Kanji data on this device." />
       )}
       {current?.result?.status === "notAvailable" && (
-        <Notice message="Not available in Remembering the Kanji." />
+        <ReferenceNotice message="Not available in Remembering the Kanji." />
       )}
       {current?.result?.status === "available" && (
         // Keyed by character so a kanji opened over another starts with its stories collapsed.
@@ -185,17 +187,14 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
           Remembering the Kanji
         </Text>
       )}
-      <ReferenceSection title="Keyword">
-        <ReferenceValue>{entry.keyword}</ReferenceValue>
+      <ReferenceSection title="Keyword" topGap={FIRST_SECTION_GAP}>
+        <ReferenceValue>{capitaliseGloss(entry.keyword)}</ReferenceValue>
       </ReferenceSection>
       {entry.story !== "" && (
         <ReferenceSection title="Heisig’s story">
           <EmphasizedText
             text={entry.story}
-            style={[
-              typeScale.bodyMedium,
-              {color: colors.onSurfaceVariant, marginTop: spacing.m},
-            ]}
+            style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}
           />
         </ReferenceSection>
       )}
@@ -203,10 +202,7 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
         <ReferenceSection title="Primitive">
           <EmphasizedText
             text={primitive}
-            style={[
-              typeScale.bodyMedium,
-              {color: colors.onSurfaceVariant, marginTop: spacing.m},
-            ]}
+            style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}
           />
         </ReferenceSection>
       )}
@@ -215,25 +211,6 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
           <MnemonicStory mnemonic={first} />
           {others.length > 0 && (
             <>
-              <PressableScale
-                accessibilityRole="button"
-                accessibilityLabel={
-                  expanded ? "Hide other stories" : `View other stories (${others.length})`
-                }
-                accessibilityState={{expanded}}
-                onPress={() => setExpanded((value) => !value)}
-                style={styles.disclosureRow}
-              >
-                <Text
-                  style={[
-                    typeScale.labelLarge,
-                    {color: colors.accent, flex: 1},
-                  ]}
-                >
-                  {expanded ? "Hide other stories" : "View other stories"}
-                </Text>
-                <DisclosureChevron expanded={expanded} color={colors.accent} size={14} />
-              </PressableScale>
               <Collapsible expanded={expanded}>
                 <View style={styles.otherStories}>
                   {others.map((mnemonic) => (
@@ -241,6 +218,12 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
                   ))}
                 </View>
               </Collapsible>
+              <ReferenceExpandToggle
+                expanded={expanded}
+                hidden={others.length}
+                noun={["story", "stories"]}
+                onPress={() => setExpanded((value) => !value)}
+              />
             </>
           )}
         </ReferenceSection>
@@ -278,21 +261,11 @@ function MnemonicStory({mnemonic}: {mnemonic: RtkMnemonic}) {
   );
 }
 
-/** A state with no page to show: what happened, and only that. */
-function Notice({message}: {message: string}) {
-  const {colors} = useTheme();
-  return (
-    <View style={styles.notice}>
-      <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>{message}</Text>
-    </View>
-  );
-}
-
 /** The page while its answer is read: the shape it will take, so it never blanks out. */
 function RtkSkeleton({flat}: {flat?: boolean}) {
   const {colors} = useTheme();
   return (
-    <View accessibilityLabel="Reading the Remembering the Kanji entry…">
+    <View accessibilityLabel="Reading the Remembering the Kanji entry">
       <View style={styles.sectionBlock}>
         <View
           style={[
@@ -373,17 +346,7 @@ const styles = StyleSheet.create({
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {paddingVertical: spacing.s, gap: spacing.xs},
   sectionGap: {marginTop: spacing.l},
-  disclosureRow: {
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.s,
-    marginTop: spacing.s,
-  },
-  otherStories: {gap: spacing.l, paddingTop: spacing.s},
-  // A state with no page: one flat line of prose, the same the WaniKani panel's notice is, so a
-  // card never sits inside the page it is not part of.
-  notice: {...CONTENT_COLUMN, marginTop: spacing.s, marginBottom: spacing.l},
+  otherStories: {gap: spacing.l, paddingTop: spacing.l},
   // Flat, a loading block is a square bar: rounding is what would read as a card on the sheet's own
   // surface.
   skeletonBlock: {borderRadius: shape.small},

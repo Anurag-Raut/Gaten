@@ -127,7 +127,9 @@ internal object WaniKaniJson {
         componentIds: List<Int> = listOf(440),
         contextSentences: List<Pair<String, String>> = listOf("一" to "one"),
         meaningMnemonic: String = "A single <radical>ground</radical> stroke.",
-        readingMnemonic: String = "It is read <reading>いち</reading>."
+        readingMnemonic: String = "It is read <reading>いち</reading>.",
+        /** The raw `pronunciation_audios` array; see [audio]. */
+        audiosJson: String = "[]"
     ): String = """
         {
           "id": $id,
@@ -145,6 +147,7 @@ internal object WaniKaniJson {
             "context_sentences": [${contextSentences.joinToString(", ") { """{"ja": "${it.first}", "en": "${it.second}"}""" }}],
             "slug": "$character",
             "document_url": "https://www.wanikani.com/vocabulary/%E4%B8%80",
+            "pronunciation_audios": $audiosJson,
             "component_subject_ids": [${componentIds.joinToString(", ")}]
           }
         }
@@ -187,23 +190,27 @@ internal object WaniKaniJson {
         subjectId: Int,
         subjectType: String,
         availableAt: String,
-        hidden: Boolean = false
+        hidden: Boolean = false,
+        /** A lesson that is waiting: unlocked, not started, no review time - as WaniKani sends one. */
+        lesson: Boolean = false,
+        srsStage: Int? = null,
+        updatedAt: String = "2017-09-05T23:38:10.348180Z"
     ): String = """
         {
           "id": $id,
           "object": "assignment",
           "url": "https://api.wanikani.com/v2/assignments/$id",
-          "data_updated_at": "2017-09-05T23:38:10.348180Z",
+          "data_updated_at": "$updatedAt",
           "data": {
             "created_at": "2017-09-05T23:38:10.251517Z",
             "subject_id": $subjectId,
             "subject_type": "$subjectType",
-            "srs_stage": 1,
+            "srs_stage": ${srsStage ?: if (lesson) 0 else 1},
             "unlocked_at": "2017-09-05T23:38:10.251517Z",
-            "started_at": "2017-09-05T23:38:10.251517Z",
+            "started_at": ${if (lesson) "null" else "\"2017-09-05T23:38:10.251517Z\""},
             "passed_at": null,
             "burned_at": null,
-            "available_at": "$availableAt",
+            "available_at": ${if (lesson) "null" else "\"$availableAt\""},
             "resurrected_at": null,
             "hidden": $hidden
           }
@@ -234,12 +241,34 @@ internal object WaniKaniJson {
         }
     """.trimIndent()
 
+    /** One entry of a vocabulary's `pronunciation_audios`, as the reference shows it. */
+    fun audio(
+        url: String,
+        contentType: String = "audio/mpeg",
+        gender: String = "female",
+        pronunciation: String = "いち"
+    ): String = """
+        {
+          "url": "$url",
+          "content_type": "$contentType",
+          "metadata": {
+            "gender": "$gender",
+            "source_id": 2711,
+            "pronunciation": "$pronunciation",
+            "voice_actor_id": 1,
+            "voice_actor_name": "Kyoko",
+            "voice_description": "Tokyo accent"
+          }
+        }
+    """.trimIndent()
+
     /** A `GET /user` resource. Only its `subscription` is read; the rest is the reference's example. */
     fun user(
         type: String = "recurring",
         maxLevelGranted: Int = 60,
         periodEndsAt: String? = "2018-12-11T13:32:19.485748Z",
-        active: Boolean = true
+        active: Boolean = true,
+        lessonsBatchSize: Int? = 10
     ): String {
         val period = periodEndsAt?.let { "\"$it\"" } ?: "null"
         return """
@@ -260,7 +289,7 @@ internal object WaniKaniJson {
                   "max_level_granted": $maxLevelGranted,
                   "period_ends_at": $period
                 },
-                "preferences": {"default_voice_actor_id": 1, "lessons_batch_size": 10}
+                "preferences": {"default_voice_actor_id": 1, "lessons_batch_size": ${lessonsBatchSize ?: "null"}}
               }
             }
         """.trimIndent()

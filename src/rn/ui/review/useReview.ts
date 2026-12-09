@@ -38,6 +38,7 @@ export const reviewActions = {
   lessonBack: () => reviewStore.lessonBack(),
   lessonEntry: (text: string) => reviewStore.lessonEntry(text),
   lessonCheck: () => reviewStore.lessonCheck(),
+  lessonContinue: () => reviewStore.lessonContinue(),
   lessonRetrySubmit: () => reviewStore.lessonRetrySubmit(),
   permissionDenied: () => reviewStore.permissionDenied(),
   startDeck: (deck: Parameters<typeof reviewStore.startDeck>[0]) =>
@@ -49,6 +50,7 @@ export const reviewActions = {
     session: Extract<ReviewStep, { kind: "session" }>,
     ease: number
   ) => reviewStore.grade(session, ease),
+  undo: () => reviewStore.undo(),
   toggleKanji: (character: string) => reviewStore.toggleKanji(character),
   toggleRadical: (id: number) => reviewStore.toggleRadical(id),
   closeDetails: () => reviewStore.closeDetails(),
@@ -56,6 +58,9 @@ export const reviewActions = {
   wkCheck: () => reviewStore.wkCheck(),
   wkContinue: () => reviewStore.wkContinue(),
   wkRetrySubmit: () => reviewStore.wkRetrySubmit(),
+  wkSendWaiting: () => reviewStore.wkSendWaiting(),
+  wkClearRejected: () => reviewStore.wkClearRejected(),
+  wkToggleWrapUp: () => reviewStore.wkToggleWrapUp(),
   retryWaniKani: () => reviewStore.retryWaniKani(),
   onPaused: () => reviewStore.onPaused(),
   onResumed: (requeue = true) => reviewStore.onResumed(requeue),
@@ -106,10 +111,11 @@ export function useReview(settingsDetour = false): ReviewState & {
   }, [state.step.kind]);
 
   // Back from another app, the card on screen may no longer be the one AnkiDroid would hand
-  // out, so the queue is re-read on resume; the time spent away is not answer time. The
-  // Activity owned those edges in Compose; AppState owns them here. Unmounting without the app
-  // ever pausing — leaving the page — takes the pause moment now, exactly like the Compose
-  // screen's onDispose did.
+  // out, so the queue is re-read on resume; the time spent away is not answer time. Leaving
+  // sends the held Anki ratings, so none waits on an app that may not come back. The Activity
+  // owned those edges in Compose; AppState owns them here. Unmounting without the app ever
+  // pausing — leaving the page — takes the pause moment now, exactly like the Compose screen's
+  // onDispose did.
   //
   // The one exception is a detour this flow opened (see `settingsDetour`): the reader is in the
   // browser fetching a WaniKani token, so the card cannot have gone stale, and they must come back

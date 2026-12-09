@@ -63,8 +63,30 @@ data class WaniKaniReviewItem(
     /** The subject's reading mnemonic, or empty when WaniKani gives none. */
     val readingMnemonic: String,
     /** Example sentences for a vocabulary subject; empty for the kinds WaniKani gives none. */
-    val contextSentences: List<WaniKaniContextSentence>
+    val contextSentences: List<WaniKaniContextSentence>,
+    /** The assignment this review belongs to: what a finished review is queued and sent for. 0 until paired. */
+    val assignmentId: Int = 0,
+    /** When the assignment came up, epoch milliseconds; 0 when unknown. Decides whether `created_at` may be sent. */
+    val availableAt: Long = 0L,
+    /**
+     * The `type` WaniKani gives the primary accepted reading (`onyomi`, `kunyomi`, `nanori`), or
+     * null when there is no reading or the payload names none. What a "we're looking for the
+     * on'yomi" nudge says the reader should have typed.
+     */
+    val readingType: String? = null,
+    /**
+     * The readings WaniKani lists for the subject but does **not** accept (`accepted_answer` false),
+     * folded to hiragana like [readings], each with its type. A reading answer that lands on one of
+     * these is a near miss worth a nudge - the kun'yomi of a kanji whose on'yomi is asked for - rather
+     * than a plain wrong answer. Never contains an accepted reading.
+     */
+    val otherReadings: List<WaniKaniReadingHint> = emptyList(),
+    /** The recordings WaniKani has for a vocabulary word that Gaten can play; empty for every other kind. */
+    val audios: List<WaniKaniAudio> = emptyList()
 )
+
+/** A listed reading WaniKani does not accept for a review, in hiragana, and what kind it is. */
+data class WaniKaniReadingHint(val reading: String, val type: String)
 
 /**
  * What asking for the review queue answered. The states a read can be in are the ones the reference
@@ -73,8 +95,15 @@ data class WaniKaniReviewItem(
  */
 sealed interface WaniKaniReviewQueue {
 
-    /** The subjects due now, in the order they became available. */
-    data class Available(val items: List<WaniKaniReviewItem>) : WaniKaniReviewQueue
+    /**
+     * The subjects due now, in the order they became available. [offline] is true when the
+     * assignments came from the stored copy because the sync with WaniKani could not be made, so the
+     * queue is as of the last sync rather than as of now.
+     */
+    data class Available(
+        val items: List<WaniKaniReviewItem>,
+        val offline: Boolean = false
+    ) : WaniKaniReviewQueue
 
     /** Nothing is due: every assignment is a future one, or the account has not started anything. */
     data object Empty : WaniKaniReviewQueue

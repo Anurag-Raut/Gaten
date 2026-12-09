@@ -300,6 +300,7 @@ test('paused lesson session reports progress and actual mixed batch types', () =
   const pausedLesson = {
     batch: [{type: 'radical'}, {type: 'radical'}, {type: 'kanji'}, {type: 'vocabulary'}, {type: 'kana_vocabulary'}],
     quizIndex: 2,
+    queue: [{index: 2, part: 'meaning'}, {index: 3, part: 'meaning'}],
     doneParts: 3,
     totalParts: 11,
   };
@@ -357,7 +358,7 @@ test('a reached daily limit hides a paused lesson resume action', () => {
   const [, lessons] = models(hub({
     summary: snapshot({lessonsNow: 2}),
     learningPreferences: {dailyLimit: 3, learnedToday: 3},
-    pausedLesson: {batch: [{type: 'kanji'}], quizIndex: 0, doneParts: 1, totalParts: 3},
+    pausedLesson: {batch: [{type: 'kanji'}], queue: [{index: 0, part: 'meaning'}], doneParts: 1, totalParts: 3},
   }));
   assert.equal(lessons.tap, null);
   assert.match(moduleText(lessons), /Daily limit reached/);
@@ -400,6 +401,16 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'getLearningPreferences') return async () => ({dailyLimit: 15, learnedToday: 0});
+      // The on-device lessons state (Apprentice pause, saved batch) and the saved place's writes.
+      if (name === 'lessonOverview') return async () => null;
+      if (name === 'saveLessonProgress') return async () => true;
+      if (name === 'clearLessonProgress') return async () => true;
+      if (name === 'getLessonPreferences') return async () => ({apprenticePause: 0, voice: 'female', autoplay: false});
+      if (name === 'playPronunciation') return async () => ({status: 'playing'});
+      // The on-device review outbox: an answer is queued, then drained in the background.
+      if (name === 'queueReview') return async () => ({status: 'queued', pending: 1});
+      if (name === 'drainReviewOutbox') return async () => ({status: 'idle', sent: 0, pending: 0, rejected: 0});
+      if (name === 'reviewOutbox') return async () => ({pending: 0, authRejected: false, lastError: null, rejected: []});
       // The regular read and the forced refresh are one bridge call behind two names. A case may
       // mock either one; which one the store asked for is asserted only where a case mocks both.
       if (name === 'stats') return target.refreshStats ?? missing(name);
@@ -410,6 +421,8 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   const anki = new Proxy(ankiOverrides, {get: (target, name) => {
     if (name in target) return target[name];
     if (name === 'status') return async () => 'ready';
+    // Entering or leaving the Anki flow sends held ratings; most cases hold none.
+    if (name === 'flush') return async () => ({flushedThrough: 0});
     return async () => { throw new Error(`Unexpected Anki call: ${String(name)}`); };
   }});
   // The stores the flow reads its numbers through, loaded for real over the same mocked bridges: the
@@ -430,11 +443,23 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   const meaningMatch = loadTypeScript('src/rn/ui/review/meaning-match.ts');
   const {reviewStore} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji') return romaji;
+    if (name === './wanikani-lesson-steps') {
+      return loadTypeScript('src/rn/ui/review/wanikani-lesson-steps.ts', () => {
+        throw new Error('Unexpected import: wanikani-lesson-steps');
+      });
+    }
+    if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+    if (name === './review-session') {
+      return loadTypeScript('src/rn/ui/review/review-session.ts', () => {
+        throw new Error('Unexpected import: review-session');
+      });
+    }
     if (name === './meaning-match') return meaningMatch;
     if (name === '../../native/GatenAnki') return anki;
     if (name === '../../native/GatenWaniKani') return wk;
     if (name === '../anki/useAnkiDecks') return ankiDecks;
     if (name === '../analytics/useWaniKaniStats') return waniKaniStats;
+    if (name === '../wanikani/useLookupProgressSync') return {triggerLookupProgressSync: () => Promise.resolve(false)};
     throw new Error(`Unexpected import: ${name}`);
   });
   return {reviewStore, waniKaniStats, ankiDecks};
@@ -514,7 +539,8 @@ test('a token lost while a chosen queue is read keeps the hub that explains the 
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing, 'hub snapshot');
   store.startReviews();
-  await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy, 'hub after a lost token');
+  // The waiting answers are sent first (the outbox), so the queue read lands a few turns later.
+  await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy && store.getState().step.connection === 'disconnected', 'hub after a lost token');
   assert.equal(store.getState().step.connection, 'disconnected');
 });
 
@@ -697,7 +723,7 @@ test('a saved final review stays acknowledged through refresh failure and clears
       return availableStats({dueNow: 0, lessonsNow: 2});
     },
     reviewQueue: async () => ({status: 'available', items: [item]}),
-    submitReview: async () => { savedReviews += 1; return {status: 'accepted'}; },
+    queueReview: async () => { savedReviews += 1; return {status: 'queued', pending: 1}; },
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing, 'initial WaniKani snapshot');
@@ -837,7 +863,7 @@ test('a late review submission cannot advance a review session from a reset acco
     isConfigured: async () => true,
     refreshStats: async () => availableStats(),
     reviewQueue: async () => ({status: 'available', items: ++queueReads === 1 ? [oldItem] : newItems}),
-    submitReview: async () => (++submissionCalls === 1 ? oldSubmission.promise : {status: 'accepted'}),
+    queueReview: async () => (++submissionCalls === 1 ? oldSubmission.promise : {status: 'queued', pending: 1}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy, 'first account hub');
@@ -854,7 +880,7 @@ test('a late review submission cannot advance a review session from a reset acco
   await until(() => store.getState().step.kind === 'wkReview' && !store.getState().busy, 'replacement review session');
   assert.equal(store.getState().step.session.index, 0);
 
-  oldSubmission.resolve({status: 'accepted'});
+  oldSubmission.resolve({status: 'queued', pending: 1});
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(store.getState().step.kind, 'wkReview');
@@ -940,9 +966,9 @@ test('a wrong meaning answer holds the same card until the retry is right', asyn
     isConfigured: async () => true,
     refreshStats: async () => availableStats(),
     reviewQueue: async () => ({status: 'available', items: [reviewItem(91)]}),
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   });
   store.openWaniKani();
@@ -1005,9 +1031,9 @@ test('a wrong reading answer retries on the same reading part before submitting'
       })],
     }),
     readingAnswer: async (typed) => (typed === 'yama' ? 'やま' : typed),
-    submitReview: async (subjectId, incorrectMeaning, incorrectReading) => {
+    queueReview: async (assignmentId, subjectId, incorrectMeaning, incorrectReading) => {
       submissions.push({subjectId, incorrectMeaning, incorrectReading});
-      return {status: 'accepted'};
+      return {status: 'queued', pending: 1};
     },
   });
   store.openWaniKani();
@@ -1056,7 +1082,7 @@ function lessonItem(id, type = 'kanji') {
   return {
     assignmentId: id, subjectId: id, type, characters: '山', level: 1,
     meanings: ['mountain'], primaryMeaning: 'mountain', readings: [], primaryReading: null,
-    meaningMnemonic: '', readingMnemonic: '', components: [], contextSentences: [],
+    meaningMnemonic: '', readingMnemonic: '', components: [], relatedWords: [], contextSentences: [],
   };
 }
 
@@ -1076,32 +1102,44 @@ async function openAnkiPicker(studyDeckIds) {
 async function finishSingleAnkiCard(gradeResult) {
   let visibleDeck = deck(7);
   let queueReads = 0;
+  let held = false;
+  let sent = false;
   const store = mockStore({}, {
     status: async () => 'ready',
     decks: async () => [visibleDeck],
     getConfiguredDeckName: async () => 'Deck 7',
     getStudyDeckIds: async () => null,
-    nextCard: async () => ++queueReads === 1
-      ? {kind: 'due', noteId: 71, ord: 0, token: 1, buttonLabels: ['Again', 'Good'], mediaFiles: []}
-      : {kind: 'empty'},
+    nextCard: async () => {
+      if (++queueReads === 1) {
+        return {kind: 'due', noteId: 71, ord: 0, token: 1, buttonLabels: ['Again', 'Good'],
+          mediaFiles: [], flushedThrough: 0};
+      }
+      // The deck is finished with the last rating still held.
+      return {kind: 'empty', flushedThrough: 0};
+    },
+    // Sending is when AnkiDroid takes the card off the deck it came from.
+    flush: async () => {
+      if (held && !sent) {
+        sent = true;
+        visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
+      }
+      return {flushedThrough: held ? 1 : 0};
+    },
     card: async () => ({
       noteId: 71, modelId: 1, ord: 0, deckName: 'Deck 7', question: 'Q', answer: 'A', css: '',
       fieldNames: [], fields: [], typedAnswer: false,
     }),
     getPreferences: async () => null,
-    // AnkiDroid's own answer: a submitted grade takes the card off the deck it came from.
     grade: async () => {
-      if (gradeResult === 'submitted') {
-        visibleDeck = {...deck(7), newCount: 0, learnCount: 0, reviewCount: 0};
-      }
-      return gradeResult;
+      held = gradeResult === 'held';
+      return held ? {result: 'held', seq: 1, flushedThrough: 0} : {result: 'ignored', flushedThrough: 0};
     },
   });
   store.openAnki();
   await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'Anki deck picker');
   store.startDeck(deck(7));
   await until(() => store.getState().step.kind === 'session' && !store.getState().busy, 'Anki card');
-  store.grade(store.getState().step, 3);
+  store.grade(store.getState().step, 2);
   await until(() => store.getState().step.kind === 'done' && !store.getState().busy, 'empty Anki queue');
   return {store, setVisibleDeck: (value) => { visibleDeck = value; }};
 }
@@ -1180,8 +1218,8 @@ test('resuming while the Anki picker is open refreshes its deck list', async () 
   assert.equal(store.getState().step.decks.length, 2);
 });
 
-test('a fresh Anki deck read replaces its rows after a submitted grade', async () => {
-  const {store, setVisibleDeck} = await finishSingleAnkiCard('submitted');
+test('a fresh Anki deck read replaces its rows after a sent rating', async () => {
+  const {store, setVisibleDeck} = await finishSingleAnkiCard('held');
   store.openDecks();
   await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'empty Anki deck');
   assert.equal(store.getState().step.decks[0].newCount, 0);
@@ -1192,13 +1230,11 @@ test('a fresh Anki deck read replaces its rows after a submitted grade', async (
   assert.equal(store.getState().step.decks[0].newCount, 7);
 });
 
-test('ignored or missing Anki grades leave the freshly read deck counts unchanged', async () => {
-  for (const gradeResult of ['ignored', 'notFound']) {
-    const {store} = await finishSingleAnkiCard(gradeResult);
-    store.openDecks();
-    await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, `${gradeResult} Anki result`);
-    assert.equal(store.getState().step.decks[0].newCount, 7);
-  }
+test('an ignored Anki rating leaves the freshly read deck counts unchanged', async () => {
+  const {store} = await finishSingleAnkiCard('ignored');
+  store.openDecks();
+  await until(() => store.getState().step.kind === 'decks' && !store.getState().busy, 'ignored Anki result');
+  assert.equal(store.getState().step.decks[0].newCount, 7);
 });
 
 test('changing study decks preserves an included Anki session and clears an excluded one', async () => {
@@ -1536,7 +1572,7 @@ test('a hidden pending review settles into its retained session after re-enterin
     isConfigured: async () => true,
     refreshStats: async () => availableStats(),
     reviewQueue: async () => ({status: 'available', items: [reviewItem(1), reviewItem(2)]}),
-    submitReview: async () => (++submits === 1 ? submitted.promise : {status: 'accepted'}),
+    queueReview: async () => (++submits === 1 ? submitted.promise : {status: 'queued', pending: 1}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome', 'initial WaniKani hub');
@@ -1551,7 +1587,7 @@ test('a hidden pending review settles into its retained session after re-enterin
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome', 'hub during review write');
   assert.strictEqual(store.getState().step.pausedReview, pending);
-  submitted.resolve({status: 'accepted'});
+  submitted.resolve({status: 'queued', pending: 1});
   await until(() => store.getState().step.pausedReview?.index === 1, 'settled hidden review');
   assert.notStrictEqual(store.getState().step.pausedReview, pending);
 });
@@ -1562,7 +1598,7 @@ test('a final pending review clears its retained session without replacing an An
     isConfigured: async () => true,
     refreshStats: async () => availableStats(),
     reviewQueue: async () => ({status: 'available', items: [reviewItem(1)]}),
-    submitReview: async () => submitted.promise,
+    queueReview: async () => submitted.promise,
   }, {
     status: async () => 'ready',
     decks: async () => [deck(7)],
@@ -1578,7 +1614,7 @@ test('a final pending review clears its retained session without replacing an An
   await until(() => store.getState().step.session.phase === 'submitting' && !store.getState().busy, 'pending review write');
   store.openAnki();
   await until(() => store.getState().step.kind === 'decks', 'Anki picker');
-  submitted.resolve({status: 'accepted'});
+  submitted.resolve({status: 'queued', pending: 1});
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(store.getState().step.kind, 'decks');

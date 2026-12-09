@@ -8,17 +8,19 @@ Architecture — no Expo Router, no framework migration.
 
 | # | Decision | Where it lives |
 |---|---|---|
-| 1 | **One Analytics page, five sections, no source switcher.** `Anki` → `WaniKani` → `Study activity` → `Accuracy` → `Level progress`, in that order, each naming its own source and scope in its meta line. The two source summaries lead because they are what the page is opened for; the twelve-week heatmap follows them, then the two WaniKani detail sections. (The approved package had the heatmap first; the reader asked for the two summaries to lead, and the order was changed on 22 October.) Home already answers "what is due now", so this page never repeats a due count, a streak or a service row. | `src/rn/ui/analytics/AnalyticsScreen.tsx` |
+| 1 | **One Analytics page, six sections, no source switcher.** `Anki` → `WaniKani` → `Next 24 hours` → `Study activity` → `Accuracy` → `Level progress`, in that order, each naming its own source and scope in its meta line. The two source summaries lead because they are what the page is opened for; the twelve-week heatmap follows them, then the two WaniKani detail sections. (The approved package had the heatmap first; the reader asked for the two summaries to lead, and the order was changed on 22 October.) Home already answers "what is due now", so this page never repeats a due count, a streak or a service row; the forecast chart is the one place it draws the *shape* of the queue, not the count Home leads with. | `src/rn/ui/analytics/AnalyticsScreen.tsx` |
 | 2 | **Read-only, always.** Counts only; no grade, no export, no insert/update, no token crossing the bridge. Writing is not merely unused, it is absent from the code path. | `analytics/*`, `anki/AnkiStats.kt`, `wanikani/WaniKaniStats.kt`, `rn/GatenAnkiModule.kt`, `rn/GatenWaniKaniModule.kt` |
 | 3 | **Accent-only colour, and no success green.** Every analytical hue is the reader's selected accent at one of a few strengths; nothing on the page invents a second colour language. A reader who picks the green accent gets green charts — the rule bans an *independent* success colour, not a hue. | `AnalyticsScreen.tsx`, `analytics/ink.tsx` |
-| 4 | **Study activity is Anki-only and twelve weeks long.** Distinct cards per AnkiDroid study day, from exact-day `prop:rated` searches: 84 searches, batched twelve to a bridge call, cached five minutes. A day the provider refuses stays unknown — outlined, never a zero. | `useAnkiStats.ts`, `model.ts` |
+| 4 | **Study activity is twelve weeks long, one source at a time.** Anki: distinct cards per AnkiDroid study day, from exact-day `prop:rated` searches: 84 searches, batched twelve to a bridge call, cached five minutes. WaniKani (only once the account has answered): the on-device **review ledger** — reviews Gaten itself sent — per local day, over the same 84 days. A two-word tab (`Anki` / `WaniKani`, accent text over a short underline, no pill) switches the one grid; there is deliberately **no "Both"**, because the two count different things (distinct cards vs. review events) and a sum would be a figure nobody measured, while two grids would break the one-grid rhythm. With no WaniKani the tabs are not drawn and the section is exactly the Anki one. The WaniKani caption is the one line "Only reviews done in Gaten." A day before the first ledger entry (or on/before the day the ledger cap cut) is **unknown** — outlined, never a zero; a day after it with no review is a true zero. A day the provider refuses stays unknown — outlined, never a zero. | `useAnkiStats.ts`, `useWaniKaniLedger.ts`, `model.ts` (`ledgerActivity`), `AnalyticsScreen.tsx`, `ink.tsx` (`SourceTabs`) |
 | 5 | **Anki is the collection's shape.** Total cards, the mature share as an accent ring, and the New / Learning / Young / Mature split as one bar in four strengths of the accent. Mature means an interval of 21 days or more, and the counts are cards, not notes or words. | `AnalyticsScreen.tsx`, `useAnkiStats.ts` |
 | 6 | **WaniKani is the curriculum's shape.** Level as an accent ring (an index of the plan's levels, never a course percentage), active subjects, and the five SRS stages as one bar in five strengths of the accent. The population is the assignments the account has; the locked curriculum has no assignment, so it is not in these numbers at all, and the section states no exclusion of its own. | `AnalyticsScreen.tsx`, `wanikani/WaniKaniStats.kt` |
 | 7 | **Accuracy is cumulative, and says so.** One weighted percentage over every answer the account has ever given: meaning and reading correct and total counts summed, never an average of percentages, with the answer total and how many of them were wrong beside it, and Meaning and Reading as the two tracks under it. The snapshot's per-kind figures — `radical`, `kanji`, `vocabulary`, kana vocabulary included — are a three-column `By subject` group when it carries them. It carries no date range, because the API has no answer history to scope it to. | `wanikani/WaniKaniStats.kt`, `useWaniKaniStats.ts`, `AnalyticsScreen.tsx` |
 | 8 | **Level progress is the account's own level history, paced.** `GET /level_progressions` is a row per attempt at a level — a reset leaves its abandoned attempt behind and a level reached again is a second row — and the page reads the latest attempt per level that was not abandoned, so no abandoned or superseded attempt is charted or averaged. A duration is `passedAt − startedAt` — a level is passed when 90 % of its kanji are, and `completedAt` is the burn, not the pass — and the current level is measured from its own `startedAt` to now, labelled "so far". The section states the level, its elapsed time, the average of the completed durations (the level the reader is on is left out of it) and the five most recent durations, drawn as rows against one shared axis. | `wanikani/WaniKaniStats.kt`, `model.ts`, `AnalyticsScreen.tsx` |
 | 9 | **Charts without a charting dependency, and without motion.** Bars and the heatmap are plain views; the two rings are `react-native-svg` circles. Nothing on Analytics animates — the screen's motion budget belongs to the pager. Colour is never the only key: every bar and legend entry carries a swatch in the exact shade its segment is drawn in, beside its own text label and value, and the heatmap's unknown cells are outlined as well as unfilled. | `analytics/ink.tsx` |
 | 10 | **The bar is the accepted design.** Capsule bar, 68 dp content box, themed colours, the pager's own motion, Analytics selected with the reader's accent. | `src/rn/ui/BottomBar.tsx`, `AppShell.tsx` |
-| 11 | **Privacy copy names the read in broad terms.** The lookup-mode disclosure says a connected token also reads "your own study progress — the level you are on, the reviews due now and in the next 24 hours, and how your items are spread across its review stages" for the analytics screen, and that no lesson or review is ever answered or changed. It does not name the review-statistics or level-progression reads behind `Accuracy` and `Level progress`; "study progress" is what the copy says today. | `settings/settings-components.tsx`, `app/src/main/AndroidManifest.xml`, `README.md` |
+| 11 | **The next 24 hours is a column chart of WaniKani's own hourly buckets.** 25 columns, the current hour first (labelled `Now`, and carrying everything already available), local clock labels every sixth column, the total in the section's header (`128 reviews`). Heights are against the busiest known hour; strength is the accent at 20 / 42 / 67 / 100 % by quarter of it. An hour the snapshot does not cover is an outlined box and the total says `at least`; a bucket WaniKani answered empty is a hairline stub and a real zero. | `analytics/wanikani-charts.tsx`, `model.ts` (`forecastHours`) |
+| 12 | **Review statistics sync by delta.** The first read pages `GET /review_statistics?hidden=false` in full and keeps the records, per account, under the cache root (`review-statistics/<account key>.json`, digest-checked, written through a temp file). Every later read asks for `updated_after=<newest data_updated_at seen>` and merges by id; a record that has become hidden leaves the copy. Totals come from the merged map, so they equal a full read's (a test pins it). The copy is rebuilt by a full read when it is a week old, unreadable or another account's. A delta that fails part-way, has an unreadable record, or runs past the page cap publishes nothing and leaves the copy as it was. | `wanikani/WaniKaniStats.kt`, `WaniKaniReviewStatistics.kt` |
+| 13 | **Privacy copy names the read in broad terms.** The lookup-mode disclosure says a connected token also reads "your own study progress — the level you are on, the reviews due now and in the next 24 hours, and how your items are spread across its review stages" for the analytics screen, and that no lesson or review is ever answered or changed. It does not name the review-statistics or level-progression reads behind `Accuracy` and `Level progress`; "study progress" is what the copy says today. | `settings/settings-components.tsx`, `app/src/main/AndroidManifest.xml`, `docs/GUIDE.md` |
 
 The 23 October revision changed the page's last two sections. `Recall` became **Accuracy**: one
 weighted percentage over every answer the account has given — meaning and reading counts summed, never
@@ -51,13 +53,12 @@ A pushed page or a live session gates the pager (`SwipeGate` via `setOptions`, p
   authRejected|failed, failure, stale, retryAfterSeconds, cacheFailure, message}`, where `snapshot`
   carries `username`, `level`, `maxLevelGranted`, `subscriptionType`, `dueNow`, `lessonsNow`,
   `nextReviewAt`, `forecast` (25 hourly buckets), `stages` (six buckets, one of which is
-  not-started), `recall` and `levelHistory`. `dueNow` and `forecast` are still read and still have
-  consumers — Home's due-in-24-hours figure and the review page's next-hour count — but the Analytics
-  page itself no longer draws them.
+  not-started), `recall` and `levelHistory`. `dueNow` and `forecast` have consumers beyond this page — Home's due-in-24-hours figure and the review
+  page's next-hour count — and the page draws `forecast` as the `Next 24 hours` chart (never `dueNow`).
 - `recall` is `{reading: {correct, total}|null, meaning: {correct, total}|null, bySubject:
   {key, label, correct, total}[]|null, difficult: {subjectId, characters, percentage, attempts}[]}`,
-  or `null` when the read could not be made. It comes from `GET /review_statistics?hidden=false`,
-  paged until the collection is exhausted, with one `GET /subjects?ids=…` for the characters of the
+  or `null` when the read could not be made. It comes from `GET /review_statistics`
+  (a full paged read, then deltas: see decision 12), with one `GET /subjects?ids=…` for the characters of the
   worst-ranked subjects. `difficult` is the worst subjects with at least five answers each, weakest
   first: the read makes it and the snapshot carries it, and the page does not draw it. `bySubject` is
   always the same three rows — `radical`, `kanji`, `vocabulary` — each a
@@ -75,6 +76,9 @@ A pushed page or a live session gates the pager (`SwipeGate` via `setOptions`, p
   empty list is a real history of nothing — no level's first lesson has been finished. Like `recall`,
   its absence invalidates nothing above it, and an older cached snapshot that predates it reads as null
   rather than as a guess.
+- The review-statistics read, full or delta, fails closed in the same way, and a delta is merged in
+  memory and saved only when its last page has arrived — so a failed delta changes neither the copy nor
+  what the page shows.
 - Both paged reads fail closed. A body that does not say how it is paged, a page that fails part-way
   through, a page bound reached with another still offered, or a record the client cannot read — a
   progression row whose timestamps are unusable, a review-statistics record whose counters are missing
@@ -85,7 +89,7 @@ A pushed page or a live session gates the pager (`SwipeGate` via `setOptions`, p
   it.
 - `model.ts` holds every word and every sum the page puts around those numbers: thousands grouping,
   the em dash, the activity bands and grid, the freshness sentence, and the accuracy and
-  level-duration arithmetic. It is pure, so `tests/analytics.test.cjs` pins it.
+  level-duration arithmetic and the forecast's hour layout. It is pure, so `tests/analytics.test.cjs` pins it.
 - Both hooks refresh while the tab is focused, hold the last complete snapshot across a failed refresh,
   respect their TTLs, and refresh again when the app returns to the foreground. The two optional
   WaniKani sections are the one exception: a refresh that completes while their own read failed
@@ -106,6 +110,7 @@ hierarchy, and no chart sits in a card.
 | Bar rows (Accuracy, Level progress) | Every bar row is three fixed columns — label, track, count — plus a reserved note column where a list uses one; the columns are scaled with the reader's text size, so the label and the figure grow together rather than being cut off. The accuracy pair uses a 56 dp label and 34 dp count; the level list a 34 dp label and 52 dp count, with the 56 dp note column every row reserves so the current level's `so far` cannot shorten its track |
 | Accuracy | Stacked, one thing under the next: the weighted overall percentage over the answer and wrong-answer totals, then the Meaning and Reading tracks, then `By subject` as three equal columns (a percentage over Radicals / Kanji / Vocabulary, the name allowed two lines) |
 | Level progress | The level and its elapsed time beside the average completed duration, then the five most recent durations as bar rows against one shared axis, labelled by level (`L13`) and each stating its days to one decimal (`12.3d`), with the current row's count in the quiet ink and `so far` in its reserved note column; abandoned and superseded attempts are not drawn, and the current level is not in the average |
+| Next 24 hours | Header meta `128 reviews · WaniKani`; a 96 dp plot of 25 equal columns on a 1 dp `outlineVariant` baseline (2 dp gaps), accent at 20 / 42 / 67 / 100 % by quarter of the busiest hour, tick labels every sixth column (`Now`, then local clock times); unknown hours are 10 dp outlined boxes, empty hours 2 dp hairline stubs; a `Note` only when it applies: "Outlined hours not read yet." and/or "From an earlier read." |
 | Unavailable / skeleton | Rule-fenced 12 sp prose with an accent text action; skeletons are flat `surfaceVariant` bars or a heatmap of unknown cells — neither is a card |
 
 ## Colour, by element and mode
@@ -125,6 +130,7 @@ strengths rather than from several hue roles.
 | Heatmap levels 1–4 | `accent` at 20 % / 42 % / 67 % / 100 % | derived | derived |
 | Anki New / Learning / Young / Mature | `accent` at 20 % / 42 % / 67 % / 100 % | derived | derived |
 | WaniKani Apprentice → Burned | `accent` at 20 % / 40 % / 60 % / 80 % / 100 % | derived | derived |
+| Forecast columns | `accent` at 20 % / 42 % / 67 % / 100 % by quarter of the busiest hour | derived | derived |
 | Rings, bars, text actions, accuracy tracks | `accent` | selected accent's `primary` | selected accent's `primary` |
 | Unknown heatmap day | 1 dp `outlineVariant` outline, no fill | derived | derived |
 
@@ -157,16 +163,14 @@ that fixes it — on the first section of that source only, so a page with nothi
 copies of the same button — a cached figure is marked once at the foot of the page, and a genuine zero
 is drawn as a zero. An API failure is never rendered as zero, a missing chart bucket is never rendered
 as a day without studying, a level history the read could not complete says so rather than reading as
-an account that never levelled, and a partial activity window says so.
+an account that never levelled, and a partial activity window says so. WaniKani's grid never implies website reviews are in it.
 
 ## Deliberately not shown
 
 A combined learning score; WaniKani review history (the API has none); Anki answer events, ratings or
-answer time (the released provider exposes no review log); a WaniKani historical activity heatmap and
-any WaniKani daily activity — the level history is not a record of answers, and no per-day WaniKani
-figure can be built from running totals; WaniKani's next-24-hour schedule, which Home and the review
-page already answer; the subjects the account gets wrong most often — the read carries them and the
-snapshot keeps them, and the page draws no list of them; and JLPT/Jōyō/frequency coverage or
+answer time (the released provider exposes no review log); any WaniKani activity *before* Gaten's own ledger began (the API keeps no review log, so the grid names Gaten and starts at the first ledger date) and any blend of the Anki and WaniKani counts; a per-hour *count* of reviews as a headline figure, which Home answers (the page draws the forecast's
+shape only); the subjects the account gets wrong most often — the read carries them and the snapshot
+keeps them, and the page draws no list of them; and JLPT/Jōyō/frequency coverage or
 deduplicated cross-source vocabulary without a named corpus and matching rule.
 
 ## Privacy
@@ -175,17 +179,23 @@ deduplicated cross-source vocabulary without a named corpus and matching rule.
   by the dashboard, and the review flow never reads the queue for Analytics.
 - **WaniKani**: the token is read inside Kotlin from the Keystore and passed only to
   `api.wanikani.com`; it never crosses the bridge, is never logged, and the cache is keyed by its
-  SHA-256 digest. Only the count reads above, the paged review statistics, the paged level
-  progressions and one subject read are made; no lesson, no review, no write.
-- **Device**: the analytics view performs no writes to either service.
+  SHA-256 digest. Only the count reads above, the review statistics (a full paged read once, then
+  `updated_after` deltas), the subject read for the worst-ranked subjects, and the paged level
+  progressions are made; no lesson, no review, no write. The one thing stored beyond the snapshot is the
+  per-account copy of the review statistics' counters, inside the cache root `disconnect` deletes.
+- **Device**: the analytics view performs no writes to either service. The ledger it reads is a local
+  file; reading it makes no request.
 
 ## Limits (stated, not hidden)
 
-- No WaniKani answer history, retention trend or streak: `GET /reviews` has been empty since 2023, so
+- No WaniKani answer history or retention trend: `GET /reviews` has been empty since 2023, so
   the accuracy figures are cumulative running totals and carry no date range. The level history is the
   one dated record the account keeps, and it is a record of levels, not of answers.
-- The activity heatmap is AnkiDroid's distinct-card count per study day. It is not answer events, not
-  time studied, and not WaniKani activity.
+- The Anki heatmap is AnkiDroid's distinct-card count per study day. It is not answer events, not
+  time studied. The WaniKani heatmap is reviews Gaten sent, from the ledger (capped at 20,000 entries);
+  reviews done on the website or another app are absent, which is why the days before the first ledger
+  entry are unknown rather than zero. Home's streak counts a day when Anki *or* that ledger has
+  activity; with WaniKani not connected it is the Anki-only streak.
 - Twelve weeks is 84 exact-day searches per read, cached five minutes. An older backend can refuse a
   day or the whole `prop:rated=-N` form; refused days render as unknown, and a window where nothing
   answered shows no figures at all rather than zeros.
@@ -239,6 +249,14 @@ they are the record of that pass and not of this one.
   Kotlin unit suite passes (15 tests, including the recall aggregation and its cache round-trip).
 - Not exercised in that pass: TalkBack, the reduced-motion preference, and the WaniKani rate-limited
   and offline-cached states (they need the API to fail on demand).
+
+### 2 December revision (`Next 24 hours`, delta sync) — verified
+
+Evidence for this revision is attached to its pull request rather than kept in the repository. Native
+checks: the Kotlin suite pins that a delta merged into the copy gives the same totals and ranking as a
+full read, that a delta failing part-way
+publishes nothing and leaves the copy untouched, and that each account keeps its own copy; the node
+suite pins the forecast's current-hour-first layout and unknown-versus-zero hours.
 
 ### 23 October revision (`Accuracy`, `Level progress`) — verified
 

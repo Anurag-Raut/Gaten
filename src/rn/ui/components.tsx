@@ -6,12 +6,11 @@
 
 /**
  * The shared building blocks the Compose screens had in `ui/components`: the card and the
- * press-scale primitive that drives it, the notice card, the chips, the buttons, the icon glyph
- * and the kanji strip. Screens read their colours from `useTheme` and their sizes from `tokens`.
+ * press-scale primitive that drives it, the notice card, the chips, the buttons and the icon
+ * glyph. Screens read their colours from `useTheme` and their sizes from `tokens`.
  */
-import React, {useEffect} from "react";
+import React from "react";
 import {
-  ScrollView,
   Text,
   View,
   type StyleProp,
@@ -19,18 +18,11 @@ import {
   type ViewStyle,
 } from "react-native";
 import Svg, {Path} from "react-native-svg";
-import Animated, {
-  interpolateColor,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 import {PressableScale, type PressScale} from "./PressableScale";
 import {ICON_PATHS, type IconName} from "./icons";
 import {useTheme} from "./theme";
 import {
   CARD_ELEVATION,
-  PRESS_EASING_REANIMATED,
   shape,
   spacing,
   typeScale,
@@ -281,7 +273,7 @@ export function OutlinedChip({label}: {label: string}) {
 
 /**
  * Shared action control: accent-filled primary, accent-tonal secondary, outlined or text action.
- * Every variant wears the reader's accent — emphasis alone separates them. Minimum heights and
+ * Every variant but `destructive` wears the reader's accent — emphasis alone separates them. Minimum heights and
  * vertical padding allow labels to grow with the reader's font size.
  */
 export function Button({
@@ -300,9 +292,11 @@ export function Button({
   label?: string;
   onPress: () => void;
   disabled?: boolean;
-  variant?: "filled" | "tonal" | "outlined" | "text";
+  /** `destructive` is outlined in the error ink, for a press that deletes something. */
+  variant?: "filled" | "tonal" | "outlined" | "text" | "destructive";
   fullWidth?: boolean;
-  leading?: React.ReactNode;
+  /** Content before the label. A function receives the label's ink, so a spinner matches it on every fill. */
+  leading?: React.ReactNode | ((ink: string) => React.ReactNode);
   accessibilityLabel?: string;
   /** What the press does, for a label that does not say it (§13's readable secondary detail). */
   accessibilityHint?: string;
@@ -336,14 +330,14 @@ export function Button({
         ? {
             backgroundColor: dimmed ? colors.disabled : colors.actionSecondary,
           }
-      : variant === "outlined"
+      : variant === "outlined" || variant === "destructive"
         ? {
             borderWidth: 1,
-            borderColor: dimmed ? colors.disabled : colors.accent,
+            borderColor: dimmed ? colors.disabled : variant === "destructive" ? colors.error : colors.accent,
           }
         : null),
   };
-  // Every variant carries the accent: the filled one as its fill, and the quieter ones as their ink —
+  // Every other variant carries the accent: the filled one as its fill, and the quieter ones as their ink —
   // disabled is the one state that leaves the accent behind, unless the surface is asked to stay.
   const textColor = dimmed
     ? colors.onDisabled
@@ -351,7 +345,9 @@ export function Button({
       ? colors.onActionPrimary
       : variant === "tonal"
         ? colors.onActionSecondary
-        : colors.accent;
+        : variant === "destructive"
+          ? colors.error
+          : colors.accent;
   return (
     <PressableScale
       onPress={onPress}
@@ -363,7 +359,7 @@ export function Button({
       pressScale={pressScale}
       style={[container, style]}
     >
-      {leading}
+      {typeof leading === "function" ? leading(textColor) : leading}
       {label != null && (
         <Text style={[typeScale.labelLarge, {color: textColor, flexShrink: 1, textAlign: "center"}]}>{label}</Text>
       )}
@@ -476,128 +472,4 @@ export function distinctIdeographs(word: string): string[] {
     out.push(character);
   }
   return out;
-}
-
-/**
- * The horizontally scrolling kanji chips under a word: one chip per ideograph of the headword.
- *
- * Each chip is a control and ticks like every other one (see [PressableScale]); the strip adds no
- * haptic of its own.
- *
- * The strip brings all of its own vertical spacing — 8 dp above the label and 4 dp below it — as the
- * Kotlin's does, so a caller puts nothing between it and what is above.
- */
-export function KanjiStrip({
-  characters,
-  selected = null,
-  onKanji,
-  label = "WaniKani kanji",
-}: {
-  characters: string[];
-  selected?: string | null;
-  onKanji: (character: string) => void;
-  label?: string | null;
-}) {
-  const {colors} = useTheme();
-  if (characters.length === 0) {
-    return null;
-  }
-  return (
-    <View>
-      {label != null && (
-        <Text
-          style={[
-            typeScale.labelSmall,
-            {
-              color: colors.onSurfaceVariant,
-              marginTop: spacing.s,
-              marginBottom: spacing.xs,
-            },
-          ]}
-        >
-          {label}
-        </Text>
-      )}
-      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: spacing.s}}>
-        {characters.map((character) => (
-          <KanjiChip
-            key={character}
-            character={character}
-            selected={character === selected}
-            onPress={() => onKanji(character)}
-          />
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
-
-/** How long the open chip's container colour takes to change: Kotlin's `Motion.SHORT`. */
-const CHIP_MS = 150;
-
-/**
- * One kanji chip: the character at the sheet's headword size in a pill that is exactly as wide as its
- * content. The open one is told apart by its fill and its hairline border alone — no mark takes room
- * inside it, so the chip never changes width as it opens — and the container eases between its two
- * colours as the Kotlin's chip does.
- */
-function KanjiChip({
-  character,
-  selected,
-  onPress,
-}: {
-  character: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const {colors} = useTheme();
-  const open = useSharedValue(selected ? 1 : 0);
-
-  useEffect(() => {
-    open.value = withTiming(selected ? 1 : 0, {
-      duration: CHIP_MS,
-      easing: PRESS_EASING_REANIMATED,
-    });
-  }, [selected, open]);
-
-  const containerStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      open.value,
-      [0, 1],
-      [colors.surfaceVariant, colors.primaryContainer],
-    ),
-  }));
-
-  return (
-    <PressableScale
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`WaniKani details for ${character}`}
-      accessibilityState={{selected}}
-    >
-      <Animated.View
-        style={[
-          {
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: spacing.m,
-            paddingVertical: spacing.xs,
-            borderRadius: shape.small,
-            borderWidth: selected ? 1 : 0,
-            borderColor: colors.primary,
-          },
-          containerStyle,
-        ]}
-      >
-        <Text
-          style={[
-            typeScale.displaySmall,
-            {color: selected ? colors.onPrimaryContainer : colors.onSurface},
-          ]}
-        >
-          {character}
-        </Text>
-      </Animated.View>
-    </PressableScale>
-  );
 }

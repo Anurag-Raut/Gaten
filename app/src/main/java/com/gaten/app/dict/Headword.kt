@@ -15,7 +15,10 @@ package com.gaten.app.dict
  * spelling when it has one folding to the same string (食べる). Falls back to [DictEntry.primary].
  */
 fun headwordFor(word: ScannedWord, entry: DictEntry): String =
-    matchingForm(word, entry) ?: word.baseForm.ifEmpty { entry.primary }
+    matchingForm(word, entry) ?: entry.primary.ifEmpty { word.baseForm }
+
+fun searchHeadwordFor(hit: SearchHit): String =
+    if (hit.form in hit.entry.kanji) hit.form else hit.entry.primary
 
 /**
  * The headword for one entry in "Other matches": the selected form when this entry has it, else the
@@ -46,7 +49,10 @@ private fun matchingForm(word: ScannedWord, entry: DictEntry): String? {
 
     if (surface.isNotEmpty()) {
         if (entry.kanji.contains(surface) || entry.kana.contains(surface)) return surface
-        if (surface != baseForm && baseForm == foldKatakanaToHiragana(surface)) return surface
+        if (surface != baseForm && baseForm == foldKatakanaToHiragana(surface) &&
+            (entry.kanji.any { foldKatakanaToHiragana(it) == baseForm } ||
+                entry.kana.any { foldKatakanaToHiragana(it) == baseForm })
+        ) return surface
     }
     if (baseForm.isEmpty()) return null
 

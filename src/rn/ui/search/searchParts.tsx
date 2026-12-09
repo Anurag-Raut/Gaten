@@ -5,15 +5,19 @@
  */
 
 /**
- * The pieces the search surfaces share: the capsule field, the example chips, the row list and its
+ * The pieces the search surfaces share: the capsule field, the empty prompt, the row list and its
  * cards. They were the Search tab's own file; the Home tab now shows the same field and the same
  * rows inline, so both screens draw from here rather than from two copies. Nothing here holds
  * state — the query, the results and the reading position all live in `searchStore`, and every
  * screen that shows them reads the store in scope: Home's default, or the lookup sheet's own
  * scoped instance while the overlay is up.
  */
-import React, {useRef} from "react";
+import {ProgressPips} from "../wanikani/LookupProgressMark";
+import {describeWithProgress, lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
+import {useLookupProgress} from "../wanikani/useLookupProgress";
+import React, {useMemo, useRef} from "react";
 import {
+  AppState,
   StyleSheet,
   Text,
   TextInput,
@@ -27,6 +31,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import {Collapsible} from "../Collapsible";
 import {CommonChip, Icon, PressableCard} from "../components";
 import {InkIcon} from "../InkIcon";
 import {PressableScale} from "../PressableScale";
@@ -39,19 +44,17 @@ import {
   spacing,
   typeScale,
 } from "../tokens";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import * as GatenDict from "../../native/GatenDict";
+import {LookupWordRow} from "./LookupRows";
 import {SearchArtwork} from "./SearchArtwork";
 import * as store from "./searchStore";
-import {useSearchStore} from "./searchStore";
 
 /** How long the field's focus ring takes to fade in or out. */
 const FOCUS_MS = 150;
 
 /** The empty search's drawing is drawn for this column; wider, and it stops reading as a mark. */
 const ART_MAX_WIDTH = 300;
-
-/** The examples the empty prompt offers, as a direct choice rather than something to type. */
-export const SEARCH_EXAMPLES = ["猫", "たべる", "食べた", "ありがとう", "学校", "面白い"];
 
 /** One row of the results list: the count, the prefix header, or a hit. */
 export type SearchRow =
@@ -66,14 +69,9 @@ export type SearchRow =
        */
       forQuery: string | null;
     }
-  | {key: "suggestions-header"; kind: "header"; label: string}
+  | {key: "suggestions-header" | "english-header"; kind: "header"; label: string}
   | {key: string; kind: "hit"; hit: SearchResult};
 
-/**
- * The rows for one search state: the results themselves, not the status, so that while the reader
- * types the next word the last word's rows stay on screen — labelled by the query that found them —
- * until the new ones land.
- */
 export function searchRows(state: store.SearchState): SearchRow[] {
   if (state.hits.length === 0) {
     return [];
@@ -88,23 +86,110 @@ export function searchRows(state: store.SearchState): SearchRow[] {
       forQuery: answering.length > 0 && answering !== asked ? answering : null,
     },
   ];
-  for (const hit of state.hits) {
-    if (hit.match !== "PREFIX") {
-      rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
-    }
-  }
+  const japanese = state.hits.filter((hit) => hit.match !== "PREFIX" && hit.match !== "ENGLISH");
   const prefix = state.hits.filter((hit) => hit.match === "PREFIX");
+  const english = state.hits.filter((hit) => hit.match === "ENGLISH");
+  for (const hit of japanese) {
+    rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
+  }
   if (prefix.length > 0) {
     rows.push({
       key: "suggestions-header",
       kind: "header",
-      label: `Words starting with ${store.normalizeQuery(state.hitsQuery)}`,
+      label: `Words starting with ${answering}`,
     });
     for (const hit of prefix) {
       rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
     }
   }
+  if (english.length > 0) {
+    if (japanese.length > 0 || prefix.length > 0) {
+      rows.push({
+        key: "english-header",
+        kind: "header",
+        label: "English meanings",
+      });
+    }
+    for (const hit of english) {
+      rows.push({key: `hit-${hit.id}`, kind: "hit", hit});
+    }
+  }
   return rows;
+}
+
+export function orderedGlosses(
+  hit: Pick<SearchResult, "glosses" | "match" | "matchedSense">,
+): string[] {
+  if (
+    hit.match === "ENGLISH" &&
+    hit.matchedSense != null &&
+    hit.matchedSense > 0 &&
+    hit.matchedSense < hit.glosses.length
+  ) {
+    return [
+      hit.glosses[hit.matchedSense],
+      ...hit.glosses.filter((_, index) => index !== hit.matchedSense),
+    ];
+  }
+  return hit.glosses;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchRunsWithPattern(
+  text: string,
+  pattern: RegExp,
+): Array<{text: string; matched: boolean}> {
+  const runs: Array<{text: string; matched: boolean}> = [];
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const matchedText = match[0];
+    if (index > cursor) {
+      runs.push({text: text.slice(cursor, index), matched: false});
+    }
+    if (matchedText.length > 0) {
+      runs.push({text: matchedText, matched: true});
+    }
+    cursor = index + matchedText.length;
+  }
+  if (cursor < text.length) {
+    runs.push({text: text.slice(cursor), matched: false});
+  }
+  return runs;
+}
+
+export function splitGlossHighlight(
+  text: string,
+  query: string,
+): Array<{text: string; matched: boolean}> {
+  const trimmed = query.trim();
+  if (text.length === 0 || trimmed.length === 0) {
+    return [{text, matched: false}];
+  }
+  const tokens = trimmed.match(/[a-z0-9]+(?:'[a-z0-9]+)?/gi) ?? [];
+  if (tokens.length === 0) {
+    return [{text, matched: false}];
+  }
+  const phraseBody = tokens.map(escapeRegExp).join("[\\s\\-]+");
+  const phrasePattern = new RegExp(`(?<![A-Za-z0-9'])${phraseBody}`, "gi");
+  const phraseRuns = matchRunsWithPattern(text, phrasePattern);
+  if (phraseRuns.some((run) => run.matched)) {
+    return phraseRuns;
+  }
+  if (tokens.length > 1) {
+    const tokenPattern = new RegExp(
+      `(?<![A-Za-z0-9'])(?:${tokens.map(escapeRegExp).join("|")})`,
+      "gi",
+    );
+    const tokenRuns = matchRunsWithPattern(text, tokenPattern);
+    if (tokenRuns.some((run) => run.matched)) {
+      return tokenRuns;
+    }
+  }
+  return [{text, matched: false}];
 }
 
 /** One result row: the count line, a prefix header, or the card for a hit. */
@@ -158,59 +243,124 @@ export function SearchRowSeparator({flat = false}: {flat?: boolean}) {
   return <View style={{height: spacing.m}} />;
 }
 
+/** How many recently opened words the empty search shows before "Show more". */
+const RECENT_SHOWN = 5;
+
 /**
- * The empty search's own content: the words to tap rather than type, and the drawing under them.
- * Until the reader has searched at all those words are the examples; once they have, their own
- * searched words take their place under a line naming them — the words they came back for, not a
- * lesson on what the field takes. A chip is a choice rather than typing, so it is asked for at once
- * — anything half-typed is cancelled so it cannot land over it.
+ * The empty search's own content: the words the reader opened lately, as bare rows. Until there are
+ * any, the drawing and its caption stand in so the screen is not blank.
  */
-export function SearchIdlePrompt({flat = false}: {flat?: boolean}) {
+export function SearchIdlePrompt({
+  onOpenLookup,
+  visit,
+}: {
+  /**
+   * Opens a word from the recently-looked-up list. Reopening is not a lookup: the host shows the
+   * entry without counting it.
+   */
+  onOpenLookup: (entry: SearchResult) => void;
+  /**
+   * For a host that keeps the search screen mounted while it is closed: a new number each time it
+   * opens, so the list starts collapsed again.
+   */
+  visit?: number;
+}) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
-  const searchStore = useSearchStore();
-  const {recentSearches} = React.useSyncExternalStore(
-    searchStore.subscribe,
-    searchStore.getState,
-  );
-  const firstSearch = recentSearches.length === 0;
+  const recentLookups = useRecentLookups();
+  // Nothing until the first read answers: the drawing must not flash up ahead of the list.
+  if (recentLookups == null) return null;
+  if (recentLookups.length > 0) {
+    return <RecentLookupList key={visit} entries={recentLookups} onOpen={onOpenLookup} />;
+  }
   // The list already insets itself by the screen's own content inset; the drawing takes what is
   // left of that column, up to the width it is drawn for.
   const inset = contentInsetFor(width);
   const artWidth = Math.min(ART_MAX_WIDTH, width - (inset + spacing.l) * 2);
   return (
-    <View style={styles.prompt}>
-      {!firstSearch && (
-        <Text style={[typeScale.labelLarge, {color: colors.onSurfaceVariant}]}>
-          Recent searches
-        </Text>
-      )}
-      <View style={[styles.flowRow, !firstSearch && styles.recentRow]}>
-        {(firstSearch ? SEARCH_EXAMPLES : recentSearches).map((word) => (
-          <PressableScale
-            key={word}
-            accessibilityRole="button"
-            accessibilityLabel={`Search for ${word}`}
-            onPress={() => {
-              searchStore.onQueryChange(word);
-              searchStore.searchNow();
-            }}
-            style={[styles.exampleChip, flat ? styles.exampleChipFlat : {backgroundColor: colors.surfaceVariant}]}
-          >
-            <Text numberOfLines={1} style={[typeScale.titleMedium, {color: colors.onSurface}]}>
-              {word}
-            </Text>
-          </PressableScale>
-        ))}
-      </View>
-      <View style={styles.art}>
-        <SearchArtwork width={artWidth} />
-        <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
-          Search by kanji, kana, or a reading in romaji.
-        </Text>
-      </View>
+    <View style={[styles.prompt, styles.art]}>
+      <SearchArtwork width={artWidth} />
+      <Text style={[typeScale.bodyMedium, styles.artCaption, {color: colors.onSurfaceVariant}]}>
+        Search by kanji, kana, romaji, or an English meaning.
+      </Text>
     </View>
   );
+}
+
+/** The latest few words, with the older ones behind "Show more". */
+function RecentLookupList({
+  entries,
+  onOpen,
+}: {
+  entries: SearchResult[];
+  onOpen: (entry: SearchResult) => void;
+}) {
+  const {colors} = useTheme();
+  const [expanded, setExpanded] = React.useState(false);
+  const latest = entries.slice(0, RECENT_SHOWN);
+  const older = entries.slice(RECENT_SHOWN);
+  const row = (hit: SearchResult, last: boolean) => (
+    <LookupWordRow key={hit.id} hit={hit} last={last} onPress={() => onOpen(hit)} />
+  );
+  return (
+    <View style={styles.prompt}>
+      {latest.map((hit, index) => row(hit, index === latest.length - 1 && !expanded))}
+      {older.length > 0 ? (
+        <>
+          <Collapsible expanded={expanded}>
+            {older.map((hit, index) => row(hit, index === older.length - 1))}
+          </Collapsible>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={expanded ? "Show fewer recent lookups" : "Show more recent lookups"}
+            accessibilityState={{expanded}}
+            onPress={() => setExpanded((value) => !value)}
+            style={styles.showMore}
+          >
+            <Text style={[typeScale.labelMedium, {color: colors.accent}]}>
+              {expanded ? "Show less" : "Show more"}
+            </Text>
+          </PressableScale>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The entries opened most recently on this device, read when the empty prompt appears and again
+ * whenever a word is opened or the app returns to the foreground: the prompt stays mounted behind
+ * the entry. Null until the first read answers. A read that fails keeps what was there, or counts as
+ * none if there was nothing yet — the prompt still works without it — and says so in the log.
+ */
+function useRecentLookups(): SearchResult[] | null {
+  const [entries, setEntries] = React.useState<SearchResult[] | null>(null);
+  React.useEffect(() => {
+    // Only the newest read may land: an older one can answer after it.
+    let newest = 0;
+    const read = () => {
+      const ticket = ++newest;
+      void GatenDict.recentLookups()
+        .then((list) => {
+          if (ticket === newest) setEntries(list);
+        })
+        .catch((error: unknown) => {
+          console.warn("Could not read the recent lookups", error);
+          if (ticket === newest) setEntries((previous) => previous ?? []);
+        });
+    };
+    read();
+    const unsubscribe = GatenDict.onRecentLookupsChanged(read);
+    const appState = AppState.addEventListener("change", (status) => {
+      if (status === "active") read();
+    });
+    return () => {
+      newest++;
+      unsubscribe();
+      appState.remove();
+    };
+  }, []);
+  return entries;
 }
 
 /**
@@ -265,9 +415,11 @@ export function SearchField({
   return (
     <View style={style}>
       <Animated.View
-        onTouchStartCapture={() => {
-          touched.current = true;
-        }}
+        {...({
+          onTouchStartCapture: () => {
+            touched.current = true;
+          },
+        } as object)}
         onTouchEnd={() => inputRef.current?.focus()}
         style={[
           styles.fieldShell,
@@ -279,6 +431,7 @@ export function SearchField({
       >
         <InkIcon name="search" color={colors.iconPrimary} />
         <TextInput
+          key={colors.accent}
           ref={inputRef}
           value={query}
           onChangeText={onChangeQuery}
@@ -295,10 +448,12 @@ export function SearchField({
             settle(0);
             onBlur?.();
           }}
-          accessibilityLabel="Search Japanese dictionary"
-          placeholder="猫, ねこ, neko..."
+          accessibilityLabel="Search dictionary"
+          placeholder="猫, ねこ, neko, cat"
           placeholderTextColor={colors.onSurfaceVariant}
           cursorColor={colors.accent}
+          selectionColor={colors.selection}
+          selectionHandleColor={colors.accent}
           returnKeyType="search"
           onSubmitEditing={onSearch}
           style={[styles.field, {color: colors.onSurface}]}
@@ -307,7 +462,7 @@ export function SearchField({
       </Animated.View>
       {queryLimited && (
         <Text style={[typeScale.bodySmall, styles.limitNote, {color: colors.onSurfaceVariant}]}>
-          Searches look at the first {store.QUERY_LIMIT} characters.
+          Searches look at the first {store.queryLimitFor(query)} characters.
         </Text>
       )}
     </View>
@@ -326,9 +481,19 @@ export const ResultCard = React.memo(function ResultCard({
   flat?: boolean;
 }) {
   const {colors} = useTheme();
+  const headword = displayHeadword(hit);
+  // Where the headword stands on the connected WaniKani account, from the device's local copy. The
+  // first frame has no mark; a kana-only or unmatched headword never gets one.
+  const requests = useMemo(() => lookupRequests(headword), [headword]);
+  const progress = useLookupProgress(requests).items.get(requestKey({kind: "word", text: headword}))?.progress;
+  const glossLine = useMemo(() => orderedGlosses(hit).slice(0, 3).join("; "), [hit]);
+  const glossRuns = useMemo(
+    () => (hit.match === "ENGLISH" ? splitGlossHighlight(glossLine, hit.form) : null),
+    [glossLine, hit.form, hit.match],
+  );
   return (
     <PressableCard
-      accessibilityLabel={`Open ${hit.primary}`}
+      accessibilityLabel={describeWithProgress(`Open ${headword}`, progress)}
       onPress={() => onOpen(hit.id)}
       style={[styles.resultCard, flat ? styles.resultCardFlat : {backgroundColor: colors.surfaceVariant}]}
     >
@@ -336,9 +501,10 @@ export const ResultCard = React.memo(function ResultCard({
         <View style={styles.resultMain}>
           <View style={styles.headwordRow}>
             <Text numberOfLines={1} style={[typeScale.titleMedium, {color: colors.onSurface}]}>
-              {hit.primary}
+              {headword}
             </Text>
             {hit.common && <CommonChip />}
+            {progress != null && <ProgressPips progress={progress} size={4} gap={2} />}
           </View>
           {hit.kana.length > 0 && (
             <Text
@@ -353,7 +519,17 @@ export const ResultCard = React.memo(function ResultCard({
               numberOfLines={2}
               style={[typeScale.bodyMedium, styles.glosses, {color: colors.onSurface}]}
             >
-              {hit.glosses.slice(0, 3).join("; ")}
+              {glossRuns != null
+                ? glossRuns.map((run, index) =>
+                    run.matched ? (
+                      <Text key={index} style={{color: colors.accent}}>
+                        {run.text}
+                      </Text>
+                    ) : (
+                      run.text
+                    ),
+                  )
+                : glossLine}
             </Text>
           )}
           {hit.pos.length > 0 && (
@@ -388,27 +564,16 @@ export const SEARCH_LIST_CONTENT = {
 
 const styles = StyleSheet.create({
   prompt: {padding: spacing.l},
-  flowRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.s,
-    marginTop: spacing.l,
-  },
-  // The searched words sit under the line that names them, a step closer to it than to nothing.
-  recentRow: {marginTop: spacing.s},
-  art: {alignItems: "center", marginTop: spacing.xl},
-  artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
-  exampleChip: {
-    borderRadius: shape.small,
+  // Starts on the rows' own text edge, with a full-height target.
+  showMore: {
+    alignSelf: "flex-start",
     minHeight: 48,
-    maxWidth: "100%",
+    minWidth: 48,
     justifyContent: "center",
-    paddingHorizontal: spacing.l,
-    paddingVertical: spacing.m,
+    paddingHorizontal: spacing.m,
   },
-  // Flat, the chip is the bare word: the fill and its rounding go, but the 48 dp target stays —
-  // `minWidth` is what keeps a one-character example from shrinking below it.
-  exampleChipFlat: {borderRadius: 0, paddingHorizontal: 0, minWidth: 48},
+  art: {alignItems: "center", paddingTop: spacing.xl},
+  artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
   fieldShell: {
     flexDirection: "row",
     alignItems: "center",

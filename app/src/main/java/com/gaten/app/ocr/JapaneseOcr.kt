@@ -64,23 +64,48 @@ object JapaneseOcr {
      * second PP pass over that same crop would only repeat the failure. Never throws: a failed pass
      * is an empty list, which the region path answers by reading the selection box itself.
      */
-    suspend fun detectLines(bitmap: Bitmap): List<OcrLine> = try {
-        val result = mlKitResult(bitmap)
-        val lines = ArrayList<OcrLine>()
-        for (block in result.textBlocks) {
-            for (line in block.lines) {
-                val text = line.text.trim()
-                if (text.isEmpty()) continue
-                val box = line.boundingBox ?: continue
-                lines.add(OcrLine(text, Box(box.left, box.top, box.right, box.bottom)))
+    suspend fun detectLines(bitmap: Bitmap): List<OcrLine> {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
+        val plan = LineCrop.mlKitScalePlan(bitmap.width, bitmap.height)
+        var scaled: Bitmap? = null
+        return try {
+            // ML Kit rejects bitmaps < 32 px on either side; bilinear upscaling keeps small
+            // crops readable and returned geometry is mapped back to original bitmap pixels.
+            val input = if (plan.isScaled) {
+                Bitmap.createScaledBitmap(bitmap, plan.width, plan.height, true).also { scaled = it }
+            } else {
+                bitmap
             }
+            val result = mlKitResult(input)
+            val lines = ArrayList<OcrLine>()
+            for (block in result.textBlocks) {
+                for (line in block.lines) {
+                    val text = line.text.trim()
+                    if (text.isEmpty()) continue
+                    val box = line.boundingBox ?: continue
+                    lines.add(
+                        OcrLine(
+                            text,
+                            LineCrop.unscaleBox(
+                                Box(box.left, box.top, box.right, box.bottom),
+                                plan,
+                                bitmap.width,
+                                bitmap.height
+                            )
+                        )
+                    )
+                }
+            }
+            lines
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "ML Kit Japanese OCR failed", e)
+            emptyList()
+        } finally {
+            val temp = scaled
+            if (temp != null && temp !== bitmap) temp.recycle()
         }
-        lines
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.w(TAG, "ML Kit Japanese OCR failed", e)
-        emptyList()
     }
 
     /**

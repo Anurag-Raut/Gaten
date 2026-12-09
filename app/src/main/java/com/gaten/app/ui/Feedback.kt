@@ -25,8 +25,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.gaten.app.R
 
-/** How firm a touch's feedback is: a step, a dictionary hit, or an action that landed. */
-enum class FeedbackHaptic { Tick, Lookup, Confirm }
+/**
+ * How firm a touch's feedback is: a step, a dictionary hit, or an action that landed — plus the
+ * moments of a drag ([Grab], [Snap], [Unsnap], [Land], [Remove]), each its own feel so a reader can
+ * tell by hand alone that a dragged control was picked up, locked onto a target, let go of it,
+ * landed, or was removed.
+ */
+enum class FeedbackHaptic { Tick, Lookup, Confirm, Grab, Snap, Unsnap, Land, Remove }
 
 /**
  * The two answers' own touch: the one cue in the app a reader feels rather than reads. A waveform
@@ -44,12 +49,22 @@ enum class FeedbackPattern(
     Wrong(longArrayOf(0, 45, 70, 45), intArrayOf(0, 200, 0, 200)),
 }
 
-/** The two moments in the app that carry a cue of their own. */
-enum class FeedbackSound { Added, Done }
+/** The moments in the app that carry a sound cue of their own. */
+enum class FeedbackSound {
+    Added,
+    Done,
+    AnswerRight,
+    AnswerWrong,
+    RateAgain,
+    RateHard,
+    RateGood,
+    RateEasy,
+    Match,
+}
 
 /**
  * What an action gives back: a haptic tick on the phone's own terms, the answers' own vibration
- * patterns ([pattern]), and — only when the reader has turned sounds on — one of two short cues.
+ * patterns ([pattern]), and — only when the reader has turned sounds on — one of its short cues.
  *
  * One instance belongs to one composition and owns the single [SoundPool] behind it, built on the
  * first sound actually asked for: a reader who leaves sounds off never allocates one. Cues load
@@ -80,6 +95,37 @@ class Feedback internal constructor(
                 FeedbackHaptic.Tick -> HapticFeedbackConstants.CONTEXT_CLICK
                 FeedbackHaptic.Lookup -> HapticFeedbackConstants.CLOCK_TICK
                 FeedbackHaptic.Confirm -> HapticFeedbackConstants.LONG_PRESS
+                // The drag constants are API 34; older phones get the nearest plain tick.
+                FeedbackHaptic.Grab ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        HapticFeedbackConstants.DRAG_START
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                FeedbackHaptic.Snap ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                    } else {
+                        HapticFeedbackConstants.CONTEXT_CLICK
+                    }
+                FeedbackHaptic.Unsnap ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                FeedbackHaptic.Land ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.GESTURE_END
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                FeedbackHaptic.Remove ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.CONFIRM
+                    } else {
+                        HapticFeedbackConstants.LONG_PRESS
+                    }
             }
         )
     }
@@ -160,7 +206,7 @@ class Feedback internal constructor(
     }
 
     /**
-     * Builds the pool and sets both cues loading; it is usable straight away, with the cues landing
+     * Builds the pool and sets every cue loading; it is usable straight away, with the cues landing
      * in [loaded] as they arrive.
      *
      * The load callback plays a queued cue and re-reads the preference first: sounds can be turned
@@ -191,6 +237,13 @@ class Feedback internal constructor(
         }
         load(pool, FeedbackSound.Added, R.raw.feedback_added)
         load(pool, FeedbackSound.Done, R.raw.feedback_done)
+        load(pool, FeedbackSound.AnswerRight, R.raw.feedback_answer_right)
+        load(pool, FeedbackSound.AnswerWrong, R.raw.feedback_answer_wrong)
+        load(pool, FeedbackSound.RateAgain, R.raw.feedback_rate_again)
+        load(pool, FeedbackSound.RateHard, R.raw.feedback_rate_hard)
+        load(pool, FeedbackSound.RateGood, R.raw.feedback_rate_good)
+        load(pool, FeedbackSound.RateEasy, R.raw.feedback_rate_easy)
+        load(pool, FeedbackSound.Match, R.raw.feedback_match)
         this.pool = pool
         return pool
     }

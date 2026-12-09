@@ -131,12 +131,14 @@ internal fun dueNow(cardType: Int?, dueEpochSeconds: Long?, nowSeconds: Long): B
 }
 
 /**
- * The first of [cards] AnkiDroid would show, or null when none of them is due yet.
- *
- * The queue is in the order AnkiDroid would serve it, so the first due card is the one to show.
+ * Whether AnkiDroid's learn-ahead limit reaches this card: a learning or relearning card due within
+ * [LEARN_AHEAD_SECONDS]. AnkiDroid's own reviewer shows such a card early once it has nothing else,
+ * so this only matters when no card is [dueNow]. A card whose type or due time could not be read is
+ * already [dueNow].
  */
-internal fun firstDueIndex(cards: List<QueuedCard>, nowSeconds: Long): Int? =
-    cards.indexOfFirst { dueNow(it.type, it.dueEpochSeconds, nowSeconds) }.takeIf { it >= 0 }
+internal fun withinLearnAhead(cardType: Int?, dueEpochSeconds: Long?, nowSeconds: Long): Boolean =
+    (cardType == LEARNING_CARD_TYPE || cardType == RELEARNING_CARD_TYPE) &&
+        dueEpochSeconds != null && dueEpochSeconds <= nowSeconds + LEARN_AHEAD_SECONDS
 
 /**
  * How a provider call failed, from the exception that reached this process.
@@ -189,35 +191,42 @@ private fun jsonInts(raw: String?): List<Int> {
 /**
  * The card AnkiDroid has queued, under a token that changes on every queue read.
  *
- * AnkiDroid has no idempotency of its own — a repeated grade really does reschedule — so a grade is
- * only ever sent for the token the card was loaded under, and the token is spent when the grade is
- * attempted, before AnkiDroid is called. Spending it first is what makes a reply that never arrives
- * safe: the provider cannot undo an answer, so the answer must not be sendable a second time.
+ * AnkiDroid has no idempotency of its own — a repeated grade really does reschedule — so a rating is
+ * only ever accepted for the token the card was loaded under, and the token is spent by the first
+ * rating that reaches it. A second tap therefore holds nothing, and [HeldRatings] refuses a card it
+ * already holds, so one showing of a card can never be sent twice.
  *
  * A token stops matching on the next queue read, so a stale screen cannot answer the card that has
  * taken the old one's place — the same note and card ordinal coming back after "Again" included.
  */
 internal class ReviewGate {
 
-    /** The card a token was issued for, the deck it was read from, and its answer button count. */
-    data class Armed(val token: Long, val deckId: Long, val noteId: Long, val ord: Int, val buttonCount: Int)
+    /** The card a token was issued for, with what holding its rating needs. */
+    data class Card(
+        val deckId: Long,
+        val noteId: Long,
+        val ord: Int,
+        val buttonLabels: List<String>,
+        val mediaFiles: List<String>,
+        val schedule: QueuedCard
+    )
 
     private var issued = 0L
-    private var armed: Armed? = null
+    private var armed: Card? = null
 
-    /** Issues a token for the card just read from AnkiDroid, replacing any earlier one. */
+    /** Issues a token for the card just handed to the screen, replacing any earlier one. */
     @Synchronized
-    fun arm(deckId: Long, noteId: Long, ord: Int, buttonCount: Int): Long {
+    fun arm(card: Card): Long {
         issued += 1
-        armed = Armed(issued, deckId, noteId, ord, buttonCount)
+        armed = card
         return issued
     }
 
     /** Spends [token] and returns the card it was issued for, or null when it is not the live one. */
     @Synchronized
-    fun take(token: Long): Armed? {
-        val current = armed ?: return null
-        if (current.token != token) return null
+    fun take(token: Long): Card? {
+        if (token != issued) return null
+        val current = armed
         armed = null
         return current
     }
@@ -229,6 +238,29 @@ internal class ReviewGate {
     }
 }
 
+/**
+ * How many queued cards a read for the next card looks at.
+ *
+ * The queue puts near-due learning cards first, so a card that is not due yet can sit in front of
+ * cards that are. A handful is well past the number of learning cards a collection holds at once,
+ * and reading deeper would only cost provider round-trips.
+ */
+internal const val SCHEDULE_LIMIT = 8
+
+/**
+ * How many queued cards are searched for a held card before its rating is sent. Deeper than
+ * [SCHEDULE_LIMIT], because a rating recovered later can find its card pushed back by others, and
+ * not finding it drops the rating.
+ */
+internal const val SEND_CHECK_LIMIT = 100
+
+/**
+ * The selection of a schedule read: the queue of the deck whose id is the argument, [limit] cards
+ * deep. The provider temporarily selects that deck and puts the previous one back; an id it does not
+ * know answers with an empty cursor.
+ */
+internal fun scheduleSelection(limit: Int): String = "limit=$limit, deckID=?"
+
 private const val TYPED_ANSWER_MARKER = "{{type:"
 
 /** AnkiDroid's own wording for the storage-not-configured failure it re-wraps for the binder. */
@@ -237,9 +269,16 @@ private const val STORAGE_NOT_CONFIGURED = "storage is not configured"
 /** AnkiDroid's type code for an intraday learning card, the only type with a due time. */
 private const val LEARNING_CARD_TYPE = 1
 
+/** AnkiDroid's type code for a card being relearned after a lapse. */
+private const val RELEARNING_CARD_TYPE = 3
+
+/** AnkiDroid's default learn-ahead limit, 20 minutes. A collection's own setting is not readable. */
+private const val LEARN_AHEAD_SECONDS = 1200L
+
 /**
- * How close to its due time a learning card counts as due. AnkiDroid's own Again step is a minute,
- * so a card graded that way is served at once, while an interval the user just chose is never
- * served minutes early.
+ * How close to its due time a learning card counts as due while other cards are waiting, so an
+ * interval the user just chose is not served minutes early. AnkiDroid adds a little to a one-minute
+ * Again step, so such a card can land just past this; [withinLearnAhead] is what brings it back when
+ * there is nothing else.
  */
 private const val DUE_ALLOWANCE_SECONDS = 60L

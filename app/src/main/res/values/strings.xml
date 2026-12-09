@@ -9,10 +9,12 @@
 
 <resources>
     <string name="app_name">Gaten</string>
+    <string name="accessibility_service_description">Gaten reads the text shown on your screen, and takes a screenshot for text that is not exposed as text, only when you start a Japanese lookup. Everything stays on your device.</string>
 
     <!-- General -->
     <string name="btn_cancel">Cancel</string>
     <string name="btn_close">Close</string>
+    <string name="lookup_close">Close lookup</string>
     <string name="toast_accessibility_settings_error">Could not open accessibility settings</string>
 
     <!--
@@ -26,10 +28,10 @@
 
     <!-- Accessibility Disclosure Dialog -->
     <string name="title_accessibility_permission">Grant Accessibility Permission</string>
-    <string name="body_accessibility_permission_lead">Gaten uses the accessibility service to take a screenshot of the screen only when you start a lookup, and to close the lookup when something interrupts it. The screenshot never leaves your device.</string>
+    <string name="body_accessibility_permission_lead">Gaten uses the accessibility service to read the text shown on screen and take a screenshot only when you start a lookup, and to close the lookup when something interrupts it. Nothing it reads leaves your device.</string>
     <string name="action_read_details">Read the details</string>
     <string name="action_hide_details">Hide the details</string>
-    <string name="body_accessibility_permission">Gaten uses the accessibility service to capture a screenshot when you start a lookup and detect interruptions so the lookup closes automatically. The screenshot never leaves your device — Japanese text is recognised and looked up entirely offline. The service does not read notification messages or type for you.\n\nOptional, and off until you ask: WaniKani if you connect a personal access token. Connecting checks that token with wanikani.com, and each kanji you tap asks it for that character\'s page. With a token connected, Gaten also reads your own study progress from wanikani.com - the level you are on, the reviews due now and in the next 24 hours, and how your items are spread across its review stages - and keeps it on this device for the analytics screen; no lesson or review is ever answered or changed. Your selected sentence, the other words and the screenshot stay on the device.</string>
+    <string name="body_accessibility_permission">Gaten uses the accessibility service when you start a lookup: it reads the text the app on screen shows, so what you look up is exactly what the app says, and takes a screenshot so Gaten can recognise text the app does not expose, such as images, video and manga. It also detects interruptions so the lookup closes automatically. Neither the screen text nor the screenshot ever leaves your device — Japanese text is looked up entirely offline. Gaten does not read password fields or notification messages, and it does not type for you.\n\nOptional, and off until you ask: WaniKani if you connect a personal access token. Connecting checks that token with wanikani.com, and each kanji you tap asks it for that character\'s page. With a token connected, Gaten also reads your own study progress from wanikani.com - the level you are on, the reviews due now and in the next 24 hours, and how your items are spread across its review stages - and keeps it on this device for the analytics screen; no lesson or review is ever answered or changed. Your selected sentence, the other words and the screenshot stay on the device.</string>
     <string name="label_accessibility_agree">I understand how this permission will be used and agree to proceed</string>
 
     <!--

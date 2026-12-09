@@ -20,7 +20,13 @@ internal data class WaniKaniEntitlement(
     val maxLevelGranted: Int,
     val type: Type,
     /** When the paid period ends, in epoch milliseconds; null for a free or lifetime account. */
-    val periodEndsAt: Long?
+    val periodEndsAt: Long?,
+    /**
+     * The account's own `preferences.lessons_batch_size` from the same `GET /user`, or null when the
+     * response carried none (an older cached copy, or a body without preferences). Read as a number
+     * to teach in one sitting, never as an entitlement: it widens nothing.
+     */
+    val lessonsBatchSize: Int? = null
 ) {
 
     /** What `subscription.type` may say. */
@@ -45,7 +51,8 @@ internal data class WaniKaniEntitlement(
     /** The JSON this is cached as; [decodeEntitlement] is the only reader. */
     fun toJson(): String =
         """{"max_level_granted":$maxLevelGranted,"type":"${type.name.lowercase()}",""" +
-            """"period_ends_at":${periodEndsAt ?: "null"}}"""
+            """"period_ends_at":${periodEndsAt ?: "null"},""" +
+            """"lessons_batch_size":${lessonsBatchSize ?: "null"}}"""
 
     companion object {
         /** The level a free account is granted; WaniKani's own value for `max_level_granted`. */

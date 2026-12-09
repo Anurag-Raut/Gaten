@@ -10,9 +10,8 @@
  * bottom (the lookup sheet reads the same way). The entry is resolved by id from the shared search
  * store so a restored route never carries stale result data.
  */
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import React, {useCallback, useMemo, useRef, useState} from "react";
 import {
-  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,33 +22,42 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useFocusEffect} from "@react-navigation/native";
 import {Button, Icon, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
-import {ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
+import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
+import {KanjiPillList} from "../reference/KanjiPillList";
+import {MeaningSection} from "../reference/ReferenceSenses";
 import {PressableScale, heldTone} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
-import {useTheme, type ThemeColors} from "../theme";
-import {CONTENT_COLUMN, contentInsetFor, KANJI_LETTERING, shape, spacing, typeScale} from "../tokens";
-import type {SearchResult} from "../../native/GatenDict";
+import {useTheme} from "../theme";
+import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import {BusySpinner, LoadingLine} from "../review/review-ui";
 import * as GatenAnki from "../../native/GatenAnki";
 import type {AnkiDeckResult} from "../../native/GatenAnki";
 import * as GatenDict from "../../native/GatenDict";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import {hitFor, useSearchState} from "./searchStore";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
+import {ProgressLine} from "../wanikani/LookupProgressMark";
+import {lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
+import {useLookupProgress} from "../wanikani/useLookupProgress";
+import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
+import {LookupCountLine} from "./LookupRows";
+import type {WordOrigin} from "../navigation";
 
 export interface SearchWordScreenProps {
   entryId: number;
+  /**
+   * Where the reader opened the word from. Only "search" — a search result — counts as a lookup;
+   * a word reopened from Home's "Looked up often" or the recent list, or with no origin, does not.
+   */
+  origin?: WordOrigin;
   onBack: () => void;
   onOpenKanji: (character: string) => void;
 }
 
-/** Section boundaries: the muted ink at a third, so they read apart from the row rules' hairline. */
-function sectionRule(colors: ThemeColors): string {
-  return `${colors.onSurfaceVariant}52`;
-}
-
-export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScreenProps) {
+export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchWordScreenProps) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
   const {width} = useWindowDimensions();
@@ -61,6 +69,9 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
   // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
   const ankiBarPresent = anki.ankiStatus === "ready";
   const recordedEntryId = useRef<number | null>(null);
+  const countedEntryId = useRef<number | null>(null);
+  // How often this word was looked up in 30 days, read after this visit's own lookup is counted.
+  const [lookupCount, setLookupCount] = useState<{entryId: number; count: number} | null>(null);
   // The WaniKani kanji section is only there when WaniKani can answer for it, so the token's
   // presence is read here rather than assumed. It is stored or forgotten on the WaniKani settings
   // page, which this screen returns from, so reading on arrival covers every way it changes.
@@ -85,12 +96,30 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
             console.warn("Could not save the recent word lookup", error);
           });
         }
+        const readCount = () => {
+          void GatenDict.lookupCount(entry.id)
+            .then((count) => {
+              if (!cancelled) setLookupCount({entryId: entry.id, count});
+            })
+            .catch((error: unknown) => console.warn("Could not read the lookup count", error));
+        };
+        if (origin === "search" && countedEntryId.current !== entry.id) {
+          countedEntryId.current = entry.id;
+          void GatenDict.recordLookup(entry, "search")
+            .catch((error: unknown) => {
+              countedEntryId.current = null;
+              console.warn("Could not count the word lookup", error);
+            })
+            .finally(readCount);
+        } else {
+          readCount();
+        }
         void anki.prepareExport(entry);
       }
       return () => {
         cancelled = true;
       };
-    }, [entryId]),
+    }, [entryId, origin]),
   );
 
   if (!hit) {
@@ -133,17 +162,20 @@ export function SearchWordScreen({entryId, onBack, onOpenKanji}: SearchWordScree
           {paddingHorizontal: inset, paddingBottom: ankiBarPresent ? 0 : insets.bottom + spacing.xl},
         ]}
       >
-        <HeadwordSection hit={hit} />
+        <HeadwordSection
+          hit={hit}
+          lookupCount={lookupCount?.entryId === hit.id ? lookupCount.count : null}
+        />
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
-        <OtherSpellingsRow primary={hit.primary} spellings={hit.kanji} />
+        <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
-            characters={distinctIdeographs(hit.primary)}
+            characters={distinctIdeographs(displayHeadword(hit))}
             onOpenKanji={onOpenKanji}
           />
         )}
-        <ExampleSentencesSection term={hit.primary} />
+        <ExampleSentencesSection term={displayHeadword(hit)} />
         {/* The Anki action ends the entry's content, so the reader scrolls to it with the entry it
             belongs to, drawn as the entry's own last section: its rule, row and action share the
             section grid the sections above it use. */}
@@ -162,18 +194,32 @@ function WordAppBar({onBack}: {onBack: () => void}) {
   );
 }
 
-export function HeadwordSection({hit}: {hit: SearchResult}) {
+export function HeadwordSection({
+  hit,
+  lookupCount,
+}: {
+  hit: SearchResult;
+  /** Lookups of this word in 30 days, drawn as the tally line from the second one on. */
+  lookupCount?: number | null;
+}) {
   const {colors} = useTheme();
-  const readings = hit.kana.filter((reading) => reading !== hit.primary);
+  const headword = displayHeadword(hit);
+  const readings = hit.kana.filter((reading) => reading !== headword);
+  // Where the headword stands on the connected WaniKani account, from the device's local copy: the
+  // first frame has no mark, and a kana-only or unmatched word never gets one.
+  const requests = useMemo(() => lookupRequests(headword), [headword]);
+  const progress = useLookupProgress(requests);
+  const headwordProgress = progress.items.get(requestKey({kind: "word", text: headword}))?.progress;
   const posSummary = hit.pos[0]
     ? compactPartOfSpeech(hit.pos[0]).split(" / ")[0].replace(/s$/i, "")
     : null;
 
   return (
-    <View style={[styles.headwordSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.headwordSection, {borderBottomColor: colors.outlineVariant}]}>
       {/* The headword is the page's anchor: the same role the Anki answer and the lookup sheet's
           entry wear, so a word does not change size as the reader moves between them. */}
-      <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{hit.primary}</Text>
+      <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{headword}</Text>
+      {headwordProgress != null && <ProgressLine progress={headwordProgress} />}
       {readings.length > 0 && (
         <Text
           style={[typeScale.readingLine, {color: colors.onSurfaceVariant, marginTop: spacing.s}]}
@@ -188,82 +234,9 @@ export function HeadwordSection({hit}: {hit: SearchResult}) {
           {posSummary && <Text style={{color: colors.primary}}>{posSummary}</Text>}
         </Text>
       )}
+      <LookupCountLine count={lookupCount} />
     </View>
   );
-}
-
-// Preview five dictionary senses, preserving their grouping, and reveal the rest on request.
-export function MeaningSection({glosses, partsOfSpeech}: {
-  glosses: string[];
-  partsOfSpeech: string[];
-}) {
-  const {colors} = useTheme();
-  const [expanded, setExpanded] = useState(false);
-  const meaningRows = glosses.map((gloss, index) =>
-    // The leading sense is the entry's value, drawn in the accent like every other meaning on the app; the
-    // senses after it are plain dictionary lines, set apart by space rather than hairline rules.
-    index === 0 ? (
-      <ReferenceValue key={`${index}-${gloss}`}>{capitaliseGloss(gloss)}</ReferenceValue>
-    ) : (
-      <Text
-        key={`${index}-${gloss}`}
-        style={[typeScale.bodyMedium, {color: colors.onSurface, marginTop: spacing.m}]}
-      >
-        {capitaliseGloss(gloss)}
-      </Text>
-    ),
-  );
-  return (
-    <View style={[styles.meaningSection, {borderBottomColor: sectionRule(colors)}]}>
-      <ReferenceSection title="Meanings" topGap={0}>
-        {glosses.length === 0 ? (
-          <Text
-            style={[typeScale.bodyMedium, styles.meaningFallback, {color: colors.onSurfaceVariant}]}
-          >
-            The dictionary has no gloss for this entry.
-          </Text>
-        ) : (
-          <>
-            {meaningRows.slice(0, 5)}
-            {glosses.length > 5 && (
-              <Collapsible expanded={expanded}>{meaningRows.slice(5)}</Collapsible>
-            )}
-          </>
-        )}
-      </ReferenceSection>
-      {glosses.length > 5 && (
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityState={{expanded}}
-          onPress={() => setExpanded((value) => !value)}
-          style={styles.meaningAction}
-        >
-          <DisclosureChevron expanded={expanded} color={colors.primary} size={20} />
-          <Text style={[typeScale.labelLarge, styles.meaningActionLabel, {color: colors.primary}]}>
-            {expanded ? "Show fewer meanings" : `View all meanings (${glosses.length})`}
-          </Text>
-        </PressableScale>
-      )}
-      {partsOfSpeech.length > 0 && (
-        <ReferenceSection title="Part of speech" topGap={spacing.xl}>
-          <Text
-            style={[
-              typeScale.bodyMedium,
-              styles.partsOfSpeechValue,
-              {color: colors.onSurfaceVariant},
-            ]}
-          >
-            {partsOfSpeech.join(" / ")}
-          </Text>
-        </ReferenceSection>
-      )}
-    </View>
-  );
-}
-
-/** The dictionary states senses in lower case; each is presented as its own line, as before. */
-function capitaliseGloss(gloss: string): string {
-  return gloss.length > 0 ? `${gloss[0].toUpperCase()}${gloss.slice(1)}` : gloss;
 }
 
 function compactPartOfSpeech(label: string): string {
@@ -284,7 +257,7 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
       accessibilityHint={expanded ? "Collapse other spellings" : "Expand other spellings"}
       accessibilityState={{expanded}}
       onPress={() => setExpanded((value) => !value)}
-      style={[styles.spellingsRow, {borderBottomColor: sectionRule(colors)}]}
+      style={[styles.spellingsRow, {borderBottomColor: colors.outlineVariant}]}
     >
       <View style={styles.detailRowContent}>
         <Text style={[typeScale.labelLarge, styles.detailLabel, {color: colors.onSurface}]}>
@@ -336,38 +309,17 @@ export function WordKanjiSection({
   if (characters.length === 0) return null;
 
   return (
-    <View style={[styles.kanjiSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.kanjiSection, {borderBottomColor: colors.outlineVariant}]}>
       <View style={styles.kanjiHeading}>
         <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
           {label}
         </Text>
-        <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>
+        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
           {characters.length} {characters.length === 1 ? "character" : "characters"}
         </Text>
       </View>
       <View style={styles.kanjiTiles}>
-        {characters.map((character) => (
-          <PressableScale
-            key={character}
-            accessibilityRole="button"
-            accessibilityLabel={`${label} details for ${character}`}
-            accessibilityHint="Opens the kanji details"
-            onPress={() => onOpenKanji(character)}
-            style={[
-              styles.kanjiTile,
-              flat
-                ? styles.kanjiTileFlat
-                : {
-                    backgroundColor: colors.surfaceVariant,
-                    borderColor: colors.outlineVariant,
-                  },
-            ]}
-          >
-            <Text style={[typeScale.displaySmall, KANJI_LETTERING, {color: colors.onSurface}]}>
-              {character}
-            </Text>
-          </PressableScale>
-        ))}
+        <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
       </View>
     </View>
   );
@@ -376,89 +328,42 @@ export function WordKanjiSection({
 /**
  * The bundled Tanaka Corpus's sentences for `term`, shortest first — read from the on-device
  * corpus, never the network. The word detail page and the lookup sheet's entry both render this,
- * so the overlay offers the same detail as the full page. Three states: the lookup is unanswered
- * (a muted line, not an empty section), no sentence carries the word, or the sentences themselves.
+ * so the overlay offers the same detail as the full page.
  */
 export function ExampleSentencesSection({term}: {term: string}) {
   const {colors} = useTheme();
-  const [examples, setExamples] = useState<GatenDict.SentenceExample[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setExamples(null);
-    setFailed(false);
-    if (term.length === 0) {
-      setExamples([]);
-      return;
-    }
-    void GatenDict.lookupExamples(term)
-      .then((found) => {
-        if (!cancelled) setExamples(found);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setFailed(true);
-          console.warn("Could not read example sentences", error);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [term]);
+  const {examples, failed} = useExampleSentences(term);
 
   return (
-    <View style={[styles.examplesSection, {borderBottomColor: sectionRule(colors)}]}>
+    <View style={[styles.examplesSection, {borderBottomColor: colors.outlineVariant}]}>
       <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
         Example sentences
       </Text>
-      {failed ? (
-        // A read failure is not an empty corpus: it says so, and what to do, rather than claiming
-        // the word has no examples.
-        <Text style={[typeScale.bodyMedium, styles.examplesState, {color: colors.error}]}>
-          Could not read example sentences. Reopen the word to try again.
-        </Text>
-      ) : examples === null ? (
-        <Text style={[typeScale.bodyMedium, styles.examplesState, {color: colors.onSurfaceVariant}]}>
-          Finding examples…
-        </Text>
-      ) : examples.length === 0 ? (
-        <Text style={[typeScale.bodyMedium, styles.examplesState, {color: colors.onSurfaceVariant}]}>
-          No example sentences found for this word.
-        </Text>
-      ) : (
-        <View style={styles.examplesList}>
-          {examples.map((example, index) => (
-            <View
-              key={`${index}-${example.japanese}`}
-              style={[
-                styles.exampleRow,
-                index > 0 && {borderTopWidth: 1, borderTopColor: colors.outlineVariant},
-              ]}
-            >
-              <Text style={[typeScale.bodyLarge, {color: colors.onSurface}]}>{example.japanese}</Text>
-              <Text
-                style={[typeScale.bodySmall, styles.exampleEnglish, {color: colors.onSurfaceVariant}]}
-              >
-                {example.english}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
+      <ExampleSentencesBody
+        examples={examples}
+        failed={failed}
+        failedMessage="Could not read example sentences. Reopen the word to try again."
+      />
     </View>
   );
 }
 
-/** Renders the export deck picker and filled Anki action, preserving export and deck-save states. */
+/** Renders the export deck picker and the Add or Remove action, preserving export and deck-save states. */
 export function AddToAnkiBar({
   entry,
   anki,
   exportState,
+  onInlineConfirmLayout,
 }: {
   entry: SearchResult;
   anki: AnkiExport;
   exportState: ExportState;
+  /**
+   * Given by a host that cannot raise a dialog — the lookup sheet lives in a service window, which
+   * a Modal cannot attach to — so the removal confirmation is drawn in place of the button; called
+   * once it is laid out, for the host to bring it into view.
+   */
+  onInlineConfirmLayout?: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
@@ -475,10 +380,16 @@ export function AddToAnkiBar({
   // than leaving an orphaned deck row or empty space behind.
   if (anki.ankiStatus !== "ready") return null;
 
-  const busy = exportState.kind === "checking" || exportState.kind === "busy";
+  const removing = exportState.kind === "removing";
+  const busy = exportState.kind === "checking" || exportState.kind === "busy" || removing;
   const enabled = exportState.kind === "idle" || exportState.kind === "failed";
+  const celebrating = anki.celebrating === entry.id;
+  // A word that is in Anki trades the add action for removal, once the "Added ✓" cue has passed.
+  const removable = removing || (exportState.kind === "done" && !celebrating);
+  const confirm = exportState.kind === "done" ? exportState.confirm : undefined;
+  const inline = onInlineConfirmLayout != null;
   // An export in flight owns the saved configuration, so the deck cannot be moved under it.
-  const deckLocked = deckSaving || busy;
+  const deckLocked = deckSaving || busy || confirm != null;
 
   /**
    * Read AnkiDroid's decks. A failure is reported and leaves the list unread, so the next open
@@ -527,19 +438,9 @@ export function AddToAnkiBar({
     }
   };
 
-  const buttonLabel = (() => {
-    if (anki.celebrating === entry.id) {
-      return "Added ✓";
-    }
-    if (exportState.kind === "done") {
-      return exportState.outcome === "added" ? "Added" : "Already in Anki";
-    }
-    return "Add to Anki";
-  })();
-
   return (
     // The entry's last section. It draws no rule of its own: the section above always ends on one
-    // (Meanings is unconditional), and the deck row keeps the page's detail-row height and padding,
+    // (Meaning is unconditional), and the deck row keeps the page's detail-row height and padding,
     // so it sits on the same rhythm as the rows above it. The 24 dp under the action, above the
     // bottom inset, keep the button off the screen's edge.
     <View style={{paddingBottom: insets.bottom + spacing.xl}}>
@@ -601,11 +502,7 @@ export function AddToAnkiBar({
                   </Text>
                 </PressableScale>
               ) : decks === null ? (
-                <Text
-                  style={[typeScale.bodyMedium, styles.deckNote, {color: colors.onSurfaceVariant}]}
-                >
-                  Reading Anki decks…
-                </Text>
+                <LoadingLine text="Reading Anki decks" size="medium" style={styles.deckNote} />
               ) : decks.length === 0 ? (
                 <Text
                   style={[typeScale.bodyMedium, styles.deckNote, {color: colors.onSurfaceVariant}]}
@@ -644,10 +541,38 @@ export function AddToAnkiBar({
             </ScrollView>
           </Collapsible>
         </View>
+        {confirm != null && inline ? (
+          <View onLayout={onInlineConfirmLayout}>
+            <RemoveFromAnkiConfirm
+              inline
+              plan={confirm}
+              onCancel={() => anki.cancelRemoval(entry.id)}
+              onConfirm={() => void anki.confirmRemoval(entry)}
+            />
+          </View>
+        ) : removable ? (
+          // Outlined in the error ink under a trash glyph, so it never reads as the filled Add.
+          // Keyed apart from Add, so none of its animated press fill is carried over to this surface.
+          <Button
+            key="remove"
+            fullWidth
+            variant="destructive"
+            disabled={removing || deckSaving}
+            surfaceWhileDisabled={removing}
+            label={removing ? undefined : "Remove from Anki"}
+            accessibilityLabel={removing ? "Contacting Anki" : "Remove from Anki"}
+            accessibilityHint="Asks before deleting the card and its review history"
+            leading={(ink) =>
+              removing ? <BusySpinner size={20} color={ink} /> : <Icon name="delete" size={18} color={ink} />
+            }
+            onPress={() => void anki.requestRemoval(entry)}
+          />
+        ) : (
         <Button
+          key="add"
           fullWidth
           disabled={!enabled || deckSaving}
-          label={busy ? undefined : buttonLabel}
+          label={busy ? undefined : celebrating ? "Added ✓" : "Add to Anki"}
           // Scale down while held and back up on release, alongside the held tone and click haptic.
           pressScale={{
             from: colors.actionPrimary,
@@ -655,18 +580,29 @@ export function AddToAnkiBar({
           }}
           leading={
             busy ? (
-              <ActivityIndicator size="small" color={colors.onActionPrimary} />
-            ) : exportState.kind === "idle" || exportState.kind === "failed" ? (
+              <BusySpinner size={20} color={colors.onActionPrimary} />
+            ) : enabled ? (
               <Icon name="add" size={18} color={colors.onActionPrimary} />
             ) : null
           }
           onPress={() => void anki.addToAnki(entry)}
         />
+        )}
+        {confirm != null && !inline && (
+          <RemoveFromAnkiConfirm
+            plan={confirm}
+            onCancel={() => anki.cancelRemoval(entry.id)}
+            onConfirm={() => void anki.confirmRemoval(entry)}
+          />
+        )}
         {deckError !== null && (
           <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{deckError}</Text>
         )}
         {exportState.kind === "failed" && (
           <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{exportState.message}</Text>
+        )}
+        {exportState.kind === "done" && exportState.removeError != null && (
+          <Text style={[typeScale.bodyMedium, {color: colors.error}]}>{exportState.removeError}</Text>
         )}
       </View>
     </View>
@@ -677,19 +613,8 @@ const styles = StyleSheet.create({
   root: {flex: 1},
   body: {flex: 1},
   scrollContent: {...CONTENT_COLUMN, paddingTop: spacing.xl, paddingBottom: spacing.xl},
-  headwordSection: {paddingBottom: spacing.xl, borderBottomWidth: 1},
+  headwordSection: {paddingBottom: spacing.l, borderBottomWidth: 1},
   metadata: {...typeScale.bodyMedium, marginTop: spacing.m},
-  meaningSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
-  meaningAction: {
-    minHeight: 48,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.s,
-    paddingVertical: spacing.m,
-  },
-  meaningActionLabel: {flexShrink: 1},
-  partsOfSpeechValue: {marginTop: spacing.xs},
-  meaningFallback: {marginTop: spacing.m},
   detailLabel: {flex: 1},
   spellingsRow: {borderBottomWidth: 1},
   detailRowContent: {
@@ -704,24 +629,10 @@ const styles = StyleSheet.create({
   alternativeRow: {minHeight: 40, justifyContent: "center", paddingVertical: spacing.s},
   // Ends on the section rule like the sections above, so the entry's last boundary is drawn once by
   // whichever section is last.
-  kanjiSection: {paddingVertical: spacing.xl, borderBottomWidth: 1},
-  kanjiHeading: {flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
-  kanjiTiles: {flexDirection: "row", flexWrap: "wrap", gap: spacing.m, marginTop: spacing.m},
-  kanjiTile: {
-    width: 58,
-    height: 58,
-    borderRadius: shape.empty,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  // Flat, the tile keeps its 58 dp target and the glyph on it; the fill, rounding and border go.
-  kanjiTileFlat: {borderRadius: 0, borderWidth: 0},
+  kanjiSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
+  kanjiHeading: {flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
+  kanjiTiles: {marginTop: spacing.m},
   examplesSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
-  examplesState: {marginTop: spacing.m},
-  examplesList: {marginTop: spacing.s},
-  exampleRow: {paddingVertical: spacing.l},
-  exampleEnglish: {marginTop: spacing.xs},
   // The section's own rhythm is the detail rows' (`detailRowContent`): the same 58 dp box with the
   // same vertical padding, so the deck row does not carry air the rows above it do not.
   ankiContent: {...CONTENT_COLUMN, gap: spacing.s},

@@ -23,11 +23,30 @@
  * full-screen with no bottom bar by the shell's own rule, so the flow does not have to ask for it.
  */
 import {isKanaOnly, romajiToHiragana} from "./wanikani-romaji";
+import {
+  NUDGE_THAT_IS_THE_MEANING,
+  meaningNudge,
+  nConversionNudge,
+  readingEntryNudge,
+  readingTypeNudge,
+  restoreOrder,
+  takeSessionItems,
+  wrapUpOrder,
+} from "./review-session";
 import {meaningMatches} from "./meaning-match";
-import {teachBack, teachDone, teachForward, teachPartsOf} from "./wanikani-lesson-steps";
+import {
+  lessonQuizQueue,
+  lessonStepsOf,
+  requeueMissed,
+  teachBack,
+  teachDone,
+  teachForward,
+  teachPartsOf,
+} from "./wanikani-lesson-steps";
 import * as Anki from "../../native/GatenAnki";
 import {noteSupportMoment} from "../support/support-moments";
 import * as WaniKani from "../../native/GatenWaniKani";
+import type {WaniKaniOutboxState} from "../../native/GatenWaniKani";
 import {getAnkiDecks, loadAnkiDecks} from "../anki/useAnkiDecks";
 import {
   getWaniKaniStats,
@@ -35,6 +54,7 @@ import {
   loadWaniKaniStats,
   resetWaniKaniStats,
 } from "../analytics/useWaniKaniStats";
+import {triggerLookupProgressSync} from "../wanikani/useLookupProgressSync";
 import type {
   AnkiCardResult,
   AnkiDeckResult,
@@ -44,7 +64,10 @@ import type {
   WaniKaniFailure,
   WaniKaniLessonItem,
   WaniKaniLearningPreferences,
+  WaniKaniLessonOverview,
+  WaniKaniSavedLesson,
   WaniKaniReviewItem,
+  WaniKaniReviewPreferences,
 } from "../../native/GatenWaniKani";
 
 /** Why an Anki review cannot go on — the Kotlin AnkiReviewFailure's own names. */
@@ -101,6 +124,19 @@ export interface WaniKaniSession {
    */
   entryRefused: boolean;
   /**
+   * Why the last check refused the entry, when it was a nudge rather than invalid characters: the
+   * answer was right in the wrong place ("That's the reading. Type the meaning."). Null means the
+   * plain invalid-characters refusal. Cleared with `entryRefused`, by the next keystroke.
+   */
+  refusalText: string | null;
+  /**
+   * True once the reader has asked to wrap up: no new subject starts, the subjects already begun and
+   * a handful already queued are finished, and the session ends with its normal summary.
+   */
+  wrapUp: boolean;
+  /** The queue as it stood before a wrap-up trimmed it, so tapping Wrap up again can restore it. */
+  fullOrder: WaniKaniPrompt[] | null;
+  /**
    * The wrong answer the reader was stopped on, kept so an edited retry can be told from the
    * unchanged one: the field stays editable at that stop, and Enter judges an entry the reader has
    * changed instead of clearing it. Empty whenever no wrong answer is held.
@@ -136,9 +172,9 @@ export interface WaniKaniSession {
 
 /**
  * One lesson batch in progress: the subjects being taught and then quizzed, and how far the reader is
- * through them. The counts of wrong answers are the ones the lesson quiz tracks so a wrong answer can
- * be remembered, but a lesson is finished with `PUT /assignments/<id>/start`, not with a review, so
- * nothing is sent back until the subject's quiz is fully correct.
+ * through them. The quiz is a queue of prompts: a passed one leaves it, a missed one stops on its
+ * answer and then moves further back. A lesson is finished with `PUT /assignments/<id>/start`, not
+ * with a review, so nothing is sent back until every part of the subject has been passed.
  *
  * Each subject is started the moment its quiz is passed, so leaving mid-batch keeps the ones already
  * finished and returns the rest to the lessons queue.
@@ -148,18 +184,31 @@ export interface WaniKaniLessonSession {
   batch: WaniKaniLessonItem[];
   /** How many lessons are still queued after this batch, for the closing line. */
   remaining: number;
-  /** `teaching` one step at a time, then `quizzing` them; `starting` sends a finished one. */
-  phase: "teaching" | "quizzing" | "starting" | "startFailed";
+  /**
+   * `teaching` one step at a time, then `quizzing` them. `reviewed` is a wrong answer's own stop,
+   * and `starting` sends a finished subject.
+   */
+  phase: "teaching" | "quizzing" | "reviewed" | "starting" | "startFailed";
   /** The subject being taught, and which of its steps is on screen — see `lessonStepsOf`. */
   teachIndex: number;
   teachStep: number;
+  /** The quiz prompts still owed; `queue[0]` is the one on screen. */
+  queue: WaniKaniPrompt[];
+  /** The parts passed so far, one entry per subject of the batch. */
+  done: {meaning: boolean; reading: boolean}[];
+  /** The subject on screen and the part of it being asked — `queue[0]`, kept for the views. */
   quizIndex: number;
   part: "meaning" | "reading";
+  /** Counts the prompts put on screen, so the same prompt asked again starts a fresh card. */
+  turn: number;
   entry: string;
+  /** As in a review: the last check refused the entry rather than judging it. */
+  entryRefused: boolean;
+  refusalText: string | null;
+  /** Wrong answers across the batch, per part. */
   incorrectMeaning: number;
   incorrectReading: number;
   feedback: {tone: "right" | "wrong"; text: string} | null;
-  retrying: boolean;
   /** Why the last start failed, or null when it has not failed - or the token was refused. */
   failure: WaniKaniFailure | null;
   /** True when the start was refused for the token rather than for the network. */
@@ -207,9 +256,16 @@ export interface WaniKaniHubState {
   pausedReview: WaniKaniSession | null;
   reviewFailure: WaniKaniHubIssue | null;
   lessonFailure: WaniKaniHubIssue | null;
+  /**
+   * What the lessons row knows from the device alone: the Apprentice pause, the account's batch size
+   * and the batch left part-way, which survives the app being closed. Null until first read.
+   */
+  lessonOverview?: WaniKaniLessonOverview | null;
   learningPreferences?: WaniKaniLearningPreferences | null;
   learningPreferencesFailed?: boolean;
   sessionFinished?: boolean;
+  /** Finished answers kept on the device and not yet at WaniKani, and any WaniKani refused. */
+  outbox?: WaniKaniOutboxState | null;
   /**
    * The one row action the reader is waiting on — the queue or the sync they just tapped — or null
    * when nothing of theirs is in flight. A background refresh leaves it null, so a row the reader
@@ -252,7 +308,8 @@ export type ReviewStep =
       kind: "failed";
       failure: ReviewFailure;
       detail?: string;
-      afterGrade: boolean;
+      /** Ratings still held on the device because they could not be sent. */
+      unsent: number;
     }
   | { kind: "wkConnect"; rejected: boolean }
   | WaniKaniHubState
@@ -273,6 +330,10 @@ export interface ReviewState {
   busy: boolean;
   expandedKanji: string | null;
   expandedRadical: number | null;
+  /** Whether an Anki rating is still held on the device, and so can be taken back. */
+  canUndo: boolean;
+  /** An undo is in flight. */
+  undoing: boolean;
 }
 
 /** What connecting from the connection screen answered, for that screen to say. */
@@ -348,6 +409,15 @@ function failureOf(error: unknown): { failure: ReviewFailure; detail?: string } 
   return { failure: "PROVIDER", detail };
 }
 
+/** What a bridge rejection said about the held ratings: how many are unsent, and how far they got. */
+function heldInfoOf(error: unknown): { unsent: number; flushedThrough: number } {
+  const info =
+    typeof error === "object" && error != null && "userInfo" in error
+      ? (error.userInfo as { unsent?: number; flushedThrough?: number } | null | undefined)
+      : null;
+  return { unsent: info?.unsent ?? 0, flushedThrough: info?.flushedThrough ?? 0 };
+}
+
 /** The WaniKani failure a bridge rejection carried; a bridge-level error is the network's own. */
 function waniKaniFailureOf(error: unknown): WaniKaniFailure {
   if (typeof error === "object" && error != null && "code" in error) {
@@ -368,7 +438,7 @@ function isTerminalWaniKaniStatus(status: string): boolean {
 }
 
 /** The parts one subject asks for: its meaning, and its reading when WaniKani quizzes one. */
-function partsOf(item: WaniKaniReviewItem): number {
+function partsOf(item: Pick<WaniKaniReviewItem, "readings">): number {
   return item.readings.length > 0 ? 2 : 1;
 }
 
@@ -547,9 +617,8 @@ export function buildWaniKaniPromptOrder(
 }
 
 /**
- * How many lessons one batch teaches before quizzing them: WaniKani's own default lesson batch size.
- * The API lets a client choose, and the account's stored preference is not read here - that would be
- * another request on every queue read, kept as a follow-up rather than paid per batch.
+ * WaniKani's own default lesson batch size: what a batch holds until the account's own
+ * `lessons_batch_size` (read natively from `GET /user`) says otherwise.
  */
 export const LESSON_BATCH_SIZE = 5;
 
@@ -567,6 +636,9 @@ function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
     part: first.part,
     entry: "",
     entryRefused: false,
+    refusalText: null,
+    wrapUp: false,
+    fullOrder: null,
     reviewedEntry: "",
     incorrectMeaning: 0,
     incorrectReading: 0,
@@ -612,6 +684,7 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
     doneParts,
     entry: "",
     entryRefused: false,
+    refusalText: null,
     reviewedEntry: "",
     incorrectMeaning: wrong.meaning,
     incorrectReading: wrong.reading,
@@ -621,6 +694,270 @@ function atPrompt(session: WaniKaniSession, cursor: number, doneParts: number): 
     failure: null,
     authRejected: false,
   };
+}
+
+/** The parts a subject is quizzed on. */
+function lessonParts(item: WaniKaniLessonItem): ("meaning" | "reading")[] {
+  return item.readings.length > 0 ? ["meaning", "reading"] : ["meaning"];
+}
+
+function noPartsDone(batch: WaniKaniLessonItem[]): WaniKaniLessonSession["done"] {
+  return batch.map(() => ({meaning: false, reading: false}));
+}
+
+function withPartDone(
+  done: WaniKaniLessonSession["done"],
+  prompt: WaniKaniPrompt
+): WaniKaniLessonSession["done"] {
+  return done.map((entry, index) =>
+    index === prompt.index ? {...entry, [prompt.part]: true} : entry
+  );
+}
+
+/** Whether passing [prompt] passes its subject: every other part of it is already done. */
+function finishesSubject(
+  batch: WaniKaniLessonItem[],
+  done: WaniKaniLessonSession["done"],
+  prompt: WaniKaniPrompt
+): boolean {
+  return lessonParts(batch[prompt.index]).every(
+    (part) => part === prompt.part || done[prompt.index][part]
+  );
+}
+
+/** The lesson moved to the first prompt of [queue], with a clear field. */
+function atLessonPrompt(
+  session: WaniKaniLessonSession,
+  queue: WaniKaniPrompt[],
+  doneParts: number
+): WaniKaniLessonSession {
+  return {
+    ...session,
+    phase: "quizzing",
+    queue,
+    quizIndex: queue[0].index,
+    part: queue[0].part,
+    turn: session.turn + 1,
+    entry: "",
+    entryRefused: false,
+    refusalText: null,
+    feedback: null,
+    failure: null,
+    authRejected: false,
+    doneParts,
+  };
+}
+
+/**
+ * The saved place of [session] as the device keeps it: ids, parts and position only. A subject whose
+ * quiz passed but whose start is not confirmed (`starting`, `startFailed`) is saved as quizzing with
+ * its start pending, so coming back offers to send it again rather than asking the quiz twice. A
+ * wrong answer being read is saved with its prompt already moved back, so closing the app does not
+ * undo the miss.
+ */
+export function savedLessonOf(session: WaniKaniLessonSession): WaniKaniSavedLesson {
+  const queue = session.phase === "reviewed" ? requeueMissed(session.queue) : session.queue;
+  const head = queue[0] ?? {index: session.quizIndex, part: session.part};
+  return {
+    subjectIds: session.batch.map((item) => item.subjectId),
+    phase: session.phase === "teaching" ? "teaching" : "quizzing",
+    teachIndex: session.teachIndex,
+    teachStep: session.teachStep,
+    quizIndex: head.index,
+    part: head.part,
+    incorrectMeaning: session.incorrectMeaning,
+    incorrectReading: session.incorrectReading,
+    startPending: session.phase === "starting" || session.phase === "startFailed",
+    queue: queue.map((prompt) => ({
+      subjectId: session.batch[prompt.index].subjectId,
+      part: prompt.part,
+    })),
+    done: session.batch.flatMap((item, index) =>
+      lessonParts(item)
+        .filter((part) => session.done[index][part])
+        .map((part) => ({subjectId: item.subjectId, part}))
+    ),
+  };
+}
+
+/**
+ * The quiz [progress] describes over [batch]. A record with no queue is one written before the quiz
+ * had one: it was asked in order, so everything ahead of its position is passed. Any part that is
+ * neither passed nor queued is asked at the end, so a damaged record can never skip a question.
+ */
+function restoreQuiz(
+  batch: WaniKaniLessonItem[],
+  progress: WaniKaniSavedLesson
+): Pick<WaniKaniLessonSession, "queue" | "done"> {
+  const full: WaniKaniPrompt[] = lessonQuizQueue(batch);
+  let done = noPartsDone(batch);
+  const queue: WaniKaniPrompt[] = [];
+  const key = (prompt: WaniKaniPrompt) => `${prompt.index}:${prompt.part}`;
+  const asked = new Set(full.map(key));
+  if (progress.queue != null && progress.queue.length > 0) {
+    const toPrompt = (saved: {subjectId: number; part: "meaning" | "reading"}) => {
+      const index = batch.findIndex((item) => item.subjectId === saved.subjectId);
+      const prompt = {index, part: saved.part};
+      return asked.has(key(prompt)) ? prompt : null;
+    };
+    for (const saved of progress.done ?? []) {
+      const prompt = toPrompt(saved);
+      if (prompt != null) done = withPartDone(done, prompt);
+    }
+    const queued = new Set<string>();
+    for (const saved of progress.queue) {
+      const prompt = toPrompt(saved);
+      if (prompt == null || done[prompt.index][prompt.part] || queued.has(key(prompt))) continue;
+      queued.add(key(prompt));
+      queue.push(prompt);
+    }
+    queue.push(
+      ...full.filter((prompt) => !done[prompt.index][prompt.part] && !queued.has(key(prompt)))
+    );
+  } else {
+    const quizIndex = Math.min(Math.max(0, progress.quizIndex), Math.max(0, batch.length - 1));
+    const part =
+      progress.part === "reading" && batch[quizIndex].readings.length > 0 ? "reading" : "meaning";
+    const position = full.findIndex((prompt) => prompt.index === quizIndex && prompt.part === part);
+    for (const prompt of full.slice(0, position)) done = withPartDone(done, prompt);
+    queue.push(...full.slice(position));
+  }
+  // Subjects still waiting with nothing left to ask: ask them again rather than strand them.
+  return queue.length > 0 ? {queue, done} : {queue: full, done: noPartsDone(batch)};
+}
+
+/**
+ * A lesson session continued from [progress] over [batch], the subjects still waiting in the order
+ * they were saved. Every position is clamped to what the batch really holds, so a stale record can
+ * never point past it. A subject whose start was pending comes back as `startFailed`, which is the
+ * state that offers to send it again.
+ */
+export function restoreLessonSession(
+  batch: WaniKaniLessonItem[],
+  progress: WaniKaniSavedLesson,
+  remaining: number
+): WaniKaniLessonSession {
+  const base = startWaniKaniLessonSession(batch, remaining);
+  const last = Math.max(0, batch.length - 1);
+  if (progress.phase === "teaching") {
+    const teachIndex = Math.min(Math.max(0, progress.teachIndex), last);
+    const teachStep = Math.min(
+      Math.max(0, progress.teachStep),
+      lessonStepsOf(batch[teachIndex]).length - 1
+    );
+    return {...base, teachIndex, teachStep, doneParts: teachDone(batch, teachIndex, teachStep)};
+  }
+  const {queue, done} = restoreQuiz(batch, progress);
+  const passed = done.reduce(
+    (total, entry) => total + Number(entry.meaning) + Number(entry.reading),
+    0
+  );
+  return {
+    ...base,
+    phase: progress.startPending && finishesSubject(batch, done, queue[0]) ? "startFailed" : "quizzing",
+    teachIndex: last,
+    teachStep: 0,
+    queue,
+    done,
+    quizIndex: queue[0].index,
+    part: queue[0].part,
+    incorrectMeaning: Math.max(0, progress.incorrectMeaning),
+    incorrectReading: Math.max(0, progress.incorrectReading),
+    doneParts: teachPartsOf(batch) + passed,
+  };
+}
+
+// --- Answer checks shared by reviews and lessons --------------------------------------------------
+
+/** What the checks read from the subject being asked, which a review item and a lesson item carry. */
+type AnswerItem = Pick<
+  WaniKaniReviewItem,
+  "type" | "characters" | "meanings" | "readings" | "readingType" | "otherReadings"
+>;
+
+/** [text] as the answer field would hold it, converted keystroke by keystroke. */
+function asTypedInField(text: string): string {
+  let value = "";
+  for (const character of text) value = romajiToHiragana(value + character);
+  return romajiToHiragana(value, true).toLowerCase();
+}
+
+/**
+ * Whether a non-kana entry on a reading prompt is English: one of the meanings, as typed or as the
+ * field's live conversion leaves it (`eat` reads `えあt`), or words the conversion could not touch.
+ */
+function isEnglishAnswer(typed: string, meanings: readonly string[]): boolean {
+  // A verb's meaning is as often typed without its "to".
+  const accepted = [...meanings, ...meanings.map((meaning) => meaning.replace(/^to /i, ""))];
+  if (meaningMatches(typed, accepted)) return true;
+  const converted = romajiToHiragana(typed, true).toLowerCase();
+  if (accepted.some((meaning) => asTypedInField(meaning.toLowerCase()) === converted)) return true;
+  if (/\s/.test(converted) && /[a-z]/.test(converted)) return true;
+  return /^[a-z]{3,}$/i.test(typed) && converted === typed.toLowerCase();
+}
+
+/**
+ * What a typed answer earns before it is judged: a refusal, which counts nothing and judges nothing
+ * ([text] says why when it is more than "not kana"), or the kana to judge — null for a meaning.
+ */
+function precheckAnswer(
+  typed: string,
+  part: "meaning" | "reading",
+  item: AnswerItem
+): {refused: true; text: string | null} | {refused: false; kana: string | null} {
+  // A reading is judged in kana, so the field's text is finished the way the judgement finishes it
+  // before anything is asked of it. The field converts as the reader types, which leaves a trailing
+  // `n` unresolved — `hon` reads `ほn` on screen — and refusing that would refuse the reading it
+  // spells. The finished kana is what the guard checks and what the judgement compares.
+  if (part === "reading") {
+    // The subject itself typed back at it — the kanji, not its kana.
+    const nudge = readingEntryNudge(typed, item);
+    if (nudge != null) return {refused: true, text: nudge};
+    const kana = romajiToHiragana(typed, true);
+    if (!isKanaOnly(kana)) {
+      return {
+        refused: true,
+        text: isEnglishAnswer(typed, item.meanings) ? NUDGE_THAT_IS_THE_MEANING : null,
+      };
+    }
+    return {refused: false, kana};
+  }
+  if (!meaningMatches(typed, item.meanings)) {
+    // A reading given where the meaning was asked for: right thing, wrong prompt.
+    const converted = romajiToHiragana(typed, true);
+    const nudge = meaningNudge(converted, isKanaOnly(converted), item);
+    if (nudge != null) return {refused: true, text: nudge};
+  }
+  return {refused: false, kana: null};
+}
+
+/** Judges a reading: whether it is accepted, what was heard, and the nudge a near miss earns. */
+async function judgeReading(
+  kana: string,
+  item: AnswerItem
+): Promise<{correct: boolean; heard: string | null; nudge: string | null}> {
+  const judged = await WaniKani.readingAnswer(kana);
+  const correct = item.readings.includes(judged);
+  // The kun'yomi where the on'yomi is wanted (or the reverse) is another reading of the same kanji,
+  // and a lone `n` for ん is a spelling slip: said again, not counted against the reader.
+  const nudge = correct
+    ? null
+    : readingTypeNudge(judged, item) ?? nConversionNudge(judged, item.readings);
+  return {correct, heard: judged, nudge};
+}
+
+/** How long without a rating before the held ones are sent. */
+const HELD_IDLE_FLUSH_MS = 60_000;
+
+/**
+ * What it takes to show a held rating's card again: the card, and the session's progress as it stood
+ * while that card was on screen. `seq` is the number the rating is held under.
+ */
+interface HeldSnapshot {
+  seq: number;
+  card: ReviewCard;
+  answered: number;
+  total: number;
 }
 
 /** A fresh lesson batch over [batch], at the first teaching card. */
@@ -634,13 +971,17 @@ function startWaniKaniLessonSession(
     phase: "teaching",
     teachIndex: 0,
     teachStep: 0,
+    queue: lessonQuizQueue(batch),
+    done: noPartsDone(batch),
     quizIndex: 0,
     part: "meaning",
+    turn: 0,
     entry: "",
+    entryRefused: false,
+    refusalText: null,
     incorrectMeaning: 0,
     incorrectReading: 0,
     feedback: null,
-    retrying: false,
     failure: null,
     authRejected: false,
     doneParts: 0,
@@ -657,6 +998,8 @@ class ReviewStore {
     busy: false,
     expandedKanji: null,
     expandedRadical: null,
+    canUndo: false,
+    undoing: false,
   };
 
   private stepListeners = new Set<StepListener>();
@@ -667,6 +1010,14 @@ class ReviewStore {
    */
   private pausedLesson: WaniKaniLessonSession | null = null;
   private pausedReview: WaniKaniSession | null = null;
+  /** The last on-device read of the lessons row's state: Apprentice pause, batch size, saved batch. */
+  private lessonOverview: WaniKaniLessonOverview | null = null;
+  /** What was last written to the device for the batch in progress, so an unchanged place is not rewritten. */
+  private savedLessonKey: string | null = null;
+  /** The reader's autoplay setting, read when a review begins. */
+  private autoplayAudio = false;
+  /** The last read of the on-device outbox; null until one has been made. */
+  private outbox: WaniKaniOutboxState | null = null;
   private hubRequest = 0;
   private lastHub: WaniKaniHubState | null = null;
   /**
@@ -680,6 +1031,14 @@ class ReviewStore {
   /** When the app went to the background with a card on screen, so the time spent away can be
    *  taken back out of AnkiDroid's answer time. */
   private pausedAt: number | null = null;
+  /**
+   * The ratings of this session still held on the device, oldest first. The bridge keeps the ratings
+   * themselves; this mirrors which are left, with what it takes to draw their cards again.
+   */
+  private held: HeldSnapshot[] = [];
+  private idleFlush: ReturnType<typeof setTimeout> | null = null;
+  /** The session's progress at the last card asked for, so a retry does not start counting again. */
+  private progress = { answered: 0, total: 0 };
 
   getState(): ReviewState {
     return this.state;
@@ -694,7 +1053,10 @@ class ReviewStore {
     this.state = { ...this.state, ...patch };
     if (patch.step?.kind === "wkHome") this.lastHub = patch.step;
     if (patch.step?.kind === "wkReview") this.pausedReview = patch.step.session;
-    if (patch.step?.kind === "wkLesson") this.pausedLesson = patch.step.session;
+    if (patch.step?.kind === "wkLesson") {
+      this.pausedLesson = patch.step.session;
+      this.persistLesson(patch.step.session);
+    }
     for (const listener of this.stepListeners) listener(this.state);
   }
 
@@ -799,6 +1161,14 @@ class ReviewStore {
     this.setBusy(true);
     this.collapseDetails();
     try {
+      // The session is over, so its ratings go now, and the counts are read after they have.
+      let unsent: unknown = null;
+      try {
+        await this.sendHeld();
+      } catch (error) {
+        unsent = error;
+      }
+      this.forgetUndo();
       await loadAnkiDecks();
       const {failure, decks, studyDecks, configuredDeckName} = getAnkiDecks();
       if (failure === "NOT_INSTALLED" || failure === "PERMISSION" || failure === "NOT_SET_UP") {
@@ -808,7 +1178,12 @@ class ReviewStore {
         return;
       }
       if (failure != null || decks == null || studyDecks == null) {
-        this.set({step: {kind: "failed", failure: failure ?? "PROVIDER", afterGrade: false}});
+        this.set({step: {kind: "failed", failure: failure ?? "PROVIDER",
+          unsent: heldInfoOf(unsent).unsent}});
+        return;
+      }
+      if (unsent != null) {
+        this.set({step: {kind: "failed", ...failureOf(unsent), unsent: heldInfoOf(unsent).unsent}});
         return;
       }
       this.set({step: {kind: "decks", decks: studyDecks, configuredDeckName,
@@ -823,9 +1198,61 @@ class ReviewStore {
     this.set({ step: { kind: "blocked", failure: "PERMISSION" } });
   }
 
+  /**
+   * Keeps the batch's place on the device whenever it moves - not on a keystroke - so the batch
+   * survives the process being killed. Best-effort: a place that could not be kept costs only the
+   * resume offer, never the lesson in front of the reader.
+   */
+  private persistLesson(session: WaniKaniLessonSession) {
+    const saved = savedLessonOf(session);
+    const key = JSON.stringify(saved);
+    if (key === this.savedLessonKey) return;
+    this.savedLessonKey = key;
+    try {
+      void WaniKani.saveLessonProgress(saved).catch(() => {
+        this.savedLessonKey = null;
+      });
+    } catch {
+      this.savedLessonKey = null;
+    }
+  }
+
+  /** The batch is finished or gone: forget it here and on the device. */
+  private clearPausedLesson() {
+    this.pausedLesson = null;
+    this.savedLessonKey = null;
+    if (this.lessonOverview != null) this.lessonOverview = {...this.lessonOverview, saved: null};
+    try {
+      void WaniKani.clearLessonProgress().catch(() => {});
+    } catch {
+      // Nothing more to do: the next resume revalidates against the live queue anyway.
+    }
+  }
+
+  /** A lesson setting changed in Settings: the hub re-reads the lessons row's state the next time it is read. */
+  lessonSettingsChanged() {
+    void this.readLessonOverview(this.hubRequest);
+  }
+
+  /** Reads the lessons row's on-device state and shows it on the hub when it is still the hub. */
+  private async readLessonOverview(request: number): Promise<void> {
+    let overview: WaniKaniLessonOverview | null = null;
+    try {
+      overview = await WaniKani.lessonOverview();
+    } catch {
+      overview = null;
+    }
+    if (request !== this.hubRequest) return;
+    this.lessonOverview = overview;
+    if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
+  }
+
   /** A deck removed in Settings must not resume through an old session retained by the store. */
   studyDeckSelectionChanged(ids: number[] | null) {
     if (ids != null && this.state.deck != null && !ids.includes(this.state.deck.id)) {
+      // A failure here keeps the ratings held; opening the deck list tries them again.
+      void this.sendHeld().catch(() => {});
+      this.forgetUndo();
       this.set({deck: null, step: {kind: "opening", source: "anki"}});
     }
   }
@@ -875,6 +1302,8 @@ class ReviewStore {
     this.queueRetryAt = null;
     this.lastHub = null;
     this.pausedLesson = null;
+    this.savedLessonKey = null;
+    this.lessonOverview = null;
     this.pausedReview = null;
     // Reset deliberately retires the configuration gate too; its stale finally is still forbidden
     // from clearing any later action.
@@ -925,9 +1354,11 @@ class ReviewStore {
       pausedReview: this.pausedReview,
       reviewFailure: step?.reviewFailure ?? null,
       lessonFailure: step?.lessonFailure ?? null,
+      lessonOverview: this.lessonOverview,
       learningPreferences: step?.learningPreferences ?? null,
       learningPreferencesFailed: step?.learningPreferencesFailed ?? false,
       sessionFinished: step?.sessionFinished ?? false,
+      outbox: this.outbox,
       pendingAction: this.pendingAction,
       ...patch,
     };
@@ -952,6 +1383,8 @@ class ReviewStore {
       noteSupportMoment();
     }
     const request = ++this.hubRequest;
+    void this.syncOutbox(false);
+    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true, failed: false, failure: null,
       ...(options.sessionFinished ? {sessionFinished: true} : {})})});
     const learning = WaniKani.getLearningPreferences().then(
@@ -983,6 +1416,8 @@ class ReviewStore {
    */
   private async refreshWaniKaniHub(): Promise<void> {
     const request = this.hubRequest;
+    void this.syncOutbox(false);
+    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true})});
     const learning = WaniKani.getLearningPreferences().then(
       (preferences) => ({preferences, failed: false}),
@@ -1137,6 +1572,9 @@ class ReviewStore {
   /** Reads WaniKani's review queue and enters it. */
   private async enterWaniKaniReview(): Promise<void> {
     const request = this.hubRequest;
+    // Answers finished earlier are sent first, so the queue is cut from a server that has heard them.
+    await this.syncOutbox(false);
+    if (request !== this.hubRequest) return;
     const queue = await WaniKani.reviewQueue();
     if (request !== this.hubRequest) return;
     if (queue.status === "available" || queue.status === "empty") {
@@ -1149,7 +1587,24 @@ class ReviewStore {
           await this.finishWaniKani();
           return;
         }
-        this.pausedReview = startWaniKaniSession(queue.items);
+        // The reader's own setting: how many of the due subjects this session takes. A bridge that
+        // cannot answer leaves the default, all of the queue, rather than keeping the reader out of
+        // their reviews.
+        let preferences: WaniKaniReviewPreferences | null = null;
+        try {
+          preferences = await WaniKani.getReviewPreferences();
+        } catch {
+          // Defaults stand.
+        }
+        if (request !== this.hubRequest) return;
+        const taken = takeSessionItems(queue.items, preferences?.sessionSize ?? 0);
+        try {
+          this.autoplayAudio = (await WaniKani.getLessonPreferences()).autoplay === true;
+        } catch {
+          this.autoplayAudio = false;
+        }
+        if (request !== this.hubRequest) return;
+        this.pausedReview = startWaniKaniSession(taken);
         this.set({ step: { kind: "wkReview", session: this.pausedReview } });
         return;
       case "empty":
@@ -1177,6 +1632,9 @@ class ReviewStore {
   private async finishWaniKani(sessionFinished = false): Promise<void> {
     this.pausedReview = null;
     await this.enterWaniKaniHome({force: true, sessionFinished});
+    if (sessionFinished) {
+      void triggerLookupProgressSync();
+    }
   }
 
   /**
@@ -1194,6 +1652,10 @@ class ReviewStore {
         // queue rate-limit is active and can still prevent an unnecessary queue request.
         const preferences = await WaniKani.getLearningPreferences();
         if (request !== this.hubRequest) return;
+        // The on-device lessons state the hub last read (the Apprentice pause, the batch left
+        // part-way): local, kept fresh by every hub read and by a change in Settings, so tapping
+        // the row costs no extra wait.
+        const overview = this.lessonOverview;
         this.set({step: this.hubStep({learningPreferences: preferences,
           learningPreferencesFailed: false, lessonFailure: null})});
         // The goal always exists; what the day already had is what the batch cannot spend.
@@ -1203,6 +1665,16 @@ class ReviewStore {
           this.set({step: {kind: "wkLesson", session: this.pausedLesson}});
           return;
         }
+        // A batch left part-way before the app was closed comes back first, revalidated against the
+        // live queue; one with nothing left waiting falls through to a fresh batch.
+        if (overview?.saved != null && await this.resumeSavedLesson(request)) return;
+        if (request !== this.hubRequest) return;
+        // The Apprentice pause is the reader's own rule, read from the device: no request is spent
+        // finding out that lessons are paused.
+        if (overview?.paused === true) {
+          this.set({step: this.hubStep({lessonFailure: null})});
+          return;
+        }
         const wait = this.rateLimitWaitSeconds();
         if (wait != null) {
           this.set({step: this.hubStep({lessonFailure: {
@@ -1210,7 +1682,7 @@ class ReviewStore {
           }})});
           return;
         }
-        await this.enterWaniKaniLessons(Math.min(LESSON_BATCH_SIZE, budget));
+        await this.enterWaniKaniLessons(budget);
       } catch (error) {
         if (request !== this.hubRequest) return;
         this.set({step: this.hubStep({lessonFailure: {
@@ -1223,12 +1695,51 @@ class ReviewStore {
   }
 
   /**
-   * Reads the lesson queue and enters a batch of it. The batch is [LESSON_BATCH_SIZE] of what is
-   * waiting - WaniKani's own default lesson batch - and the rest stay queued for the next one.
+   * Continues the batch left part-way: the saved subjects revalidated against the live lesson queue.
+   * True when this call settled the tap (the batch is on screen, or a failure is shown); false when
+   * nothing of it is still waiting, so the caller starts a fresh batch instead.
    */
-  private async enterWaniKaniLessons(batchSize = LESSON_BATCH_SIZE): Promise<void> {
+  private async resumeSavedLesson(request: number): Promise<boolean> {
+    const result = await WaniKani.resumeLesson();
+    if (request !== this.hubRequest) return true;
+    switch (result.status) {
+      case "ready": {
+        const session = restoreLessonSession(result.items, result.progress, result.remaining);
+        this.pausedLesson = session;
+        this.savedLessonKey = JSON.stringify(savedLessonOf(session));
+        // Persist the revalidated place, which may differ from what was saved.
+        void WaniKani.saveLessonProgress(savedLessonOf(session)).catch(() => {
+          this.savedLessonKey = null;
+        });
+        this.set({step: {kind: "wkLesson", session}});
+        return true;
+      }
+      case "gone":
+        this.clearPausedLesson();
+        return false;
+      case "needsToken":
+        this.accountUnavailableInSession("disconnected");
+        return true;
+      case "authRejected":
+        this.accountUnavailableInSession("expired");
+        return true;
+      case "failed":
+        if (result.failure === "RATE_LIMITED") this.rememberQueueRateLimit(result.retryAfterSeconds);
+        this.set({step: this.hubStep({lessonFailure: {
+          failure: result.failure, retryAfterSeconds: result.retryAfterSeconds ?? null,
+        }})});
+        return true;
+    }
+  }
+
+  /**
+   * Reads the lesson queue and enters a batch of it. The batch is the account's own lesson batch size
+   * (the native side reads it from WaniKani and arranges the queue so it is not all vocabulary),
+   * still capped by [budget], what is left of the day's goal; the rest stay queued for the next one.
+   */
+  private async enterWaniKaniLessons(budget = LESSON_BATCH_SIZE): Promise<void> {
     const request = this.hubRequest;
-    const queue = await WaniKani.lessonsQueue();
+    const queue = await WaniKani.lessonsQueue(budget);
     if (request !== this.hubRequest) return;
     if (queue.status === "available" || queue.status === "empty") {
       this.lastHub = this.hubStep({lessonFailure: null, lessonsLocked: false});
@@ -1240,6 +1751,7 @@ class ReviewStore {
           await this.enterWaniKaniHome({force: true});
           return;
         }
+        const batchSize = Math.max(1, Math.min(queue.batchSize ?? LESSON_BATCH_SIZE, budget));
         const batch = queue.items.slice(0, batchSize);
         const session = startWaniKaniLessonSession(batch, queue.items.length - batch.length);
         // Held from the first moment, so leaving the page mid-batch keeps the reader's place.
@@ -1248,7 +1760,7 @@ class ReviewStore {
         return;
       }
       case "empty":
-        this.pausedLesson = null;
+        this.clearPausedLesson();
         await this.enterWaniKaniHome({force: true});
         return;
       case "locked": {
@@ -1290,6 +1802,7 @@ class ReviewStore {
       this.resetWaniKaniAccount();
       resetWaniKaniStats();
       await this.enterWaniKaniHome({force: true});
+      void triggerLookupProgressSync();
       return { status: "connected" };
     } catch (error) {
       return { status: "failed", failure: waniKaniFailureOf(error) };
@@ -1305,7 +1818,7 @@ class ReviewStore {
     this.set({
       step: {
         kind: "wkReview",
-        session: { ...step.session, entry: text, entryRefused: false },
+        session: { ...step.session, entry: text, entryRefused: false, refusalText: null },
       },
     });
   }
@@ -1335,32 +1848,35 @@ class ReviewStore {
     if (item == null) return;
 
     const typed = session.entry.trim();
-    // A reading is judged in kana, so the field's text is finished the way the judgement finishes it
-    // before anything is asked of it. The field converts as the reader types, which leaves a trailing
-    // `n` unresolved — `hon` reads `ほn` on screen — and refusing that would refuse the reading it
-    // spells. The finished kana is what the guard checks and what the judgement compares.
-    const kana = session.part === "reading" ? romajiToHiragana(typed, true) : null;
-    if (kana != null && !isKanaOnly(kana)) {
+    const precheck = precheckAnswer(typed, session.part, item);
+    // The shake and the buzz come from the refusal arriving.
+    if (precheck.refused) {
       this.set({
-        step: { kind: "wkReview", session: { ...session, entryRefused: true } },
+        step: {
+          kind: "wkReview",
+          session: {...session, entryRefused: true, refusalText: precheck.text},
+        },
       });
       return;
     }
+    const {kana} = precheck;
 
     this.setBusy(true);
     void (async () => {
       try {
-        let correct: boolean;
-        if (kana != null) {
-          const judged = await WaniKani.readingAnswer(kana);
-          correct = item.readings.includes(judged);
-        } else {
-          correct = meaningMatches(typed, item.meanings);
-        }
+        const {correct, heard, nudge} = kana != null
+          ? await judgeReading(kana, item)
+          : {correct: meaningMatches(typed, item.meanings), heard: null, nudge: null};
         // The step may have been left while the answer was being read.
         const current = this.state.step;
         if (current.kind !== "wkReview") return;
         const live = current.session;
+        if (nudge != null) {
+          this.set({
+            step: {kind: "wkReview", session: {...live, entryRefused: true, refusalText: nudge}},
+          });
+          return;
+        }
         if (!correct) {
           this.set({
             step: {
@@ -1385,6 +1901,15 @@ class ReviewStore {
             },
           });
           return;
+        }
+        // The optional autoplay: a correct reading of a vocabulary word says the word, in the reader's
+        // voice and with the recording of the reading just given. Never a reason to hold the answer.
+        if (heard != null && this.autoplayAudio && (item.audios?.length ?? 0) > 0) {
+          try {
+            void WaniKani.playPronunciation(item.subjectId, heard, item.audios ?? []).catch(() => {});
+          } catch {
+            // A recording that cannot play is a recording that is not played.
+          }
         }
         // A right answer stops on its own card with the answer left in the field, so the keyboard
         // stays up and Enter can continue. The next prompt is not asked until the reader continues.
@@ -1440,6 +1965,7 @@ class ReviewStore {
             phase: "answering",
             entry: "",
             entryRefused: false,
+            refusalText: null,
             reviewedEntry: "",
           },
         },
@@ -1495,18 +2021,23 @@ class ReviewStore {
     this.set({step: {kind: "wkReview", session: pending}});
     void (async () => {
       try {
-        const result = await WaniKani.submitReview(
+        // The answer is written to the device before anything is sent, and the reader moves on as
+        // soon as it is there: the network is the outbox's business, not the prompt's.
+        const result = await WaniKani.queueReview(
+          item.assignmentId,
           item.subjectId,
           session.incorrectMeaning,
-          session.incorrectReading
+          session.incorrectReading,
+          Date.now(),
+          item.availableAt
         );
         if (this.pausedReview !== pending) return;
-        if (result.status === "accepted") {
-          invalidateWaniKaniStats();
+        if (result.status === "queued") {
           this.advanceWaniKani(pending, pending.doneParts + 1);
+          void this.syncOutbox(false);
           return;
         }
-        const rejected = result.status === "authRejected" || result.status === "needsToken";
+        const rejected = result.status === "needsToken";
         this.replacePausedReview(pending, {
           ...pending,
           phase: "submitFailed",
@@ -1525,6 +2056,35 @@ class ReviewStore {
     })();
   }
 
+  /**
+   * Sends the answers waiting on the device and republishes what is left. Never throws: a failed send
+   * leaves the rows, and the hub says how many are waiting. `force` is "Send again".
+   */
+  private async syncOutbox(force: boolean): Promise<void> {
+    try {
+      const drained = await WaniKani.drainReviewOutbox(force);
+      if (drained.sent > 0) invalidateWaniKaniStats();
+      this.outbox = await WaniKani.reviewOutbox();
+    } catch {
+      try {
+        this.outbox = await WaniKani.reviewOutbox();
+      } catch {
+        return;
+      }
+    }
+    if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
+  }
+
+  /** The hub's "Send now": tries the waiting answers again, backoff ignored. */
+  wkSendWaiting() {
+    void this.syncOutbox(true);
+  }
+
+  /** The hub's "Dismiss": forgets the list of answers WaniKani refused. */
+  wkClearRejected() {
+    void WaniKani.clearRejectedReviews().then(() => this.syncOutbox(false), () => undefined);
+  }
+
   /** Sends the failed submission again, from the state the reader left it in. */
   wkRetrySubmit() {
     const step = this.state.step;
@@ -1534,6 +2094,28 @@ class ReviewStore {
       step: { kind: "wkReview", session: { ...step.session, phase: "answering" } },
     });
     this.submitWaniKani();
+  }
+
+  /**
+   * Wrap up, or take it back. On, no new subject starts: the subjects with a part already answered
+   * are finished, together with the next few already queued (`WRAP_UP_EXTRA_SUBJECTS`), and the
+   * session ends with its normal summary. Off, the queue is whole again, in its own order, from the
+   * prompt on screen. Not offered while an answer is being sent, so it never reshapes a write.
+   */
+  wkToggleWrapUp() {
+    const step = this.state.step;
+    if (step.kind !== "wkReview") return;
+    const session = step.session;
+    if (session.phase === "submitting" || session.phase === "submitFailed") return;
+    let next: WaniKaniSession;
+    if (!session.wrapUp) {
+      const order = wrapUpOrder(session.order, session.cursor);
+      next = {...session, wrapUp: true, fullOrder: session.order, order, totalParts: order.length};
+    } else {
+      const order = restoreOrder(session.fullOrder ?? session.order, session.order, session.cursor);
+      next = {...session, wrapUp: false, fullOrder: null, order, totalParts: order.length};
+    }
+    this.replacePausedReview(session, next);
   }
 
   /**
@@ -1551,8 +2133,11 @@ class ReviewStore {
       this.pausedReview = null;
       if (visible) {
         void this.finishWaniKani(true);
-      } else if (this.state.step.kind === "wkHome") {
-        this.set({step: this.hubStep()});
+      } else {
+        if (this.state.step.kind === "wkHome") {
+          this.set({step: this.hubStep()});
+        }
+        void triggerLookupProgressSync();
       }
       return;
     }
@@ -1571,22 +2156,16 @@ class ReviewStore {
     if (session.phase !== "teaching") return;
     const next = teachForward(session.batch, session.teachIndex, session.teachStep);
     if (next === "quiz") {
+      const queue = lessonQuizQueue(session.batch);
+      // Every teaching step is behind the reader, so the quiz starts at the top of the bar.
       this.set({
         step: {
           kind: "wkLesson",
-          session: {
-            ...session,
-            phase: "quizzing",
-            quizIndex: 0,
-            part: "meaning",
-            entry: "",
-            incorrectMeaning: 0,
-            incorrectReading: 0,
-            feedback: null,
-            retrying: false,
-            // Every teaching step is behind the reader, so the quiz starts at the top of the bar.
-            doneParts: teachPartsOf(session.batch),
-          },
+          session: atLessonPrompt(
+            {...session, done: noPartsDone(session.batch), incorrectMeaning: 0, incorrectReading: 0},
+            queue,
+            teachPartsOf(session.batch)
+          ),
         },
       });
       return;
@@ -1630,72 +2209,98 @@ class ReviewStore {
     });
   }
 
-  /** One keystroke in the lesson quiz's answer field. */
+  /**
+   * One keystroke in the lesson quiz's answer field; it clears a refusal the last check left. A wrong
+   * answer being read is held as it was typed: a lesson has no edit-and-recheck.
+   */
   lessonEntry(text: string) {
     const step = this.state.step;
-    if (step.kind !== "wkLesson" || step.session.phase === "starting") return;
-    this.set({ step: { kind: "wkLesson", session: { ...step.session, entry: text } } });
+    if (step.kind !== "wkLesson") return;
+    const {phase} = step.session;
+    if (phase === "starting" || phase === "reviewed") return;
+    this.set({
+      step: {
+        kind: "wkLesson",
+        session: {...step.session, entry: text, entryRefused: false, refusalText: null},
+      },
+    });
   }
 
   /**
-   * Checks the lesson answer on screen. Judged exactly like a review - a reading through the same
-   * converter, a meaning case- and spacing-insensitively - but a correct answer finishes the subject
-   * with `PUT /assignments/<id>/start` rather than a review. A wrong one is counted, shows the answer,
-   * and asks for it to be typed, the same rule WaniKani applies to reviews.
+   * Checks the lesson answer on screen, with the same refusals, nudges and judgement as a review. A
+   * wrong one stops on its card until `lessonContinue`; a right one leaves the queue, and the one that
+   * passes a subject's last part sends `PUT /assignments/<id>/start` rather than a review.
    */
   lessonCheck() {
     const step = this.state.step;
     if (step.kind !== "wkLesson") return;
     const session = step.session;
     if (session.phase !== "quizzing" || session.entry.trim() === "") return;
+    if (this.state.busy) return;
     const item = session.batch[session.quizIndex];
     if (item == null) return;
+
+    const typed = session.entry.trim();
+    const precheck = precheckAnswer(typed, session.part, item);
+    const refuse = (live: WaniKaniLessonSession, text: string | null) =>
+      this.set({
+        step: {kind: "wkLesson", session: {...live, entryRefused: true, refusalText: text}},
+      });
+    if (precheck.refused) {
+      refuse(session, precheck.text);
+      return;
+    }
+    const {kana} = precheck;
 
     this.setBusy(true);
     void (async () => {
       try {
-        const typed = session.entry.trim();
-        let correct: boolean;
-        if (session.part === "reading") {
-          const kana = await WaniKani.readingAnswer(romajiToHiragana(typed, true));
-          correct = item.readings.includes(kana);
-        } else {
-          correct = meaningMatches(typed, item.meanings);
-        }
+        const {correct, nudge} = kana != null
+          ? await judgeReading(kana, item)
+          : {correct: meaningMatches(typed, item.meanings), nudge: null};
+        // The step may have been left, or replaced, while the answer was being read.
         const current = this.state.step;
         if (current.kind !== "wkLesson") return;
         const live = current.session;
+        if (live.batch !== session.batch || live.turn !== session.turn || live.phase !== "quizzing") {
+          return;
+        }
+        if (nudge != null) {
+          refuse(live, nudge);
+          return;
+        }
         if (!correct) {
           const counted =
             session.part === "reading"
-              ? { incorrectReading: live.incorrectReading + 1 }
-              : { incorrectMeaning: live.incorrectMeaning + 1 };
+              ? {incorrectReading: live.incorrectReading + 1}
+              : {incorrectMeaning: live.incorrectMeaning + 1};
           this.set({
             step: {
               kind: "wkLesson",
               session: {
                 ...live,
                 ...counted,
-                entry: "",
-                retrying: true,
-                feedback: { tone: "wrong", text: "Incorrect" },
+                phase: "reviewed",
+                // What was judged, not what the field may hold by now.
+                entry: session.entry,
+                entryRefused: false,
+                refusalText: null,
+                feedback: {tone: "wrong", text: "Incorrect"},
               },
             },
           });
           return;
         }
-        if (session.part === "meaning" && item.readings.length > 0) {
+        const prompt = live.queue[0];
+        if (!finishesSubject(live.batch, live.done, prompt)) {
           this.set({
             step: {
               kind: "wkLesson",
-              session: {
-                ...live,
-                part: "reading",
-                entry: "",
-                retrying: false,
-                feedback: null,
-                doneParts: live.doneParts + 1,
-              },
+              session: atLessonPrompt(
+                {...live, done: withPartDone(live.done, prompt)},
+                live.queue.slice(1),
+                live.doneParts + 1
+              ),
             },
           });
           return;
@@ -1705,6 +2310,19 @@ class ReviewStore {
         this.setBusy(false);
       }
     })();
+  }
+
+  /** Leaves a wrong answer's stop: its prompt moves back in the queue and the next one is asked. */
+  lessonContinue() {
+    const step = this.state.step;
+    if (step.kind !== "wkLesson" || step.session.phase !== "reviewed") return;
+    const session = step.session;
+    this.set({
+      step: {
+        kind: "wkLesson",
+        session: atLessonPrompt(session, requeueMissed(session.queue), session.doneParts),
+      },
+    });
   }
 
   /**
@@ -1752,6 +2370,7 @@ class ReviewStore {
         if (result.status === "dailyLimitReached") {
           const paused = {...pending, phase: "quizzing" as const};
           this.pausedLesson = paused;
+          this.persistLesson(paused);
           const current = this.state.step;
           if (
             (current.kind === "wkLesson" && current.session === pending) ||
@@ -1794,36 +2413,28 @@ class ReviewStore {
   /** Settles an accepted lesson into its retained batch, navigating only when it is still visible. */
   private advanceLesson(session: WaniKaniLessonSession) {
     if (this.pausedLesson !== session) return;
-    const item = session.batch[session.quizIndex];
-    // As in the review: the part on screen was just finished, and for a subject with a reading its
-    // meaning was counted when the screen moved to it.
-    const done = session.doneParts + (item == null ? 0 : 1);
-    const next = session.quizIndex + 1;
-    if (next >= session.batch.length) {
+    const queue = session.queue.slice(1);
+    if (queue.length === 0) {
       const visible =
         this.state.step.kind === "wkLesson" && this.state.step.session === session;
-      this.pausedLesson = null;
+      this.clearPausedLesson();
       if (visible) {
         void this.enterWaniKaniHome({force: true, sessionFinished: true});
       } else if (this.state.step.kind === "wkHome") {
         this.set({step: this.hubStep()});
       }
+      void triggerLookupProgressSync();
       return;
     }
-    this.replacePausedLesson(session, {
-      ...session,
-      quizIndex: next,
-      part: "meaning",
-      entry: "",
-      incorrectMeaning: 0,
-      incorrectReading: 0,
-      feedback: null,
-      retrying: false,
-      doneParts: done,
-      phase: "quizzing",
-      failure: null,
-      authRejected: false,
-    });
+    // The part on screen was just finished; the others were counted as the screen moved off them.
+    this.replacePausedLesson(
+      session,
+      atLessonPrompt(
+        {...session, done: withPartDone(session.done, session.queue[0])},
+        queue,
+        session.doneParts + 1
+      )
+    );
   }
 
   /** The read that failed, made again from the step the reader is on. */
@@ -1859,8 +2470,10 @@ class ReviewStore {
   startDeck(deck: AnkiDeckResult) {
     if (deck.newCount + deck.learnCount + deck.reviewCount <= 0) return;
     this.ifIdle(() => {
+      this.forgetUndo();
       this.set({ deck });
-      this.nextCard();
+      // Ratings an earlier session could not send go before the queue is read.
+      this.nextCard(undefined, 0, 0, true);
     });
   }
 
@@ -1876,7 +2489,7 @@ class ReviewStore {
   retry() {
     this.ifIdle(() => {
       if (this.state.deck == null) this.openDecks();
-      else this.nextCard();
+      else this.nextCard(undefined, this.progress.answered, this.progress.total, true);
     });
   }
 
@@ -1887,33 +2500,147 @@ class ReviewStore {
     this.set({ step: { ...step, revealed: true } });
   }
 
-  /** Sends one rating for `session`'s card. Guarded: a card is answered once, never twice. */
+  /**
+   * Rates `session`'s card. The rating is held on the device, not sent, so it can be undone.
+   * Guarded: a card is rated once, never twice.
+   */
   grade(session: Extract<ReviewStep, { kind: "session" }>, ease: number) {
     if (this.state.busy) return;
     this.setBusy(true);
     void (async () => {
       const taken = Date.now() - session.startedAt;
       try {
-        await Anki.grade(session.token, ease, taken);
-        // Whatever the provider answered, the card is off the deck it came from, so the counts
-        // Home's card and the picker share are read again — one read, joined with anything already
-        // in flight — and the card behind this page is right by the time the reader is back on it.
-        void loadAnkiDecks();
-        // Submitted: AnkiDroid took the answer, and the next read only serves cards that are
-        // actually due. NotFound/Ignored: the card is gone, or nothing was sent at all — the
-        // queue is read as it is either way. All three end this card, and busy stays set
-        // through the hand-off, so two taps cannot answer two.
-        this.nextCard(undefined, session.answered + 1, session.total);
+        const outcome = await Anki.grade(session.token, ease, taken);
+        this.trimHeld(outcome.flushedThrough);
+        // Ignored: nothing was taken, so the count stays where the session has got to.
+        let answered = this.progress.answered;
+        if (outcome.result === "held") {
+          this.held.push({
+            seq: outcome.seq,
+            card: session.card,
+            answered: session.answered,
+            total: session.total,
+          });
+          this.set({ canUndo: true });
+          this.armIdleFlush();
+          answered = session.answered + 1;
+        }
+        // Busy stays set through the hand-off, so two taps cannot rate two.
+        this.nextCard(undefined, answered, session.total);
       } catch (error) {
-        // The answer may have landed anyway, and the provider cannot undo one, so the only way
-        // on is a fresh read from the scheduler.
-        const { failure, detail } = failureOf(error);
+        // Nothing was written down, so the card is still unrated.
         this.set({
-          step: { kind: "failed", failure, detail, afterGrade: true },
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
         });
         this.setBusy(false);
       }
     })();
+  }
+
+  /** Discards the newest held rating and shows its card's question again, a finished deck's too. */
+  undo() {
+    const { step } = this.state;
+    if (this.state.busy || (step.kind !== "session" && step.kind !== "done") ||
+        this.held.length === 0) return;
+    this.set({ busy: true, undoing: true });
+    this.collapseDetails();
+    void (async () => {
+      try {
+        const outcome = await Anki.undo();
+        this.trimHeld(outcome.flushedThrough);
+        if (outcome.kind === "nothing") {
+          this.forgetUndo();
+          this.set({ busy: false, undoing: false });
+          return;
+        }
+        const index = this.held.findIndex((entry) => entry.seq === outcome.seq);
+        const snapshot = this.held[index];
+        if (snapshot == null) {
+          // A flush answered first and took the mirror with it: the card is unrated again, so the
+          // queue hands it out.
+          this.forgetUndo();
+          this.set({ undoing: false });
+          this.nextCard(undefined, Math.max(0, this.progress.answered - 1), this.progress.total);
+          return;
+        }
+        this.held = this.held.slice(0, index);
+        this.progress = { answered: snapshot.answered, total: snapshot.total };
+        this.set({
+          busy: false,
+          undoing: false,
+          canUndo: this.held.length > 0,
+          step: {
+            kind: "session",
+            card: snapshot.card,
+            token: outcome.token,
+            buttonLabels: outcome.buttonLabels,
+            mediaFiles: outcome.mediaFiles,
+            startedAt: Date.now(),
+            revealed: false,
+            answered: snapshot.answered,
+            total: snapshot.total,
+          },
+        });
+        this.armIdleFlush();
+      } catch (error) {
+        this.set({
+          busy: false,
+          undoing: false,
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
+        });
+      }
+    })();
+  }
+
+  /** Drops the mirrored ratings that have left the buffer; true when any had. */
+  private trimHeld(flushedThrough: number): boolean {
+    const left = this.held.filter((entry) => entry.seq > flushedThrough);
+    if (left.length === this.held.length) return false;
+    this.held = left;
+    this.set({ canUndo: left.length > 0 });
+    return true;
+  }
+
+  /** Ends the chance to undo: the ratings left, if any, stay held by the bridge until sent. */
+  private forgetUndo() {
+    this.cancelIdleFlush();
+    this.held = [];
+    if (this.state.canUndo) this.set({ canUndo: false });
+  }
+
+  /** Sends every held rating. Rejects as the bridge does, the unsent ones staying held. */
+  private async sendHeld(): Promise<void> {
+    this.cancelIdleFlush();
+    try {
+      const { flushedThrough } = await Anki.flush();
+      this.trimHeld(flushedThrough);
+    } catch (error) {
+      this.trimHeld(heldInfoOf(error).flushedThrough);
+      throw error;
+    }
+    // The cards are off their decks now, so the counts Home's card and the picker share are read
+    // again.
+    void loadAnkiDecks();
+  }
+
+  private cancelIdleFlush() {
+    if (this.idleFlush != null) clearTimeout(this.idleFlush);
+    this.idleFlush = null;
+  }
+
+  /** Restarts the wait after which a reader who has stopped rating has their ratings sent. */
+  private armIdleFlush() {
+    this.cancelIdleFlush();
+    this.idleFlush = setTimeout(() => {
+      this.idleFlush = null;
+      void this.sendHeld().catch((error) => {
+        const { kind } = this.state.step;
+        if (this.state.busy || (kind !== "session" && kind !== "done")) return;
+        this.set({
+          step: { kind: "failed", ...failureOf(error), unsent: heldInfoOf(error).unsent },
+        });
+      });
+    }, HELD_IDLE_FLUSH_MS);
   }
 
   /** Toggles the inline details: the open kanji closes them, another one swaps them, and the
@@ -1935,9 +2662,15 @@ class ReviewStore {
     this.set({ expandedKanji: null, expandedRadical: null });
   }
 
-  /** The app went to the background, so the time it spends there is not answer time. */
+  /**
+   * The app went to the background, or the page was left: the time away is not answer time, and the
+   * held ratings are sent now, while the process is still sure to be running.
+   */
   onPaused() {
-    if (this.state.step.kind === "session") this.pausedAt = Date.now();
+    const inSession = this.state.step.kind === "session";
+    if (inSession) this.pausedAt = Date.now();
+    // A failure keeps them held; coming back to the session tries again and says so.
+    if (inSession || this.held.length > 0) void this.sendHeld().catch(() => {});
   }
 
   /**
@@ -1989,7 +2722,8 @@ class ReviewStore {
     this.nextCard(
       { ...step, startedAt: step.startedAt + (away ?? 0) },
       step.answered,
-      step.total
+      step.total,
+      true
     );
   }
 
@@ -2002,11 +2736,14 @@ class ReviewStore {
    * `answered` and `total` are the session's own progress, carried across the hand-off: the deck's
    * due count when it started, and how many cards of it are done. A deck can hand back a card that
    * was rated Again, so the total is raised to meet the count rather than being left behind by it.
+   *
+   * `sendFirst` sends the held ratings before the queue is read.
    */
   private nextCard(
     keep?: Extract<ReviewStep, { kind: "session" }>,
     answered = 0,
-    total = 0
+    total = 0,
+    sendFirst = false
   ) {
     const deck = this.state.deck;
     if (deck == null) return;
@@ -2015,12 +2752,17 @@ class ReviewStore {
       answered + 1,
       deck.newCount + deck.learnCount + deck.reviewCount
     );
+    this.progress = { answered, total };
     this.setBusy(true);
     this.collapseDetails();
     void (async () => {
       try {
+        if (sendFirst) await this.sendHeld();
         const queue = await Anki.nextCard(deck.id);
+        // The bridge sends ratings itself when the queue has nothing else to offer.
+        if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
         if (queue.kind === "empty") {
+          // The last rating is still held, so the finished deck can still take it back.
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {
           const [card, preferences] = await Promise.all([
@@ -2048,9 +2790,10 @@ class ReviewStore {
           });
         }
       } catch (error) {
-        const { failure, detail } = failureOf(error);
+        const { unsent, flushedThrough } = heldInfoOf(error);
+        this.trimHeld(flushedThrough);
         this.set({
-          step: { kind: "failed", failure, detail, afterGrade: false },
+          step: { kind: "failed", ...failureOf(error), unsent },
         });
       } finally {
         this.setBusy(false);

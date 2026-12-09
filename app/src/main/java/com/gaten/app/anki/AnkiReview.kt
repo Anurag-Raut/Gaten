@@ -16,10 +16,14 @@ import android.util.Log
 import com.ichi2.anki.FlashCardsContract
 import com.ichi2.anki.api.AddContentApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Collections
 
 /** Why a review call could not be served. */
@@ -82,13 +86,20 @@ sealed interface AnkiQueue {
         val noteId: Long,
         val ord: Int,
         val buttonLabels: List<String>,
-        val mediaFiles: List<String>
+        val mediaFiles: List<String>,
+        val flushedThrough: Long
     ) : AnkiQueue
 
-    /** AnkiDroid has nothing to show for the deck. */
-    data object Empty : AnkiQueue
+    /** AnkiDroid has nothing else to rate in the deck; the newest rating may still be held. */
+    data class Empty(val flushedThrough: Long) : AnkiQueue
 
-    data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiQueue
+    /** [unsent] ratings are still held for another attempt. */
+    data class Failed(
+        val failure: AnkiReviewFailure,
+        val detail: String?,
+        val unsent: Int = 0,
+        val flushedThrough: Long = 0
+    ) : AnkiQueue
 }
 
 /**
@@ -118,58 +129,87 @@ sealed interface AnkiReviewCard {
     data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiReviewCard
 }
 
-/** What answering a card did. */
+/** What rating a card did. */
 sealed interface AnkiGrade {
-    /**
-     * AnkiDroid accepted the answer.
-     *
-     * This is an acknowledgement, not a promise: AnkiDroid reports the row as updated even when its
-     * own scheduling call threw, so a card may come back with the same question.
-     */
-    data object Submitted : AnkiGrade
-
-    /** AnkiDroid knows no such card; it was deleted or answered elsewhere. */
-    data object NotFound : AnkiGrade
+    /** The rating is held under [seq], to be sent later. */
+    data class Held(val seq: Long, val flushedThrough: Long) : AnkiGrade
 
     /**
-     * Nothing was sent: the token is not the card AnkiDroid currently has queued, so this is a stale
-     * screen or a second tap. Not an error to report.
+     * Nothing was held: the token is not the card on screen, so this is a stale screen or a second
+     * tap. Not an error to report.
      */
-    data object Ignored : AnkiGrade
+    data class Ignored(val flushedThrough: Long) : AnkiGrade
 
-    /**
-     * AnkiDroid refused the answer.
-     *
-     * Whether the card was rescheduled is unknown: the call can fail after the provider has written
-     * it and before its reply arrives, and an answer cannot be undone. Read the queue again rather
-     * than sending the same answer a second time.
-     */
+    /** The rating could not be written down, so it was not taken. */
     data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiGrade
+}
+
+/** What taking the newest held rating back did. */
+sealed interface AnkiUndo {
+    /** The card the rating was for, armed under a fresh [token] as if just served. */
+    data class Undone(
+        val seq: Long,
+        val token: Long,
+        val noteId: Long,
+        val ord: Int,
+        val buttonLabels: List<String>,
+        val mediaFiles: List<String>,
+        val flushedThrough: Long
+    ) : AnkiUndo
+
+    /** No rating is held. */
+    data class Nothing(val flushedThrough: Long) : AnkiUndo
+
+    data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiUndo
+}
+
+/** What sending the held ratings did. */
+sealed interface AnkiFlush {
+    data class Flushed(val flushedThrough: Long) : AnkiFlush
+
+    /** [unsent] ratings are still held, in order, for another attempt. */
+    data class Failed(
+        val failure: AnkiReviewFailure,
+        val detail: String?,
+        val unsent: Int,
+        val flushedThrough: Long
+    ) : AnkiFlush
 }
 
 /**
  * Reviews an AnkiDroid collection through its `flashcards` provider.
  *
- * AnkiDroid stays the only thing that schedules: Gaten reads the card it is about to show and hands
- * the answer straight back, and keeps no progress of its own. Every call is a provider round-trip, so
- * each runs on [Dispatchers.IO] and fails by result rather than throwing; only cancellation escapes.
+ * AnkiDroid stays the only thing that schedules, and Gaten keeps no progress of its own beyond the
+ * ratings it has not sent yet. Every call runs on [Dispatchers.IO] and fails by result rather than
+ * throwing; only cancellation escapes.
  *
  * AnkiDroid must be declared in the manifest's `<queries>` for the provider to be visible at all on
  * Android 11+, and answering needs its `READ_WRITE_DATABASE` permission, which the API library
  * declares for us.
  *
- * The provider cannot undo an answer, so a grade is only ever sent for the card [nextCard] queued,
- * and only once: see [ReviewGate].
+ * The provider cannot undo an answer, so [grade] sends nothing: it holds the rating ([HeldRatings]),
+ * [undo] can discard it, and [flush] sends what is held, oldest first. A rating is only ever accepted
+ * for the card [nextCard] or [undo] handed out, and only once: see [ReviewGate].
  */
 object AnkiReview {
 
     /**
-     * Serialises reading the queue with answering it, so a grade cannot be in flight while the card
-     * it belongs to is replaced. Every other call is a plain read and needs no lock.
+     * Serialises reading the queue with holding, undoing and sending ratings, so no rating can be
+     * undone while it is being sent. Every other call is a plain read and needs no lock.
      */
     private val reviewLock = Mutex()
 
     private val gate = ReviewGate()
+
+    /** Loaded from disk on first use; only touched while [reviewLock] is held. */
+    private var heldRatings: HeldRatings? = null
+
+    /** Outlives any screen or bridge module, so a flush started on the way out is not cancelled. */
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun held(context: Context): HeldRatings = heldRatings ?: HeldRatings(
+        FileHeldRatingStorage(File(context.applicationContext.filesDir, HELD_RATINGS_FILE))
+    ).also { heldRatings = it }
 
     /**
      * Note types whose back template has already been looked at, so the check runs once per note type
@@ -223,8 +263,8 @@ object AnkiReview {
     }
 
     /**
-     * The card AnkiDroid would show next in [deckId], asked for afresh every time so the queue is
-     * never stale.
+     * The next card to rate in [deckId], read from AnkiDroid afresh every time: the first queued
+     * card that is due and whose rating is not already held.
      *
      * [deckId] has to be one AnkiDroid reported. It answers an id it does not know the same way as a
      * deck with nothing due, so the deck is checked first and reported as
@@ -232,56 +272,48 @@ object AnkiReview {
      *
      * AnkiDroid's queue lists an intraday learning card ahead of its due time, so its head can be a
      * card its own reviewer is still waiting for. Each queued card is therefore checked against its
-     * due time and the first due one is served, which is why the queue is read several cards deep;
-     * [AnkiQueue.Empty] then means AnkiDroid really has nothing to show.
+     * due time, which is why the queue is read several cards deep. Only when none is due is a
+     * learning card taken early, as AnkiDroid's learn-ahead limit does: see [withinLearnAhead].
+     *
+     * Held ratings are all sent here when another deck is asked for. All but the newest are sent
+     * when more than [MAX_HELD] have piled up and when the read has no unheld due card left, so the
+     * last rating can still be undone — except at the deck's end, when that rating is Again and so
+     * brings its card back: see [nextToRate]. [AnkiQueue.Empty] can leave one rating held.
      */
     suspend fun nextCard(context: Context, deckId: Long): AnkiQueue = withContext(Dispatchers.IO) {
-        try {
-            reviewLock.withLock {
+        reviewLock.withLock {
+            try {
                 // Reading the queue always invalidates the card the last read handed out, even when
                 // this read cannot be served, so an old screen cannot keep answering from a token.
                 gate.clear()
-                preflight(context)?.let { return@withLock AnkiQueue.Failed(it, null) }
+                preflight(context)?.let { return@withLock queueFailure(context, it, null) }
+                val held = held(context)
+                if (held.holdsOtherDeck(deckId)) flushLocked(context)
                 val resolver = context.contentResolver
                 if (!deckExists(resolver, deckId)) {
-                    return@withLock AnkiQueue.Failed(
-                        AnkiReviewFailure.NOT_FOUND,
-                        "no deck $deckId"
-                    )
+                    return@withLock queueFailure(context, AnkiReviewFailure.NOT_FOUND, "no deck $deckId")
                 }
-                val cursor = resolver.query(
-                    SCHEDULE_URI,
-                    SCHEDULE_PROJECTION,
-                    SCHEDULE_SELECTION,
-                    arrayOf(deckId.toString()),
-                    null
-                ) ?: return@withLock AnkiQueue.Failed(
-                    AnkiReviewFailure.PROVIDER,
-                    "AnkiDroid returned no schedule cursor"
-                )
-                // The schedule comes from AnkiDroid's content provider, so the collection's own
-                // clock is not reachable here; wall time is the only clock the due comparison has.
-                @Suppress("DirectSystemCurrentTimeMillisUsage")
-                val nowSeconds = System.currentTimeMillis() / 1000
-                val queued = cursor.use { it.readQueue(resolver, nowSeconds) }
-                val index = firstDueIndex(queued.map { row -> row.due }, nowSeconds)
-                    ?: return@withLock AnkiQueue.Empty
-                val served = queued[index]
+                val card = nextToRate(
+                    held,
+                    send = { keep -> flushLocked(context, keep) },
+                    read = { keys, learnAhead -> readNext(resolver, deckId, keys, learnAhead) }
+                ) ?: return@withLock AnkiQueue.Empty(held.flushedThrough)
                 AnkiQueue.Due(
-                    token = gate.arm(deckId, served.noteId, served.ord, served.buttonLabels.size),
-                    noteId = served.noteId,
-                    ord = served.ord,
-                    buttonLabels = served.buttonLabels,
-                    mediaFiles = served.mediaFiles
+                    token = gate.arm(card),
+                    noteId = card.noteId,
+                    ord = card.ord,
+                    buttonLabels = card.buttonLabels,
+                    mediaFiles = card.mediaFiles,
+                    flushedThrough = held.flushedThrough
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Nothing is left armed on this path: the gate was cleared on the way in, and the
+                // card is only ever armed once nothing after it can throw.
+                Log.w(TAG, "Reading AnkiDroid's next card failed", e)
+                queueFailure(context, reviewFailureOf(e), detailOf(e))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Nothing is left armed on this path: the gate was cleared on the way in, and the card
-            // is only ever armed once nothing after it can throw.
-            Log.w(TAG, "Reading AnkiDroid's next card failed", e)
-            AnkiQueue.Failed(reviewFailureOf(e), detailOf(e))
         }
     }
 
@@ -375,13 +407,9 @@ object AnkiReview {
         }
 
     /**
-     * Answers the card [token] was issued for, with [ease] counted from one and [timeTakenMs] the
-     * time spent on it. A token that is not the live one — a stale screen, or a second tap — is
-     * [AnkiGrade.Ignored].
-     *
-     * AnkiDroid schedules this itself, so the caller must keep no progress of its own, and must read
-     * the queue again afterwards rather than assuming which card comes next. The token is spent
-     * before AnkiDroid is called, so even a failed answer is not sent twice.
+     * Holds a rating of the card [token] was issued for, with [ease] counted from one and
+     * [timeTakenMs] the time spent on it. Nothing is sent to AnkiDroid. A token that is not the live
+     * one — a stale screen, or a second tap — is [AnkiGrade.Ignored].
      */
     suspend fun grade(
         context: Context,
@@ -389,35 +417,162 @@ object AnkiReview {
         ease: Int,
         timeTakenMs: Long
     ): AnkiGrade = withContext(Dispatchers.IO) {
-        try {
-            reviewLock.withLock {
-                val card = gate.take(token) ?: return@withLock AnkiGrade.Ignored
-                val rating = clampEase(ease, card.buttonCount) ?: return@withLock AnkiGrade.Ignored
-                // Spent by now, and only answered while the deck is still serving this very card:
-                // a screen that went stale while this waited must reload instead of answering.
-                if (!stillQueued(context, card)) return@withLock AnkiGrade.Ignored
-                val values = ContentValues().apply {
-                    put(FlashCardsContract.ReviewInfo.NOTE_ID, card.noteId)
-                    put(FlashCardsContract.ReviewInfo.CARD_ORD, card.ord)
-                    put(FlashCardsContract.ReviewInfo.EASE, rating)
-                    put(
-                        FlashCardsContract.ReviewInfo.TIME_TAKEN,
-                        normaliseTimeTaken(timeTakenMs)
-                    )
-                }
-                val updated = context.contentResolver.update(SCHEDULE_URI, values, null, null)
-                // AnkiDroid answers with the number of rows it touched: zero means it found no such
-                // card. A row is "touched" even when the scheduling itself failed, so this is an
-                // acknowledgement and not a promise that the card was rescheduled.
-                if (updated > 0) AnkiGrade.Submitted else AnkiGrade.NotFound
+        reviewLock.withLock {
+            try {
+                val held = held(context)
+                val card = gate.take(token)
+                    ?: return@withLock AnkiGrade.Ignored(held.flushedThrough)
+                val rating = clampEase(ease, card.buttonLabels.size)
+                    ?: return@withLock AnkiGrade.Ignored(held.flushedThrough)
+                val pushed = held.push(
+                    deckId = card.deckId,
+                    noteId = card.noteId,
+                    ord = card.ord,
+                    ease = rating,
+                    timeTakenMs = normaliseTimeTaken(timeTakenMs),
+                    buttonLabels = card.buttonLabels,
+                    mediaFiles = card.mediaFiles,
+                    schedule = card.schedule
+                ) ?: return@withLock AnkiGrade.Ignored(held.flushedThrough)
+                AnkiGrade.Held(pushed.seq, held.flushedThrough)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Holding the rating for token $token failed", e)
+                AnkiGrade.Failed(reviewFailureOf(e), detailOf(e))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Answering AnkiDroid card for token $token failed", e)
-            AnkiGrade.Failed(reviewFailureOf(e), detailOf(e))
         }
     }
+
+    /** Discards the newest held rating and arms its card to be rated again. */
+    suspend fun undo(context: Context): AnkiUndo = withContext(Dispatchers.IO) {
+        reviewLock.withLock {
+            try {
+                val held = held(context)
+                val rating = held.popNewest()
+                    ?: return@withLock AnkiUndo.Nothing(held.flushedThrough)
+                AnkiUndo.Undone(
+                    seq = rating.seq,
+                    token = gate.arm(
+                        ReviewGate.Card(
+                            deckId = rating.deckId,
+                            noteId = rating.noteId,
+                            ord = rating.ord,
+                            buttonLabels = rating.buttonLabels,
+                            mediaFiles = rating.mediaFiles,
+                            schedule = rating.schedule
+                        )
+                    ),
+                    noteId = rating.noteId,
+                    ord = rating.ord,
+                    buttonLabels = rating.buttonLabels,
+                    mediaFiles = rating.mediaFiles,
+                    flushedThrough = held.flushedThrough
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Undoing the last rating failed", e)
+                AnkiUndo.Failed(reviewFailureOf(e), detailOf(e))
+            }
+        }
+    }
+
+    /**
+     * Sends every held rating, oldest first. The card on screen keeps its token: flushing says
+     * nothing about it.
+     */
+    suspend fun flush(context: Context): AnkiFlush = withContext(Dispatchers.IO) {
+        reviewLock.withLock {
+            try {
+                flushLocked(context)
+                AnkiFlush.Flushed(held(context).flushedThrough)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Sending held ratings failed", e)
+                val held = heldRatings
+                AnkiFlush.Failed(
+                    failure = if (e is PreflightFailed) e.failure else reviewFailureOf(e),
+                    detail = detailOf(e),
+                    unsent = held?.size ?: 0,
+                    flushedThrough = held?.flushedThrough ?: 0
+                )
+            }
+        }
+    }
+
+    /** [flush] for callers with nowhere to report to: a failure leaves the ratings held. */
+    fun flushInBackground(context: Context) {
+        val application = context.applicationContext
+        flushScope.launch { flush(application) }
+    }
+
+    private fun queueFailure(
+        context: Context,
+        failure: AnkiReviewFailure,
+        detail: String?
+    ): AnkiQueue.Failed {
+        val held = runCatching { held(context) }.getOrNull()
+        return AnkiQueue.Failed(failure, detail, held?.size ?: 0, held?.flushedThrough ?: 0)
+    }
+
+    private class PreflightFailed(val failure: AnkiReviewFailure) : IllegalStateException(failure.name)
+
+    /** Sends held ratings until [keep] remain; throws with the unsent ones still held. */
+    private fun flushLocked(context: Context, keep: Int = 0) {
+        val held = held(context)
+        if (held.size <= keep) return
+        preflight(context)?.let { throw PreflightFailed(it) }
+        flushHeld(held, keep) { send(context.contentResolver, it) }
+    }
+
+    /** Sends one held rating, unless its card has stopped waiting for it. */
+    private fun send(resolver: ContentResolver, rating: HeldRating): SendOutcome {
+        val queued = readQueue(resolver, rating.deckId, SEND_CHECK_LIMIT).map { it.key }
+        if (!awaitsRating(rating, queued, nowSeconds()) { queuedCard(resolver, it.noteId, it.ord) }) {
+            Log.w(TAG, "Dropping the held rating of card ${rating.noteId}/${rating.ord}: no longer queued")
+            return SendOutcome.NOT_QUEUED
+        }
+        val values = ContentValues().apply {
+            put(FlashCardsContract.ReviewInfo.NOTE_ID, rating.noteId)
+            put(FlashCardsContract.ReviewInfo.CARD_ORD, rating.ord)
+            put(FlashCardsContract.ReviewInfo.EASE, rating.ease)
+            put(FlashCardsContract.ReviewInfo.TIME_TAKEN, rating.timeTakenMs)
+        }
+        val updated = resolver.update(SCHEDULE_URI, values, null, null)
+        // AnkiDroid answers with the number of rows it touched: zero means it found no such card. A
+        // row is "touched" even when the scheduling itself failed, so this is an acknowledgement and
+        // not a promise that the card was rescheduled.
+        return if (updated > 0) SendOutcome.SENT else SendOutcome.NOT_FOUND
+    }
+
+    /** [nextUnheld] of [deckId]'s queue, or null when there is none. */
+    private fun readNext(
+        resolver: ContentResolver,
+        deckId: Long,
+        held: Set<CardKey>,
+        learnAhead: Boolean
+    ): ReviewGate.Card? {
+        val rows = readQueue(resolver, deckId, SCHEDULE_LIMIT)
+        val (index, schedule) = nextUnheld(rows.map { it.key }, held, nowSeconds(), learnAhead) {
+            queuedCard(resolver, it.noteId, it.ord)
+        } ?: return null
+        val row = rows[index]
+        return ReviewGate.Card(
+            deckId = deckId,
+            noteId = row.key.noteId,
+            ord = row.key.ord,
+            buttonLabels = row.buttonLabels,
+            mediaFiles = row.mediaFiles,
+            schedule = schedule
+        )
+    }
+
+    // The schedule comes from AnkiDroid's content provider, so the collection's own clock is not
+    // reachable here; wall time is the only clock the due comparison has.
+    @Suppress("DirectSystemCurrentTimeMillisUsage")
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 
     /** The deck name AnkiDroid reports for [deckId], or nothing when it no longer lists the deck. */
     private fun deckName(resolver: ContentResolver, deckId: Long): String =
@@ -438,35 +593,35 @@ object AnkiReview {
             ?.use { it.moveToFirst() } ?: false
 
     /**
-     * The queued cards AnkiDroid reported, in the order it would serve them, with each due check.
-     *
-     * The read stops at the first card [dueNow] calls due: that is the card this read serves, and
-     * [firstDueIndex] only ever looks at the rows up to and including it. Asking about a queued card
-     * costs a provider round-trip of its own ([queuedCard]), so reading the rest of the queue would
-     * be paid for on every card and never consulted. A queue with nothing due yet is still read to
-     * [SCHEDULE_LIMIT], so "nothing due" is answered exactly as it was.
+     * Up to [limit] cards AnkiDroid has queued for [deckId], in the order it would serve them. A
+     * cursor AnkiDroid did not return throws, so it is never read as an empty queue.
      */
-    private fun Cursor.readQueue(
-        resolver: ContentResolver,
-        nowSeconds: Long
-    ): List<QueueRow> = buildList {
-        while (size < SCHEDULE_LIMIT && moveToNext()) {
-            val noteId = long(FlashCardsContract.ReviewInfo.NOTE_ID)
-            val ord = int(FlashCardsContract.ReviewInfo.CARD_ORD)
-            val due = queuedCard(resolver, noteId, ord)
-            add(
-                QueueRow(
-                    noteId = noteId,
-                    ord = ord,
-                    buttonLabels = answerButtons(
-                        int(FlashCardsContract.ReviewInfo.BUTTON_COUNT),
-                        jsonStrings(string(FlashCardsContract.ReviewInfo.NEXT_REVIEW_TIMES))
-                    ),
-                    mediaFiles = jsonStrings(string(FlashCardsContract.ReviewInfo.MEDIA_FILES)),
-                    due = due
-                )
-            )
-            if (dueNow(due.type, due.dueEpochSeconds, nowSeconds)) break
+    private fun readQueue(resolver: ContentResolver, deckId: Long, limit: Int): List<QueueRow> {
+        val cursor = resolver.query(
+            SCHEDULE_URI,
+            SCHEDULE_PROJECTION,
+            scheduleSelection(limit),
+            arrayOf(deckId.toString()),
+            null
+        ) ?: error("AnkiDroid returned no schedule cursor")
+        return cursor.use {
+            buildList {
+                while (size < limit && it.moveToNext()) {
+                    add(
+                        QueueRow(
+                            key = CardKey(
+                                it.long(FlashCardsContract.ReviewInfo.NOTE_ID),
+                                it.int(FlashCardsContract.ReviewInfo.CARD_ORD)
+                            ),
+                            buttonLabels = answerButtons(
+                                it.int(FlashCardsContract.ReviewInfo.BUTTON_COUNT),
+                                jsonStrings(it.string(FlashCardsContract.ReviewInfo.NEXT_REVIEW_TIMES))
+                            ),
+                            mediaFiles = jsonStrings(it.string(FlashCardsContract.ReviewInfo.MEDIA_FILES))
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -567,25 +722,6 @@ object AnkiReview {
         }
 
     /**
-     * Whether [deckId] is still serving [card] next, checked before an answer is written. Best
-     * effort: anything that cannot be read counts as stale, and the caller reads the queue again.
-     */
-    private fun stillQueued(context: Context, card: ReviewGate.Armed): Boolean {
-        val cursor = context.contentResolver.query(
-            SCHEDULE_URI,
-            QUEUED_PROJECTION,
-            SCHEDULE_SELECTION,
-            arrayOf(card.deckId.toString()),
-            null
-        ) ?: return false
-        return cursor.use {
-            it.moveToFirst() &&
-                it.long(FlashCardsContract.ReviewInfo.NOTE_ID) == card.noteId &&
-                it.int(FlashCardsContract.ReviewInfo.CARD_ORD) == card.ord
-        }
-    }
-
-    /**
      * What stops a call before it is made: the provider is only visible while AnkiDroid is installed,
      * and it refuses every caller without its database permission.
      */
@@ -599,24 +735,12 @@ object AnkiReview {
 
 private const val TAG = "Gaten"
 
+/** The held ratings, in the app's own files so a killed process loses none. */
+private const val HELD_RATINGS_FILE = "anki_held_ratings.json"
+
 private val DECKS_URI: Uri = FlashCardsContract.Deck.CONTENT_ALL_URI
 
 private val SCHEDULE_URI: Uri = FlashCardsContract.ReviewInfo.CONTENT_URI
-
-/**
- * How many queued cards one read looks at.
- *
- * The queue puts near-due learning cards first, so a card that is not due yet can sit in front of
- * cards that are. A handful is well past the number of learning cards a collection holds at once,
- * and reading deeper would only cost provider round-trips.
- */
-private const val SCHEDULE_LIMIT = 8
-
-/**
- * The queue of the deck the caller asked for. The provider temporarily selects that deck and puts the
- * previous one back; an id it does not know answers with an empty cursor.
- */
-private const val SCHEDULE_SELECTION = "limit=$SCHEDULE_LIMIT, deckID=?"
 
 private val DECK_PROJECTION = arrayOf(
     FlashCardsContract.Deck.DECK_ID,
@@ -633,12 +757,6 @@ private val SCHEDULE_PROJECTION = arrayOf(
     FlashCardsContract.ReviewInfo.BUTTON_COUNT,
     FlashCardsContract.ReviewInfo.NEXT_REVIEW_TIMES,
     FlashCardsContract.ReviewInfo.MEDIA_FILES
-)
-
-/** Only what identifies the card, for checking that the deck is still serving it. */
-private val QUEUED_PROJECTION = arrayOf(
-    FlashCardsContract.ReviewInfo.NOTE_ID,
-    FlashCardsContract.ReviewInfo.CARD_ORD
 )
 
 /**
@@ -674,13 +792,11 @@ private val TEMPLATE_BACK_PROJECTION = arrayOf(FlashCardsContract.CardTemplate.A
 /** Gaten's note type has one card, so its back template is the only one. */
 private const val LEGACY_TEMPLATE_ORD = 0
 
-/** One row of the queue: what it takes to serve it, and what it takes to tell whether it is due. */
+/** One row of the queue, with what it takes to serve it. */
 private class QueueRow(
-    val noteId: Long,
-    val ord: Int,
+    val key: CardKey,
     val buttonLabels: List<String>,
-    val mediaFiles: List<String>,
-    val due: QueuedCard
+    val mediaFiles: List<String>
 )
 
 private val NOTE_PROJECTION = arrayOf(

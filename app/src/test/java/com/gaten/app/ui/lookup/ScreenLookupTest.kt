@@ -8,9 +8,14 @@ package com.gaten.app.ui.lookup
 
 import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.dictionaryOf
+import com.gaten.app.dict.typedDictionaryOf
+import com.gaten.app.ocr.A11yTextNode
+import com.gaten.app.ocr.AccessibilityLines
 import com.gaten.app.ocr.Box
+import com.gaten.app.ocr.LineSource
 import com.gaten.app.ocr.ScreenHits
 import com.gaten.app.ocr.ScreenLine
+import com.gaten.app.ocr.ScreenText
 import com.gaten.app.ocr.withText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -205,5 +210,159 @@ class ScreenLookupTest {
         assertEquals("", lasso.ocrText)
         assertTrue(lasso.words.isEmpty())
         assertNull(tap)
+    }
+
+    @Test
+    fun aTapContinuesAcrossAWrappedHorizontalLineAndHighlightsBothLines() {
+        // Line 1: とても惹きつけ (x: 0..280, y: 100..160), Line 2: られるです (x: 0..200, y: 170..230).
+        val line1 = screenLine("とても惹きつけ", top = 100, left = 0, charWidth = 40, charHeight = 60)
+        val line2 = screenLine("られるそう", top = 170, left = 0, charWidth = 40, charHeight = 60)
+        val screen = screenOf(line1, line2)
+        val lookup = typedDictionaryOf(
+            "とても" to listOf("adverb (fukushi)"),
+            "惹きつける" to listOf("Ichidan verb", "transitive verb")
+        )
+
+        // Tap on 惹 (index 3 -> x = 140, y = 130).
+        val tap = lookupFromTap(screen, x = 140, y = 130, tolerancePx = 0, lookup = lookup)
+
+        assertNotNull(tap)
+        val topWord = tap!!.result.words.first()
+        assertEquals("惹きつけられる", topWord.surface)
+        assertEquals("惹きつける", topWord.baseForm)
+        assertEquals("とても惹きつけられるそう", tap.result.ocrText)
+        assertEquals(topWord.surface, topWord.context.substring(topWord.start, topWord.end))
+        // Highlight boxes cover 惹きつけ (120..280, 100..160) on line 1 and られる (0..120, 170..230) on line 2.
+        assertEquals(
+            listOf(Box(120, 100, 280, 160), Box(0, 170, 120, 230)),
+            tap.result.highlightBoxes
+        )
+    }
+
+    @Test
+    fun aTapContinuesAcrossAWrappedVerticalColumnToTheLeft() {
+        // Vertical columns: col1 at x 400..440, col2 directly to the left at x 340..380 (gap 20 <= 40).
+        val col1 = screenLine("とても惹きつけ", top = 100, left = 400, charWidth = 40, charHeight = 60, vertical = true)
+        val col2 = screenLine("られるそう", top = 100, left = 340, charWidth = 40, charHeight = 60, vertical = true)
+        val screen = screenOf(col1, col2)
+        val lookup = typedDictionaryOf(
+            "惹きつける" to listOf("Ichidan verb", "transitive verb")
+        )
+
+        // Tap on 惹 in col1 (index 3 -> y = 280..340, x = 420).
+        val tap = lookupFromTap(screen, x = 420, y = 310, tolerancePx = 0, lookup = lookup)
+
+        assertNotNull(tap)
+        assertEquals("惹きつけられる", tap!!.result.words.first().surface)
+        assertEquals("惹きつける", tap.result.words.first().baseForm)
+        assertEquals(
+            listOf(Box(400, 280, 440, 520), Box(340, 100, 380, 280)),
+            tap.result.highlightBoxes
+        )
+    }
+
+    @Test
+    fun unrelatedColumnsAndDistantBlocksAreNeverJoined() {
+        // Side-by-side columns (no x-overlap) and distant block (gap > line height).
+        val leftCol = screenLine("惹きつけ", top = 100, left = 0, charWidth = 40, charHeight = 60)
+        val rightCol = screenLine("られる", top = 100, left = 300, charWidth = 40, charHeight = 60)
+        val distantBelow = screenLine("られる", top = 300, left = 0, charWidth = 40, charHeight = 60)
+        val screen = screenOf(leftCol, rightCol, distantBelow)
+
+        assertNull(nextContinuationLine(screen, 0))
+        assertNull(previousContinuationLine(screen, 2))
+    }
+
+    private fun assertBothHalvesRankBenkyouFirst(
+        screen: ScreenText,
+        upperLineIndex: Int = 0,
+        lowerLineIndex: Int = 1
+    ) {
+        val lookup = dictionaryOf("今日", "猫", "一緒", "勉強", "する", "明日", "友達", "公園", "遊ぶ", "予定", "楽しみ", "天気")
+        val upperChar = screen.lines[upperLineIndex].charBoxes.last()
+        val lowerChar = screen.lines[lowerLineIndex].charBoxes.first()
+        val expectedHighlights = listOf(upperChar, lowerChar)
+
+        val upperTap = lookupFromTap(screen, upperChar.centreX, upperChar.centreY, tolerancePx = 0, lookup = lookup)
+        assertNotNull(upperTap)
+        assertEquals("勉強", upperTap!!.result.words.first().surface)
+        assertEquals(expectedHighlights, upperTap.result.highlightBoxes)
+
+        val lowerTap = lookupFromTap(screen, lowerChar.centreX, lowerChar.centreY, tolerancePx = 0, lookup = lookup)
+        assertNotNull(lowerTap)
+        assertEquals("勉強", lowerTap!!.result.words.first().surface)
+        assertEquals(expectedHighlights, lowerTap.result.highlightBoxes)
+    }
+
+    @Test
+    fun wrappedWordLookupWorksOnBothHalvesForTwoOcrLines() {
+        val line1 = screenLine("今日は猫と一緒に勉", top = 351, left = 50, charWidth = 108, charHeight = 123)
+        val line2 = screenLine("強します。", top = 474, left = 50, charWidth = 108, charHeight = 123)
+        assertBothHalvesRankBenkyouFirst(screenOf(line1, line2))
+    }
+
+    @Test
+    fun wrappedWordLookupWorksOnBothHalvesForTwoA11yLinesFromPerCharRects() {
+        val rects1 = List(9) { Box(50 + it * 108, 351, 50 + (it + 1) * 108, 474) }
+        val rects2 = List(5) { Box(50 + it * 108, 474, 50 + (it + 1) * 108, 597) }
+        val lines = AccessibilityLines.linesFor(
+            listOf(
+                A11yTextNode("今日は猫と一緒に勉", Box(50, 351, 1022, 474), rects1),
+                A11yTextNode("強します。", Box(50, 474, 590, 597), rects2)
+            )
+        )
+        assertEquals(2, lines.size)
+        assertBothHalvesRankBenkyouFirst(ScreenText(lines, 1080, 2400))
+    }
+
+    @Test
+    fun wrappedWordLookupWorksOnBothHalvesForChromeA11yBlockWithRects() {
+        val text = "今日は猫と一緒に勉強します。明日は友達と公園で遊ぶ予定です。とても楽しみにしています。天気"
+        val bounds = Box(50, 351, 1030, 966)
+        val rects = List(text.length) { index ->
+            val row = index / 9
+            val col = index % 9
+            Box(
+                50 + 980 * col / 9,
+                351 + 615 * row / 5,
+                50 + 980 * (col + 1) / 9,
+                351 + 615 * (row + 1) / 5
+            )
+        }
+        val lines = AccessibilityLines.linesFor(A11yTextNode(text, bounds, rects))
+        assertEquals(5, lines.size)
+        assertBothHalvesRankBenkyouFirst(ScreenText(lines, 1080, 2400))
+    }
+
+    @Test
+    fun wrappedWordLookupWorksOnBothHalvesForChromeA11yBlockWithoutRects() {
+        val text = "今日は猫と一緒に勉強します。明日は友達と公園で遊ぶ予定です。とても楽しみにしています。天気"
+        val bounds = Box(50, 351, 1030, 966)
+        val lines = AccessibilityLines.linesFor(A11yTextNode(text, bounds, null))
+        assertEquals(5, lines.size)
+        assertBothHalvesRankBenkyouFirst(ScreenText(lines, 1080, 2400))
+    }
+
+    @Test
+    fun wrappedWordLookupWorksOnBothHalvesForMixedA11yUpperAndOcrLowerLines() {
+        val rects1 = List(9) { Box(50 + it * 108, 351, 50 + (it + 1) * 108, 474) }
+        val upperA11y = AccessibilityLines.linesFor(
+            A11yTextNode("今日は猫と一緒に勉", Box(50, 351, 1022, 474), rects1)
+        ).single()
+        val lowerOcr = screenLine("強します。", top = 474, left = 50, charWidth = 108, charHeight = 123)
+        assertEquals(LineSource.ACCESSIBILITY, upperA11y.source)
+        assertEquals(LineSource.OCR, lowerOcr.source)
+        assertBothHalvesRankBenkyouFirst(screenOf(upperA11y, lowerOcr))
+    }
+
+    @Test
+    fun tategakiPreviousAndNextContinuationWorksOnBothHalves() {
+        val col1 = screenLine("今日は猫と一緒に勉", top = 100, left = 400, charWidth = 40, charHeight = 60, vertical = true)
+        val col2 = screenLine("強します。", top = 100, left = 340, charWidth = 40, charHeight = 60, vertical = true)
+        val screen = screenOf(col1, col2)
+
+        assertEquals(1, nextContinuationLine(screen, 0))
+        assertEquals(0, previousContinuationLine(screen, 1))
+        assertBothHalvesRankBenkyouFirst(screen, upperLineIndex = 0, lowerLineIndex = 1)
     }
 }

@@ -8,11 +8,14 @@
 package com.gaten.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.gaten.app.ocr.PpOcrPack
 import com.gaten.app.rn.GatenBridgeEmitter
 import com.gaten.app.rn.ReactHostLifecycle
+import com.gaten.app.update.InAppUpdates
+import com.gaten.app.ui.theme.AccentThemeOverlay
 import com.swmansion.rnscreens.fragment.restoration.RNScreensFragmentFactory
 
 /**
@@ -35,6 +38,10 @@ class MainActivity : ReactActivity() {
     var settingsPageRequest: String? = null
         private set
 
+    /** Play's in-app updates for this Activity; it checks on every resume it is not throttling. */
+    var inAppUpdates: InAppUpdates? = null
+        private set
+
     override fun getMainComponentName(): String = MAIN_COMPONENT_NAME
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,13 +53,22 @@ class MainActivity : ReactActivity() {
         // instance and React mounts fresh screens over it. Required by the library: see
         // react-native-screens README → Installation → Android.
         supportFragmentManager.fragmentFactory = RNScreensFragmentFactory()
+        AccentThemeOverlay.apply(this)
         super.onCreate(savedInstanceState)
+        // Created here because an activity-result launcher must be registered before the Activity
+        // starts. It observes the lifecycle itself from then on.
+        inAppUpdates = InAppUpdates(this)
 
         // A rotation replays onCreate with the same intent, and whatever it asked for has already
         // been dealt with once: only a fresh start may act on it.
         if (savedInstanceState == null) {
             settingsPageRequest = intent.getStringExtra(EXTRA_SETTINGS_PAGE)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        AccentThemeOverlay.apply(this, newConfig)
+        super.onConfigurationChanged(newConfig)
     }
 
     override fun onNewIntent(intent: Intent) {

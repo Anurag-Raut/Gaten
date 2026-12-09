@@ -36,7 +36,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = providers.gradleProperty("versionCode").orElse("1").get().toInt()
-        versionName = "0.1.0"
+        versionName = "0.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -183,7 +183,7 @@ androidComponents {
 // before the current schema — the lookup LEFT JOINs tables an older file never wrote. The builder
 // stamps `PRAGMA user_version` with the schema version (tools/build_jmdict_db.py, SCHEMA_VERSION)
 // and SQLite keeps it at bytes 60-63 of the file header, so reading those 64 bytes is enough.
-val dictionarySchemaVersion = 4
+val dictionarySchemaVersion = 5
 val verifyDictionaryAsset by tasks.registering {
     val asset = layout.projectDirectory.file("src/main/assets/db/jmdict.sqlite")
     description = "Fails the build when the generated JMdict asset is missing or of another schema version."
@@ -345,4 +345,7 @@ dependencies {
     // exist — a sideloaded APK, a device without Play — and the in-app downloader is used instead,
     // so the library ships in every build rather than only the bundle.
     implementation(libs.play.asset.delivery)
+
+    // Play In-App Updates (update/InAppUpdates.kt). Only a Play install ever asks it anything.
+    implementation(libs.play.app.update)
 }

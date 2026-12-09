@@ -94,7 +94,7 @@ function summarizeBatch(session: WaniKaniLessonSession): string {
  */
 function sessionUpdate(hub: WaniKaniHubState, stale: boolean): string | null {
   if (!hub.sessionFinished) return null;
-  if (hub.refreshing) return "Updating queue…";
+  if (hub.refreshing) return "Updating queue";
   if (hub.failed || stale) return "Session finished · queue update unavailable.";
   return null;
 }
@@ -226,6 +226,17 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
       refreshing: hub.refreshing,
     };
   }
+  const overview = hub.lessonOverview ?? null;
+  if (overview?.paused === true && hub.pausedLesson == null && overview.saved == null) {
+    // The reader's own Apprentice rule, from the local copy: said with its count and left with no
+    // action, because there is nothing to open until reviews bring the count back under the limit.
+    return {
+      ...lessonsRow("Lessons paused"),
+      extra: `Apprentice ${overview.apprentice} of ${overview.apprenticeLimit} · lessons paused`,
+      notice: `New lessons resume once Apprentice is at or below ${overview.apprenticeLimit}.`,
+      refreshing: hub.refreshing,
+    };
+  }
   if (hub.lessonFailure != null) {
     return {...lessonsRow("Lessons unavailable"), tap: "lessons", notice: failureCopy(hub.lessonFailure)};
   }
@@ -250,13 +261,32 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   }
   const session = hub.pausedLesson;
   if (session != null) {
-    const remaining = Math.max(0, session.batch.length - session.quizIndex);
+    // Subjects with a prompt still owed: a missed one is asked later, so position says nothing.
+    const remaining = new Set(session.queue.map((prompt) => prompt.index)).size;
     return {
       ...lessonsRow("Lesson session in progress"),
       extra: [`Progress · ${session.doneParts} of ${session.totalParts} parts`, summarizeBatch(session)]
         .filter((part) => part !== "")
         .join(" · "),
       trailing: {value: String(remaining), label: "left"},
+      tap: "lessons",
+      refreshing: hub.refreshing,
+      notice: limitNotice,
+    };
+  }
+  const saved = overview?.saved ?? null;
+  if (saved != null) {
+    // A batch left part-way - kept on the device, so it is here after the app was closed too.
+    const left =
+      saved.phase === "teaching"
+        ? saved.subjectIds.length
+        : saved.queue != null && saved.queue.length > 0
+          ? new Set(saved.queue.map((prompt) => prompt.subjectId)).size
+          : Math.max(0, saved.subjectIds.length - saved.quizIndex);
+    return {
+      ...lessonsRow("Resume lessons"),
+      extra: saved.phase === "teaching" ? "Teaching in progress" : "Quiz in progress",
+      trailing: {value: String(left), label: "left"},
       tap: "lessons",
       refreshing: hub.refreshing,
       notice: limitNotice,
@@ -272,7 +302,9 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   // unanswered read leaves the composition unknown.
   const remainingDailyBudget = dailyLimit == null ? null : Math.max(0, dailyLimit - learnedToday);
   const batchSize =
-    remainingDailyBudget == null ? null : Math.min(count, LESSON_BATCH_SIZE, remainingDailyBudget);
+    remainingDailyBudget == null
+      ? null
+      : Math.min(count, overview?.batchSize ?? LESSON_BATCH_SIZE, remainingDailyBudget);
   const batch =
     batchSize == null || count === 0
       ? null

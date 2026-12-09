@@ -288,6 +288,9 @@ class WaniKaniStatsTest {
      */
     private suspend fun freshSnapshot(api: WaniKaniApi): WaniKaniStatsSnapshot {
         now += WaniKaniStats.STATS_TTL_MS + 1
+        // The local copy of the review statistics is what a delta would be merged into; a fixture that
+        // is a different account's whole answer must not be.
+        File(dir, "review-statistics").deleteRecursively()
         return (stats(api).read() as WaniKaniStatsResult.Available).snapshot
     }
 
@@ -923,6 +926,172 @@ class WaniKaniStatsTest {
         assertTrue(api.requests.size > afterLimit)
     }
 
+    // --- Review statistics: the local copy and the delta --------------------------------------------
+
+    private fun deltaPath(cursor: String) = "review_statistics?updated_after=$cursor"
+
+    @Test
+    fun `a delta merged into the copy gives exactly the totals and ranking of a full read`() = runBlocking {
+        val first = listOf(
+            reviewStatistic(10, 8, 2, 9, 1, percentage = 90),
+            reviewStatistic(11, 2, 8, 5, 5, percentage = 50),
+            reviewStatistic(12, 1, 1, 4, 2, percentage = 83, subjectType = "radical"),
+            reviewStatistic(13, 1, 0, 1, 0, percentage = 100, subjectType = "vocabulary")
+        )
+        val api = StatsApi()
+        api.reviewRecords = first
+        val client = stats(api)
+        client.read()
+
+        // What changed since: 11 was answered again, 12 became hidden, 14 is new and in a kind that is
+        // folded (kana vocabulary), and 13 is untouched — so not in the delta at all.
+        val later = "2018-05-01T00:00:00.000000Z"
+        val updated = reviewStatistic(11, 3, 9, 6, 7, percentage = 45, updatedAt = later)
+        val added = reviewStatistic(14, 0, 0, 2, 6, percentage = 25, subjectType = "kana_vocabulary", updatedAt = later)
+        api.deltaRecords = listOf(
+            updated,
+            reviewStatistic(12, 1, 1, 4, 2, percentage = 83, subjectType = "radical", hidden = true, updatedAt = later),
+            added
+        )
+        api.deltaUpdatedAt = later
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        val merged = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // The second run asked for the change only, after the newest timestamp the first one saw and
+        // with no `hidden` filter, so the subject that became hidden could be taken back out.
+        assertEquals(1, api.requests.count { it.startsWith("review_statistics") && it.contains("hidden=false") })
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+
+        // A client that has never seen the account reads what the server holds now, in full: the
+        // same records minus the hidden one, with the changed one and the new one.
+        val full = StatsApi()
+        full.reviewRecords = listOf(first[0], updated, first[3], added)
+        val fresh = (WaniKaniStats(File(folder.root, "elsewhere"), StatsCredentials(TOKEN), full, { now })
+            .read() as WaniKaniStatsResult.Available).snapshot.recall!!
+        assertEquals(fresh, merged)
+        assertNotNull(merged.reading)
+        assertEquals(listOf(14, 11, 10), merged.difficult.map { it.subjectId })
+    }
+
+    @Test
+    fun `the second read asks only for what changed and keeps the cursor when nothing did`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        val before = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        val after = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // An empty delta changes nothing, and its null `data_updated_at` does not blank the cursor.
+        assertEquals(before, after)
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+        assertFalse(api.requests.any { it == "review_statistics?hidden=false" })
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        client.read()
+        assertTrue(api.requests.contains(deltaPath("2018-04-03T11:50:31.558505Z")))
+    }
+
+    @Test
+    fun `a delta that fails part-way publishes nothing and leaves the copy as it was`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        client.read()
+        val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+        val copyBefore = file.readText()
+
+        // Three pages of changes, the second of which fails.
+        val cursor = "2018-04-03T11:50:31.558505Z"
+        val later = "2018-05-01T00:00:00.000000Z"
+        api.deltaRecords = listOf(reviewStatistic(10, 0, 0, 0, 30, percentage = 0, updatedAt = later))
+        api.deltaUpdatedAt = later
+        api.deltaPages = 3
+        api.failOn = "review_statistics?page_after_id=2"
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        val failed = (client.read() as WaniKaniStatsResult.Available).snapshot
+
+        // The first page's change was never merged anywhere: no accuracy, no ranking, and the rest of
+        // the snapshot is intact.
+        assertNull(failed.recall)
+        assertEquals(12, failed.level)
+        assertEquals(copyBefore, file.readText())
+
+        // And the run is not remembered as a failure: the next one asks for the same delta again.
+        api.failOn = null
+        api.deltaPages = 1
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        val recovered = (client.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+        assertTrue(api.requests.contains(deltaPath(cursor)))
+        assertEquals(listOf(10), recovered.difficult.map { it.subjectId }.take(1))
+    }
+
+    @Test
+    fun `a delta record this client cannot read makes the section null and leaves the copy alone`() =
+        runBlocking {
+            val api = StatsApi()
+            val client = stats(api)
+            client.read()
+            val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+            val copyBefore = file.readText()
+
+            api.deltaRecords = listOf(
+                reviewStatistic(10, 1, 1, 1, 1, percentage = 50).replace("\"reading_correct\": 1,", "")
+            )
+            now += WaniKaniStats.STATS_TTL_MS + 1
+            assertNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+            assertEquals(copyBefore, file.readText())
+        }
+
+    @Test
+    fun `each account keeps its own copy, and a copy never answers for another token`() = runBlocking {
+        val api = StatsApi()
+        stats(api).read()
+
+        val other = StatsApi()
+        other.reviewRecords = listOf(reviewStatistic(50, 1, 0, 1, 0, percentage = 100))
+        val secondClient = stats(other, StatsCredentials(OTHER_TOKEN))
+        val second = (secondClient.read() as WaniKaniStatsResult.Available).snapshot.recall!!
+
+        // The second account made a full read of its own, and its totals are its own.
+        assertTrue(other.requests.contains("review_statistics?hidden=false"))
+        assertEquals(WaniKaniRecallSide(1, 1), second.reading)
+        assertEquals(2, File(dir, "review-statistics").listFiles()!!.count { it.name.endsWith(".json") })
+
+        // A copy written for the first account, copied over the second's file, is not read as it:
+        // the digest inside it is the first account's, so the second does a full read again.
+        val files = File(dir, "review-statistics").listFiles()!!.filter { it.name.endsWith(".json") }
+        val theirs = files.first { it.name != reviewStatisticsFile(dir, fingerprint(OTHER_TOKEN).take(WaniKaniStats.ACCOUNT_KEY_CHARS)).name }
+        val mine = reviewStatisticsFile(dir, fingerprint(OTHER_TOKEN).take(WaniKaniStats.ACCOUNT_KEY_CHARS))
+        mine.writeText(theirs.readText())
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        other.requests.clear()
+        secondClient.read()
+        assertTrue(other.requests.contains("review_statistics?hidden=false"))
+        assertFalse(other.requests.any { it.startsWith("review_statistics?updated_after") })
+    }
+
+    @Test
+    fun `a corrupt or week-old copy is replaced by a full read`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        client.read()
+        val file = File(dir, "review-statistics").listFiles()!!.single { it.name.endsWith(".json") }
+
+        file.writeText("{not json")
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        assertNotNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+        assertTrue(api.requests.contains("review_statistics?hidden=false"))
+
+        // Once the copy is a week old a statistic WaniKani removed could still be in it.
+        now += FULL_SYNC_MAX_AGE_MS + 1
+        api.requests.clear()
+        assertNotNull((client.read() as WaniKaniStatsResult.Available).snapshot.recall)
+        assertTrue(api.requests.contains("review_statistics?hidden=false"))
+    }
+
     /** The account's numbers, as the API would answer them. */
     private class StatsApi : WaniKaniApi() {
 
@@ -947,6 +1116,11 @@ class WaniKaniStatsTest {
          * the page number itself, with no subject ids to keep straight.
          */
         var reviewPages = 1
+
+        /** What a `updated_after` read answers with, and the collection `data_updated_at` it carries. */
+        var deltaRecords: List<String> = emptyList()
+        var deltaUpdatedAt: String? = null
+        var deltaPages = 1
 
         /** The level progression rows every page answers with, for a test that wants its own. */
         var levelRecords: List<String> = defaultLevelRecords()
@@ -998,6 +1172,12 @@ class WaniKaniStatsTest {
 
         private fun reviewStatisticsJson(query: List<Pair<String, String>>): String {
             reviewBody?.let { return it }
+            if (query.any { it.first == "updated_after" } ||
+                (deltaPages > 1 && query.any { it.first == "page_after_id" })
+            ) {
+                val at = query.firstOrNull { it.first == "page_after_id" }?.second?.toIntOrNull() ?: 1
+                return reviewStatistics(deltaRecords, if (at < deltaPages) at + 1 else null, deltaUpdatedAt)
+            }
             val page = query.firstOrNull { it.first == "page_after_id" }?.second?.toIntOrNull() ?: 1
             return reviewStatistics(reviewRecords, if (page < reviewPages) page + 1 else null)
         }
@@ -1090,13 +1270,16 @@ class WaniKaniStatsTest {
             meaningCorrect: Int,
             meaningIncorrect: Int,
             percentage: Int,
-            subjectType: String = "kanji"
+            subjectType: String = "kanji",
+            hidden: Boolean = false,
+            id: Int = subjectId,
+            updatedAt: String = "2018-04-03T11:50:31.558505Z"
         ): String = """
             {
-              "id": $subjectId,
+              "id": $id,
               "object": "review_statistic",
-              "url": "https://api.wanikani.com/v2/review_statistics/$subjectId",
-              "data_updated_at": "2018-04-03T11:50:31.558505Z",
+              "url": "https://api.wanikani.com/v2/review_statistics/$id",
+              "data_updated_at": "$updatedAt",
               "data": {
                 "created_at": "2017-09-05T23:38:10.964821Z",
                 "subject_id": $subjectId,
@@ -1110,19 +1293,23 @@ class WaniKaniStatsTest {
                 "reading_max_streak": 12,
                 "reading_current_streak": 4,
                 "percentage_correct": $percentage,
-                "hidden": false
+                "hidden": $hidden
               }
             }
         """.trimIndent()
 
         /** A `GET /review_statistics` collection around [records], offering page [nextPage] next. */
-        fun reviewStatistics(records: List<String>, nextPage: Int? = null): String {
+        fun reviewStatistics(
+            records: List<String>,
+            nextPage: Int? = null,
+            updatedAt: String? = "2018-04-03T11:50:31.558505Z"
+        ): String {
             val nextUrl = nextPage?.let {
                 "\"https://api.wanikani.com/v2/review_statistics?page_after_id=$it\""
             } ?: "null"
             return """{"object":"collection","url":"https://api.wanikani.com/v2/review_statistics",
                 "pages":{"per_page":500,"next_url":$nextUrl,"previous_url":null},
-                "total_count":${records.size},"data_updated_at":"2018-04-03T11:50:31.558505Z",
+                "total_count":${records.size},"data_updated_at":${updatedAt?.let { "\"$it\"" } ?: "null"},
                 "data":[${records.joinToString(",")}]}"""
         }
 

@@ -13,6 +13,8 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
@@ -34,9 +36,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box as LayoutBox
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import com.gaten.app.trigger.TriggerPreferences
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,6 +104,7 @@ import com.gaten.app.ocr.ScreenTextScanner
 import com.gaten.app.ocr.prefetchOrder
 import com.gaten.app.ui.FeedbackHaptic
 import com.gaten.app.ui.FeedbackPattern
+import com.gaten.app.ui.FeedbackSound
 import com.gaten.app.ui.rememberFeedback
 import com.gaten.app.ui.overlay.ViewMapping
 import com.gaten.app.ui.theme.Motion
@@ -182,11 +204,22 @@ fun LookupOverlay(
     mapping: ViewMapping,
     earlyScan: Deferred<ScreenText?>,
     /**
+     * The same index with the app's own text merged in (the accessibility pass), or null when there
+     * is none. It lands when both readings are done, with no timer: until then [earlyScan] is drawn
+     * and taps and lassos wait for this one.
+     */
+    exactScan: Deferred<ScreenText?>? = null,
+    /**
      * Whether the reader is typing in the overlay's own query field. The window keeps its focus while
      * they type and the keyboard takes the window focus instead, so the controller has to know that a
      * focus loss belongs to this session's IME rather than to another app.
      */
     onTextEntryActive: (Boolean) -> Unit,
+    /**
+     * Whether to draw the overlay's own close chip. False when the lookup was started from the
+     * floating button, which then stays above the overlay as the close control in its place.
+     */
+    showCloseButton: Boolean = true,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -241,6 +274,7 @@ fun LookupOverlay(
         if (session != null && result?.words?.isNotEmpty() == true && feedbackSession !== session) {
             feedbackSession = session
             feedback.haptic(FeedbackHaptic.Lookup)
+            feedback.sound(FeedbackSound.Match)
         }
     }
     var resultAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -250,7 +284,7 @@ fun LookupOverlay(
 
     // The controller starts one scan as soon as it accepts the screenshot. Await that same pass;
     // the overlay's first-frame drawing and outline reveal never gate detector submission.
-    val scanState by produceState<ScanState>(ScanState.Scanning, screenshot, earlyScan) {
+    val scanState by produceState<ScanState>(ScanState.Scanning, screenshot, earlyScan, exactScan) {
         val bmp = screenshot
         if (bmp == null) {
             value = ScanState.Unavailable
@@ -258,15 +292,34 @@ fun LookupOverlay(
         }
         Log.d(TAG, "Awaiting capture's early screen scan")
         val startedAt = SystemClock.elapsedRealtime()
-        val screen = earlyScan.await()
-        value = screen?.let { ScanState.Ready(it) } ?: ScanState.Unavailable
+        val ocr = earlyScan.await()
+        val exact = exactScan
         val elapsed = SystemClock.elapsedRealtime() - startedAt
-        if (screen == null) {
-            Log.d(TAG, "Screen scan unavailable in $elapsed ms")
-        } else {
-            Log.d(TAG, "Screen scan ready in $elapsed ms (${screen.lines.size} lines)")
+        if (exact == null || exact.isCompleted) {
+            val screen = exact?.let { runCatching { it.await() }.getOrNull() ?: ocr } ?: ocr
+            value = screen?.let { ScanState.Ready(it) } ?: ScanState.Unavailable
+            Log.d(TAG, "Screen scan ${if (screen == null) "unavailable" else "ready"} in $elapsed ms" +
+                " (${screen?.lines?.size ?: 0} lines)")
+            return@produceState
         }
+        // OCR is in and the app's text is still being read: draw OCR, hold taps for the exact index.
+        if (ocr != null) value = ScanState.Ready(ocr, refining = true)
+        Log.d(TAG, "OCR index ready in $elapsed ms (${ocr?.lines?.size ?: 0} lines); awaiting the app's text")
+        val screen = try {
+            exact.await() ?: ocr
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Exact index cancelled; OCR only", e)
+            ocr
+        } catch (e: Exception) {
+            Log.w(TAG, "Exact index failed; OCR only", e)
+            ocr
+        }
+        value = screen?.let { ScanState.Ready(it) } ?: ScanState.Unavailable
+        Log.d(TAG, "Exact index ready in ${SystemClock.elapsedRealtime() - startedAt} ms" +
+            " (${screen?.lines?.size ?: 0} lines)")
     }
+    val refining = (scanState as? ScanState.Ready)?.refining == true
 
     // The floating rail names the work that is really running — the full-screen index, then the
     // committed crop — and otherwise reads out one settled message for two seconds before it goes.
@@ -302,6 +355,8 @@ fun LookupOverlay(
     // about what already happened.
     val busyText = when {
         scanState == ScanState.Scanning -> R.string.lookup_reading_screen
+        // A tap is waiting for the app's text: say so rather than look unresponsive.
+        refining && pendingTap != null -> R.string.lookup_reading_screen
         phase == Phase.Scanning -> R.string.lookup_reading_selection
         else -> null
     }
@@ -401,10 +456,22 @@ fun LookupOverlay(
     // opens with the no-text body, where the reader can search the dictionary by hand or go back to
     // selecting. That only happens while the overlay is idle and has shown nothing yet — never over
     // a gesture in progress, a crop being read, an existing result or an open search.
-    LaunchedEffect(scanState) {
-        val settled = scanState
+    // Keyed on what the reader is told, not on every index: the exact index replacing the OCR one
+    // must not replay the instruction, and an OCR index that is empty while the app's text is still
+    // coming is not yet a confirmed zero.
+    val settledForNotice: ScanState? = when (val state = scanState) {
+        ScanState.Scanning -> null
+        is ScanState.Ready -> if (state.screen.lines.isEmpty() && state.refining) null else state
+        ScanState.Unavailable -> state
+    }
+    val noticeKey = when (val state = settledForNotice) {
+        null -> 0
+        is ScanState.Ready -> if (state.screen.lines.isEmpty()) 1 else 2
+        else -> 3
+    }
+    LaunchedEffect(noticeKey) {
+        val settled = settledForNotice ?: return@LaunchedEffect
         when {
-            settled == ScanState.Scanning -> Unit
             settled is ScanState.Ready && settled.screen.lines.isEmpty() -> openZeroShell()
             else -> showNotice(instruction(settled))
         }
@@ -434,14 +501,18 @@ fun LookupOverlay(
     DisposableEffect(reader) { onDispose { reader?.close() } }
 
     val readFlow: StateFlow<ScreenText?> = remember(reader) { reader?.text ?: MutableStateFlow(null) }
-    val readScreen by readFlow.collectAsState()
+    val readScreen by key(reader) { readFlow.collectAsState() }
     val screen = readScreen ?: scannedScreen
 
     // Read the screen in the background as soon as the index is in, biggest boxes first.
-    LaunchedEffect(reader) {
+    LaunchedEffect(reader, refining) {
+        // An index about to be replaced by the exact one is not worth reading ahead.
+        if (refining) return@LaunchedEffect
         val current = screen ?: return@LaunchedEffect
         // Lines the PP detector found carry no text yet: they are read when picked, not ahead.
-        reader?.prefetch(prefetchOrder(current).filter { current.lines[it].text.isNotEmpty() })
+        reader?.prefetch(
+            prefetchOrder(current).filter { current.lines[it].text.isNotEmpty() && !current.lines[it].isExact }
+        )
     }
 
     // Open the offline dictionary once and keep it warm for the whole overlay lifetime.
@@ -526,9 +597,16 @@ fun LookupOverlay(
         lookupJob = scope.launch {
             // Keep the sheet state tied to this lookup session.
             val session = Any()
+            // A lasso drawn while the app's text is still coming resolves against the exact index.
+            var index = screen
+            if ((scanState as? ScanState.Ready)?.refining == true) {
+                val settled = snapshotFlow { scanState }.first { !(it is ScanState.Ready && it.refining) }
+                index = (settled as? ScanState.Ready)?.screen
+                textHighlights = index?.let { lassoTextBoxes(it.lines, loop).map { b -> mapping.toView(b) } }.orEmpty()
+            }
             val outcome = try {
                 val repo = awaitRepo()
-                val lookup = runLookup(context, bmp, bitmapBox, repo, cache = cropCache)
+                val lookup = runLookup(context, bmp, bitmapBox, repo, cache = cropCache, screen = index)
                 val failure = (repoState as? RepoState.Failed)?.message
                 if (failure != null) lookup.copy(error = failure) else lookup
             } catch (e: CancellationException) {
@@ -557,13 +635,19 @@ fun LookupOverlay(
         if (bmp == null || live == null) {
             // No index yet: keep the latest tap while the screen is still being read, and spend it
             // when the index never arrives, where the circle is the only way in.
-            if (scanState == ScanState.Scanning) {
+            if (scanState == ScanState.Scanning || refining) {
                 pendingTap = at
                 Log.d(TAG, "Tap queued while the screen index is still building")
             } else {
                 pendingTap = null
                 showNotice(instruction(scanState))
             }
+            return
+        }
+        if (refining) {
+            // The app's own text for this screen is still on its way: the tap resolves against it.
+            pendingTap = at
+            Log.d(TAG, "Tap queued until the app's text is merged in")
             return
         }
         // Any tap that really ran supersedes a buffered one.
@@ -595,6 +679,7 @@ fun LookupOverlay(
         val anchorBox = mapping.toView(selection)
         // Give the outline and clear region breathing room without changing the OCR crop.
         frozenBox = anchorBox.inflate(tapOutlinePaddingPx)
+        textHighlights = emptyList()
         lookupJob?.cancel()
         phase = Phase.Scanning
         sheetState.targetState = false
@@ -604,8 +689,8 @@ fun LookupOverlay(
             val session = Any()
             val outcome = try {
                 val repo = awaitRepo()
-                // Freeze geometry for ranking while the engine reads the whole selected line.
-                val lookup = runTapLookup(context, bmp, line, x, y, repo, cropCache)
+                // Freeze geometry for ranking while the engine reads the selected line (and wrap if any).
+                val lookup = runTapLookup(context, bmp, live, lineIndex, x, y, repo, cropCache)
                 val failure = (repoState as? RepoState.Failed)?.message
                 if (failure != null) lookup.copy(error = failure) else lookup
             } catch (e: CancellationException) {
@@ -615,9 +700,11 @@ fun LookupOverlay(
                 LookupResult(ocrText = "", words = emptyList(), error = e.message)
             }
             currentCoroutineContext().ensureActive()
+            val highlights = outcome.highlightBoxes.map { mapping.toView(it) }
+            textHighlights = highlights
             result = outcome
             displayedResultSession = session
-            resultAnchor = anchorBox
+            resultAnchor = unionRect(highlights) ?: anchorBox
             phase = Phase.Result
             sheetState.targetState = true
             Log.d(TAG, "Tap complete in ${SystemClock.elapsedRealtime() - startedAt} ms")
@@ -648,6 +735,7 @@ fun LookupOverlay(
     LaunchedEffect(scanState) {
         val settled = scanState
         if (settled == ScanState.Scanning) return@LaunchedEffect
+        if (settled is ScanState.Ready && settled.refining) return@LaunchedEffect
         val at = pendingTap ?: return@LaunchedEffect
         pendingTap = null
         if (settled !is ScanState.Ready || settled.screen.lines.isEmpty()) return@LaunchedEffect
@@ -728,6 +816,33 @@ fun LookupOverlay(
                 )
             }
 
+            // The way out that needs no Back button, for a lookup the floating button did not start
+            // (that one keeps the button itself up as its close): a round close disk at the bottom
+            // centre, just above the navigation bar — where a thumb already is, and where readers
+            // look for a floating close. Only its own disk takes touches, so a lasso started
+            // anywhere else, or one drawn across it, behaves exactly as before. Gone while a result
+            // is up — the sheet has its own close, and its surface takes every touch while attached.
+            AnimatedVisibility(
+                visible = showCloseButton && phase != Phase.Result && !closing,
+                enter = fadeIn(tween(Motion.SHORT, easing = Motion.emphasized)),
+                exit = fadeOut(tween(Motion.SHORT, easing = Motion.emphasized)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBarsIgnoringVisibility
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(bottom = Spacing.xxl)
+            ) {
+                OverlayCloseButton(
+                    onClick = {
+                        feedback.haptic(FeedbackHaptic.Tick)
+                        close()
+                    }
+                )
+            }
+
             // The sheet body itself is React Native. One surface per displayed result session is
             // mounted on the application's shared React host and driven by published state; the
             // native overlay keeps the frozen frame, the lasso, the rail and the accessibility
@@ -751,4 +866,122 @@ fun LookupOverlay(
             }
         }
     }
+}
+
+/**
+ * The overlay's close disk: the floating button's own size and shadow, in the theme's paper with the
+ * rail's hairline and a ✕ in the theme's red ink, so it reads over any frozen frame without
+ * borrowing an accent. Only its own circle takes touches; everything around it still belongs to
+ * the lasso.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OverlayCloseButton(onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.lookup_close)
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // The disk starts at the bottom centre and the reader can drag it anywhere on the screen; where
+    // it is left is kept, like the floating button's own position. The offset is from that default
+    // spot, clamped so the whole touch target stays on the display.
+    val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+    val targetPx = with(density) { CloseTouchTarget.toPx() }
+    val bottomMarginPx = with(density) { Spacing.xxl.toPx() }
+    // Docked like the floating button: let go anywhere and the disk glides to the nearer side edge at
+    // the height it was released at, so it never rests mid-screen. The status bar stays clear.
+    val edgeMarginPx = with(density) { 2.dp.toPx() }
+    val maxDx = ((screenWidthPx - targetPx) / 2f).coerceAtLeast(0f)
+    val dockDx = (maxDx - edgeMarginPx).coerceAtLeast(0f)
+    val topInsetPx = WindowInsets.statusBarsIgnoringVisibility.getTop(density).toFloat()
+    val minDy = -(screenHeightPx - targetPx - bottomMarginPx - topInsetPx).coerceAtLeast(0f)
+    val maxDy = bottomMarginPx
+    val scope = rememberCoroutineScope()
+    var glide by remember { mutableStateOf<Job?>(null) }
+    var offset by remember(dockDx, minDy, maxDy) {
+        val (dx, dy) = TriggerPreferences.lookupCloseButtonOffset(context)
+        // Never moved: the default bottom-centre spot. Otherwise re-docked for this display, so a
+        // position saved at another orientation still rests against an edge.
+        mutableStateOf(
+            if (dx == 0 && dy == 0) Offset.Zero
+            else Offset(if (dx < 0) -dockDx else dockDx, dy.toFloat().coerceIn(minDy, maxDy))
+        )
+    }
+    fun dock() {
+        if (offset == Offset.Zero) return
+        val from = offset
+        val toX = if (from.x < 0f) -dockDx else dockDx
+        glide?.cancel()
+        glide = scope.launch {
+            animate(
+                initialValue = from.x,
+                targetValue = toX,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+            ) { x, _ -> offset = Offset(x, offset.y) }
+            TriggerPreferences.setLookupCloseButtonOffset(
+                context, offset.x.roundToInt(), offset.y.roundToInt()
+            )
+        }
+    }
+    LayoutBox(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
+            .size(CloseTouchTarget)
+            .pointerInput(maxDx, minDy, maxDy) {
+                detectDragGestures(
+                    onDragStart = { glide?.cancel() },
+                    onDragEnd = { dock() },
+                    onDragCancel = { dock() }
+                ) { change, drag ->
+                    change.consume()
+                    offset = Offset(
+                        (offset.x + drag.x).coerceIn(-maxDx, maxDx),
+                        (offset.y + drag.y).coerceIn(minDy, maxDy)
+                    )
+                }
+            }
+            .clip(CircleShape)
+            .semantics { role = Role.Button }
+            .clickable(onClickLabel = label, onClick = onClick)
+    ) {
+        LayoutBox(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(CloseDiskSize)
+                .shadow(6.dp, CircleShape)
+                .background(colors.surface, CircleShape)
+                .border(1.dp, colors.outlineVariant, CircleShape)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = label,
+                // The theme's red ink on its own paper: a close, written the way the theme
+                // writes errors and destructive actions, never a filled accent.
+                tint = colors.error,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+/** The close chip's touch target and its visible disk. */
+private val CloseTouchTarget = 56.dp
+private val CloseDiskSize = 48.dp
+
+private fun unionRect(rects: List<Rect>): Rect? {
+    if (rects.isEmpty()) return null
+    var left = rects[0].left
+    var top = rects[0].top
+    var right = rects[0].right
+    var bottom = rects[0].bottom
+    for (i in 1 until rects.size) {
+        val r = rects[i]
+        if (r.left < left) left = r.left
+        if (r.top < top) top = r.top
+        if (r.right > right) right = r.right
+        if (r.bottom > bottom) bottom = r.bottom
+    }
+    return Rect(left, top, right, bottom)
 }

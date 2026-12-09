@@ -17,6 +17,7 @@ import com.facebook.react.common.assets.ReactFontManager
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.runtime.ReactHostImpl
 import com.gaten.app.rn.GatenBridgePackage
+import com.gaten.app.rn.GatenScrollPackage
 import com.gaten.app.ui.theme.LauncherIcon
 
 /**
@@ -40,13 +41,13 @@ class MainApplication : Application(), ReactApplication {
     }
 
     /**
-     * The bridge modules the RN screens call, plus every package autolinking found — the
-     * generated `PackageList` carries the core RN package and each npm module with native code
-     * (gesture handler, screens, safe-area, svg), without which their TurboModules are missing at
-     * runtime. Order does not matter.
+     * The scroll-view override package ([GatenScrollPackage]), autolinked/core RN packages, and
+     * Gaten's bridge modules ([GatenBridgePackage]). [GatenScrollPackage] must precede `PackageList`
+     * because `BridgelessViewManagerResolver` resolves `ViewManagerOnDemandReactPackage` entries
+     * in order and takes the first match before `MainReactPackage`.
      */
     val packageList: List<ReactPackage>
-        get() = PackageList(this).packages + GatenBridgePackage()
+        get() = listOf(GatenScrollPackage()) + PackageList(this).packages + GatenBridgePackage()
 
     override fun onCreate() {
         super.onCreate()

@@ -4,7 +4,7 @@
  *
  * Rejections carry the Kotlin failure's own name as the error code: `ANKI_NOT_INSTALLED`,
  * `ANKI_PERMISSION`, `ANKI_NOT_SET_UP`, `ANKI_NOT_FOUND`, `ANKI_PROVIDER`, `ANKI_MALFORMED`, with
- * the wrapped detail as the message. Export-side failures use `E_ANKI_ADD` / `E_ANKI_EXPORT` with
+ * the wrapped detail as the message. Export-side failures use `E_ANKI_ADD` / `E_ANKI_REMOVE` / `E_ANKI_EXPORT` with
  * a localised message.
  */
 import { NativeModules } from "react-native";
@@ -22,18 +22,26 @@ export interface AnkiDeckResult {
   filtered: boolean;
 }
 
-/** What the queue answered: the next due card with its answer token, or nothing due. */
-export type NextCard =
-  | {
-      kind: "due";
-      /** The only thing grade() may answer with; spent by the first grade that reaches it. */
-      token: number;
-      noteId: number;
-      ord: number;
-      buttonLabels: string[];
-      mediaFiles: string[];
-    }
-  | { kind: "empty" };
+/**
+ * Ratings are held on the device before AnkiDroid is told, each under a growing number. Every answer
+ * about them says that those numbered up to `flushedThrough` have left the buffer.
+ */
+export interface HeldState {
+  flushedThrough: number;
+}
+
+/** The card a token answers, as the queue described it. */
+export interface ServedCard {
+  /** The only thing grade() may answer with; spent by the first grade that reaches it. */
+  token: number;
+  noteId: number;
+  ord: number;
+  buttonLabels: string[];
+  mediaFiles: string[];
+}
+
+/** What the queue answered: the next card to rate, or none, the newest rating maybe still held. */
+export type NextCard = HeldState & (({ kind: "due" } & ServedCard) | { kind: "empty" });
 
 /** One card of the collection as AnkiDroid rendered it. */
 export interface AnkiCardResult {
@@ -53,8 +61,27 @@ export interface AnkiCardResult {
   typedAnswer: boolean;
 }
 
-/** What answering a card did. */
-export type GradeResult = "submitted" | "notFound" | "ignored";
+/** What rating a card did: held under `seq`, or nothing (a stale screen or a second tap). */
+export type GradeResult = HeldState & ({ result: "held"; seq: number } | { result: "ignored" });
+
+/** What undo did: the newest held rating discarded and its card armed again, or nothing to undo. */
+export type UndoResult = HeldState &
+  (({ kind: "undone"; seq: number } & ServedCard) | { kind: "nothing" });
+
+/** One note a removal would delete. */
+export interface RemovableNote {
+  noteId: number;
+  cardCount: number;
+}
+
+/** What removing a word would do: the notes to delete, and the duplicate matches that are kept. */
+export interface RemovalPlan {
+  notes: RemovableNote[];
+  /** The decks those notes' cards are in now; empty if any can't be named. */
+  decks: string[];
+  /** Matches on the first field that are a different spelling or reading, so are never deleted. */
+  keptMatches: number;
+}
 
 /** The export settings, the shape getPreferences() answers with and savePreferences() takes. */
 export interface AnkiPreferencesResult {
@@ -93,11 +120,18 @@ interface GatenAnkiNative {
   nextCard(deckId: number): Promise<NextCard>;
   card(noteId: number, ord: number): Promise<AnkiCardResult>;
   grade(token: number, ease: number, timeTakenMs: number): Promise<GradeResult>;
+  undo(): Promise<UndoResult>;
+  flush(): Promise<HeldState>;
   collection(): Promise<AnkiCollectionResult>;
   modelFields(modelId: number): Promise<string[]>;
   addNote(card: { expression: string; reading: string; meaning: string }): Promise<
     "added" | "duplicate"
   >;
+  removalPlan(card: { expression: string; reading: string; meaning: string }): Promise<RemovalPlan>;
+  removeNotes(
+    card: { expression: string; reading: string; meaning: string },
+    noteIds: number[]
+  ): Promise<null>;
   getPreferences(): Promise<AnkiPreferencesResult>;
   savePreferences(settings: AnkiPreferencesResult): Promise<AnkiSettingsError | null>;
   /** Null means all decks (the default); an empty list means no decks selected. */
@@ -142,7 +176,10 @@ export function counts(queries: string[]): Promise<Array<number | null>> {
   return GatenAnki.counts(queries);
 }
 
-/** The card AnkiDroid has queued for the deck, or nothing due. */
+/**
+ * The next card to rate in the deck, or nothing due. May send held ratings first; a rejection's
+ * `userInfo` then says how many are still `unsent`.
+ */
 export function nextCard(deckId: number): Promise<NextCard> {
   return GatenAnki.nextCard(deckId);
 }
@@ -153,8 +190,8 @@ export function card(noteId: number, ord: number): Promise<AnkiCardResult> {
 }
 
 /**
- * Answers the card the token was issued for with `ease` (1..the card's own button count), after
- * `timeTakenMs` spent on it. `ignored` means nothing was sent — a stale screen or a second tap.
+ * Holds a rating of the card the token was issued for: `ease` (1..the card's own button count), after
+ * `timeTakenMs` spent on it. Nothing is sent to AnkiDroid until a flush.
  */
 export function grade(
   token: number,
@@ -162,6 +199,16 @@ export function grade(
   timeTakenMs: number
 ): Promise<GradeResult> {
   return GatenAnki.grade(token, ease, timeTakenMs);
+}
+
+/** Discards the newest held rating. */
+export function undo(): Promise<UndoResult> {
+  return GatenAnki.undo();
+}
+
+/** Sends every held rating, oldest first; a rejection leaves the unsent ones held. */
+export function flush(): Promise<HeldState> {
+  return GatenAnki.flush();
 }
 
 /** Every deck name and standard note type the collection offers. */
@@ -181,6 +228,23 @@ export function addNote(card: {
   meaning: string;
 }): Promise<"added" | "duplicate"> {
   return GatenAnki.addNote(card);
+}
+
+/** What removing [card] would delete, read before the reader confirms it. Writes nothing. */
+export function removalPlan(card: {
+  expression: string;
+  reading: string;
+  meaning: string;
+}): Promise<RemovalPlan> {
+  return GatenAnki.removalPlan(card);
+}
+
+/** Deletes the confirmed notes of [card], with their cards and review history. */
+export function removeNotes(
+  card: { expression: string; reading: string; meaning: string },
+  noteIds: number[]
+): Promise<null> {
+  return GatenAnki.removeNotes(card, noteIds);
 }
 
 /** The saved export settings, with their validation verdict. */

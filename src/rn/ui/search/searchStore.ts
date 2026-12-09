@@ -50,6 +50,8 @@ const SEARCH_DEBOUNCE_MS = 250;
 /** The query length the dictionary answers for — DictionarySearch.QUERY_LIMIT. */
 export const QUERY_LIMIT = 32;
 
+export const ENGLISH_QUERY_LIMIT = 48;
+
 /** How many searched words the empty prompt offers — GatenDictModule.MAX_RECENT_SEARCHES. */
 export const RECENT_SEARCH_LIMIT = 6;
 
@@ -115,30 +117,70 @@ function initialState(): SearchState {
   };
 }
 
-/** The query as the search acts on it: NFKC-composed, whitespace removed, bounded to code points. */
+function isJapaneseCodePoint(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x3040 && codePoint <= 0x309f) ||
+    (codePoint >= 0x30a0 && codePoint <= 0x30ff) ||
+    (codePoint >= 0x31f0 && codePoint <= 0x31ff) ||
+    (codePoint >= 0xff66 && codePoint <= 0xff9d) ||
+    (codePoint >= 0x4e00 && codePoint <= 0x9fff) ||
+    (codePoint >= 0x3400 && codePoint <= 0x4dbf) ||
+    (codePoint >= 0x20000 && codePoint <= 0x2fa1f) ||
+    codePoint === 0x3005 ||
+    codePoint === 0x3006
+  );
+}
+
+function hasJapanese(text: string): boolean {
+  for (const ch of text) {
+    const codePoint = ch.codePointAt(0);
+    if (codePoint !== undefined && isJapaneseCodePoint(codePoint)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function queryLimitFor(text: string): number {
+  return hasJapanese(text.normalize("NFKC")) ? QUERY_LIMIT : ENGLISH_QUERY_LIMIT;
+}
+
 export function normalizeQuery(query: string): string {
   const composed = query.normalize("NFKC");
+  if (hasJapanese(composed)) {
+    const out: string[] = [];
+    let codePoints = 0;
+    for (const character of composed) {
+      if (codePoints >= QUERY_LIMIT) {
+        break;
+      }
+      if (/\s/u.test(character)) {
+        continue;
+      }
+      out.push(character);
+      codePoints += 1;
+    }
+    return out.join("");
+  }
+  const collapsed = composed.replace(/\s+/gu, " ").trim();
   const out: string[] = [];
   let codePoints = 0;
-  for (const character of composed) {
-    if (codePoints >= QUERY_LIMIT) {
+  for (const character of collapsed) {
+    if (codePoints >= ENGLISH_QUERY_LIMIT) {
       break;
-    }
-    if (/\s/u.test(character)) {
-      continue;
     }
     out.push(character);
     codePoints += 1;
   }
-  return out.join("");
+  return out.join("").trimEnd();
 }
 
-/** [text] cut to the query limit, never between the halves of a surrogate pair. */
 export function boundQuery(text: string): string {
-  if (text.length <= QUERY_LIMIT) {
+  const limit = queryLimitFor(text);
+  if (text.length <= limit) {
     return text;
   }
-  const cut = text.slice(0, QUERY_LIMIT);
+  const cut = text.slice(0, limit);
   const last = cut.charCodeAt(cut.length - 1);
   const highSurrogate = last >= 0xd800 && last <= 0xdbff;
   return highSurrogate ? cut.slice(0, -1) : cut;
@@ -151,10 +193,13 @@ function failureMessage(error: unknown): string {
   return String(error);
 }
 
-/** [query] at the front of [list], without the copy that was already in it, cut to the limit. */
+function recentSearchKey(query: string): string {
+  return normalizeQuery(query).toLowerCase();
+}
+
 function withRecentSearch(list: readonly string[], query: string): string[] {
-  const key = normalizeQuery(query);
-  return [query, ...list.filter((prior) => normalizeQuery(prior) !== key)].slice(0, RECENT_SEARCH_LIMIT);
+  const key = recentSearchKey(query);
+  return [query, ...list.filter((prior) => recentSearchKey(prior) !== key)].slice(0, RECENT_SEARCH_LIMIT);
 }
 
 /**
@@ -235,10 +280,10 @@ export function createSearchStore(): SearchStore {
     void Promise.resolve()
       .then(() => dictRecentSearches())
       .then((stored) => {
-        const seen = new Set(state.recentSearches.map(normalizeQuery));
+        const seen = new Set(state.recentSearches.map(recentSearchKey));
         const merged = [...state.recentSearches];
         for (const query of stored) {
-          const key = normalizeQuery(query);
+          const key = recentSearchKey(query);
           if (key.length > 0 && !seen.has(key)) {
             seen.add(key);
             merged.push(query);
@@ -355,9 +400,12 @@ export function createSearchStore(): SearchStore {
     return state.hits.find((hit) => hit.id === entryId) ?? recentHits.get(entryId) ?? null;
   }
 
-  /** Makes locally persisted lookup rows resolvable by the existing word-detail route. */
+  /**
+   * Makes locally persisted lookup rows resolvable by the existing word-detail route. Home's frequent
+   * list and the search screen's recent list both prime it, so a call adds to what is there rather
+   * than replacing it; a newer snapshot of the same entry replaces the older one.
+   */
   function primeRecentLookupHits(entries: readonly SearchResult[]): void {
-    recentHits.clear();
     for (const entry of entries) {
       recentHits.set(entry.id, entry);
     }

@@ -14,9 +14,11 @@ import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableArray
+import com.gaten.app.data.LookupTally
 import com.gaten.app.data.SearchHistory
 import com.gaten.app.dict.DictionarySearch
 import com.gaten.app.dict.SearchHit
+import com.gaten.app.dict.searchHeadwordFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -46,6 +48,13 @@ class GatenDictModule(
     private val scope = bridgeScope()
     private val historyMutex = Mutex()
 
+    /**
+     * Wall-clock time behind one seam, as [com.gaten.app.support.SupportPreferences] keeps its own:
+     * the AnkiDroid lint check the release build runs rejects a bare `System.currentTimeMillis()`,
+     * and React Native builds this module, so there is no constructor to take a clock through.
+     */
+    private val now: () -> Long = System::currentTimeMillis
+
     init {
         GatenBridgeEmitter.attach(reactContext)
     }
@@ -74,6 +83,7 @@ class GatenDictModule(
                     repository::lookup,
                     repository::lookupPrefix,
                     repository::lookupLoose,
+                    repository::lookupEnglish,
                 )
                 promise.resolve(hits.toJsArray())
             } catch (e: CancellationException) {
@@ -118,7 +128,7 @@ class GatenDictModule(
      */
     @ReactMethod
     fun isSearchable(query: String, promise: Promise) {
-        promise.resolve(DictionarySearch.isSearchable(DictionarySearch.normalize(query)))
+        promise.resolve(DictionarySearch.isSearchable(query))
     }
 
     /** The most recently opened dictionary entries, in the order they were opened. */
@@ -177,6 +187,72 @@ class GatenDictModule(
         }
     }
 
+    /**
+     * Counts one lookup of [entry] from [source] (`sheet` or `search`) towards how often the reader
+     * looks the word up. A second lookup within half an hour is the same one; see [LookupTally].
+     */
+    @ReactMethod
+    fun recordLookup(entry: ReadableMap, source: String, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.record(reactApplicationContext, entry.toHistoryJson(), source, now())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                promise.reject(CODE_HISTORY_INPUT, e.message, e)
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not count the lookup", e)
+            }
+        }
+    }
+
+    /**
+     * The words looked up at least twice in the last 30 days, most often first, at most [limit]:
+     * each `{entry, count, lastAt}`.
+     */
+    @ReactMethod
+    fun frequentLookups(limit: Double, promise: Promise) {
+        scope.launch {
+            try {
+                val rows = LookupTally.top(
+                    reactApplicationContext,
+                    now(),
+                    limit = limit.toInt(),
+                )
+                promise.resolve(Arguments.createArray().apply {
+                    for (row in rows) {
+                        pushMap(Arguments.createMap().apply {
+                            putMap("entry", row.entry.toJsMap())
+                            putInt("count", row.count)
+                            putDouble("lastAt", row.lastAt.toDouble())
+                        })
+                    }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not read the words looked up often", e)
+            }
+        }
+    }
+
+    /** How many times the word [entryId] was looked up in the last 30 days. */
+    @ReactMethod
+    fun lookupCount(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(
+                    LookupTally.count(reactApplicationContext, entryId.toInt(), now()),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not read the lookup count", e)
+            }
+        }
+    }
+
     /** The queries the reader has run, most recent first. */
     @ReactMethod
     fun recentSearches(promise: Promise) {
@@ -225,6 +301,7 @@ class GatenDictModule(
     private fun SearchHit.toJsMap() = Arguments.createMap().apply {
         putInt("id", entry.id)
         putString("primary", entry.primary)
+        putString("headword", searchHeadwordFor(this@toJsMap))
         putArray("kanji", entry.kanji.toJsStrings())
         putArray("kana", entry.kana.toJsStrings())
         putArray("glosses", entry.glosses.toJsStrings())
@@ -232,6 +309,7 @@ class GatenDictModule(
         putBoolean("common", entry.common)
         putString("match", match.name)
         putString("form", form)
+        if (matchedSense != null) putInt("matchedSense", matchedSense)
     }
 
     private fun List<String>.toJsStrings(): WritableArray =
@@ -247,6 +325,12 @@ class GatenDictModule(
     private fun JSONObject.toJsMap() = Arguments.createMap().apply {
         putInt("id", this@toJsMap.getInt("id"))
         putString("primary", this@toJsMap.getString("primary"))
+        val headword = if (this@toJsMap.has("headword") && !this@toJsMap.isNull("headword")) {
+            this@toJsMap.optString("headword").trim()
+        } else {
+            ""
+        }
+        if (headword.isNotEmpty()) putString("headword", headword)
         putArray("kanji", this@toJsMap.getJSONArray("kanji").toJsStrings())
         putArray("kana", this@toJsMap.getJSONArray("kana").toJsStrings())
         putArray("glosses", this@toJsMap.getJSONArray("glosses").toJsStrings())
@@ -254,6 +338,9 @@ class GatenDictModule(
         putBoolean("common", this@toJsMap.getBoolean("common"))
         putString("match", this@toJsMap.getString("match"))
         putString("form", this@toJsMap.getString("form"))
+        if (this@toJsMap.has("matchedSense") && !this@toJsMap.isNull("matchedSense")) {
+            putInt("matchedSense", this@toJsMap.getInt("matchedSense"))
+        }
     }
 
     private fun JSONArray.toJsStrings(): WritableArray = Arguments.createArray().apply {
@@ -263,6 +350,11 @@ class GatenDictModule(
     private fun ReadableMap.toHistoryJson(): JSONObject {
         val id = if (hasKey("id") && !isNull("id")) getInt("id") else 0
         val primary = if (hasKey("primary") && !isNull("primary")) getString("primary")?.trim() else null
+        val headword = if (hasKey("headword") && !isNull("headword")) {
+            getString("headword")?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         val match = if (hasKey("match") && !isNull("match")) getString("match") else null
         val form = if (hasKey("form") && !isNull("form")) getString("form") else null
         require(id != 0) { "Entry id is missing" }
@@ -273,6 +365,7 @@ class GatenDictModule(
         return JSONObject()
             .put("id", id)
             .put("primary", primary)
+            .apply { if (headword != null) put("headword", headword) }
             .put("kanji", getStringList("kanji"))
             .put("kana", getStringList("kana"))
             .put("glosses", getStringList("glosses"))
@@ -280,6 +373,11 @@ class GatenDictModule(
             .put("common", hasKey("common") && !isNull("common") && getBoolean("common"))
             .put("match", match)
             .put("form", form)
+            .apply {
+                if (hasKey("matchedSense") && !isNull("matchedSense")) {
+                    put("matchedSense", getInt("matchedSense"))
+                }
+            }
     }
 
     private fun ReadableMap.getStringList(name: String): JSONArray {
@@ -308,6 +406,6 @@ class GatenDictModule(
         private const val KEY_RECENT_LOOKUPS = "recent_lookups"
         private const val MAX_RECENT_LOOKUPS = 12
 
-        private val MATCHES = setOf("EXACT", "NORMALIZED", "LOOSE", "PREFIX")
+        private val MATCHES = setOf("EXACT", "NORMALIZED", "LOOSE", "PREFIX", "ENGLISH")
     }
 }

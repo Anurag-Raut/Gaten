@@ -63,15 +63,15 @@ import {
   AddToAnkiBar,
   ExampleSentencesSection,
   HeadwordSection,
-  MeaningSection,
   OtherSpellingsRow,
   WordKanjiSection,
 } from "../search/WordDetailScreen";
+import {MeaningSection} from "../reference/ReferenceSenses";
 import {SearchKanjiScreen, SearchRadicalScreen} from "../search/ReferenceScreen";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useAnkiExport} from "../search/useAnkiExport";
 import {distinctIdeographs} from "../components";
-import type {SearchResult} from "../../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import * as GatenDict from "../../native/GatenDict";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import * as store from "../search/searchStore";
@@ -109,8 +109,13 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     emptyKind: null,
   });
   const [searchOpen, setSearchOpen] = useState(false);
+  // Counts the openings of the search layer, which stays mounted while closed.
+  const [searchVisit, setSearchVisit] = useState(0);
   const [searchedEntry, setSearchedEntry] = useState<SearchResult | null>(null);
   const [searchedQuery, setSearchedQuery] = useState<string | null>(null);
+  // How the searched entry was reached: a search result counts as a lookup, a word reopened from the
+  // recently-looked-up list does not.
+  const [searchedOrigin, setSearchedOrigin] = useState<"search" | "recent">("search");
   const [references, setReferences] = useState<ReferenceTarget[]>([]);
   const [wanikaniConfigured, setWanikaniConfigured] = useState(false);
   const input = useRef<TextInput>(null);
@@ -137,6 +142,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       easing: Easing.bezier(0.2, 0, 0, 1),
     });
     if (searchOpen) {
+      setSearchVisit((visit) => visit + 1);
       input.current?.focus();
     } else {
       input.current?.blur();
@@ -214,8 +220,12 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   // duplicate state. This is the same work the Home word detail does on focus, without needing a
   // navigator in the overlay.
   const recordedEntryId = useRef<number | null>(null);
+  const countedEntryId = useRef<number | null>(null);
+  // How often the shown word was looked up in 30 days, read after this showing is counted.
+  const [lookupCount, setLookupCount] = useState<{entryId: number; count: number} | null>(null);
   useEffect(() => {
     if (displayedEntry == null) return;
+    let cancelled = false;
     void GatenWaniKani.isConfigured().then(setWanikaniConfigured);
     if (recordedEntryId.current !== displayedEntry.id) {
       recordedEntryId.current = displayedEntry.id;
@@ -224,7 +234,33 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         console.warn("Could not save the recent word lookup", error);
       });
     }
+    // The word the sheet found on screen is a lookup, and so is one picked from the sheet's search
+    // results; one reopened from the recent list is not.
+    const source: GatenDict.LookupSource | null =
+      searchedEntry == null ? "sheet" : searchedOrigin === "search" ? "search" : null;
+    const entry = displayedEntry;
+    const readCount = () => {
+      void GatenDict.lookupCount(entry.id)
+        .then((count) => {
+          if (!cancelled) setLookupCount({entryId: entry.id, count});
+        })
+        .catch((error: unknown) => console.warn("Could not read the lookup count", error));
+    };
+    if (source != null && countedEntryId.current !== entry.id) {
+      countedEntryId.current = entry.id;
+      void GatenDict.recordLookup(entry, source)
+        .catch((error: unknown) => {
+          countedEntryId.current = null;
+          console.warn("Could not count the word lookup", error);
+        })
+        .finally(readCount);
+    } else {
+      readCount();
+    }
     void anki.prepareExport(displayedEntry);
+    return () => {
+      cancelled = true;
+    };
   }, [displayedEntry]);
 
   const searchState = useSyncExternalStore(lookupSearch.subscribe, lookupSearch.getState);
@@ -243,8 +279,8 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     searchState.status === "unsupported" ? (
       <SearchNotice
         icon="translate"
-        title="Search in Japanese"
-        body="Type kanji or kana, or a reading in romaji such as neko or tokyo."
+        title="Search by word or meaning"
+        body="Type kanji, kana, romaji, or an English word."
       />
     ) : searchState.status === "failed" ? (
       <SearchNotice
@@ -271,12 +307,25 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         lookupSearch.rememberSearchedQuery(committedQuery);
         setSearchedEntry(hit);
         setSearchedQuery(committedQuery);
+        setSearchedOrigin("search");
       }
       input.current?.blur();
       setSearchOpen(false);
     },
     [lookupSearch],
   );
+
+  /**
+   * A word from the recently-looked-up list: shown in the sheet the way a search result is — the
+   * sheet has no Word details page of its own — but reopened rather than looked up, so not counted.
+   */
+  const pickRecent = useCallback((entry: SearchResult) => {
+    setSearchedEntry(entry);
+    setSearchedQuery(null);
+    setSearchedOrigin("recent");
+    input.current?.blur();
+    setSearchOpen(false);
+  }, []);
 
   // A WaniKani page opened over the entry is a nested layer of the same shell: the shell's height
   // and the landing content's own scroll state are untouched, and the page crossfades in.
@@ -377,6 +426,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
           ) : (
             <EntryDetail
               entry={displayedEntry}
+              lookupCount={lookupCount?.entryId === displayedEntry.id ? lookupCount.count : null}
               words={state.words}
               selected={state.selected}
               searched={searchedEntry != null}
@@ -446,7 +496,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                 {paddingBottom: spacing.xxl + insets.bottom},
               ]}
               ListHeaderComponent={
-                searchState.query.length === 0 ? <SearchIdlePrompt flat /> : null
+                searchState.query.length === 0 ? (
+                  <SearchIdlePrompt onOpenLookup={pickRecent} visit={searchVisit} />
+                ) : null
               }
               ListEmptyComponent={
                 searchState.query.length > 0 && searchNotice != null ? searchNotice : null
@@ -520,6 +572,7 @@ function EmptyState({
  * content's own last item in both orientations, never a bar pinned to the panel's bottom. */
 function EntryDetail({
   entry,
+  lookupCount,
   words,
   selected,
   searched,
@@ -534,6 +587,7 @@ function EntryDetail({
   onClose,
 }: {
   entry: SearchResult;
+  lookupCount: number | null;
   words: bridge.LookupSheetWord[];
   selected: number;
   searched: boolean;
@@ -552,6 +606,7 @@ function EntryDetail({
   // The chosen reference decides whether the kanji tiles have anywhere to go and what they say.
   const kanjiReference = useKanjiReferenceSource();
   const exportState = anki.exportFor(entry.id);
+  const entryScroll = useRef<ScrollView>(null);
   // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
   const ankiBarPresent = anki.ankiStatus === "ready";
   return (
@@ -583,7 +638,7 @@ function EntryDetail({
                   {color: index === selected ? colors.primary : colors.onSurfaceVariant},
                 ]}
               >
-                {word.entries[0]?.primary ?? word.surface}
+                {word.entries[0] ? displayHeadword(word.entries[0]) : word.surface}
               </Text>
             </PressableScale>
           ))}
@@ -595,6 +650,7 @@ function EntryDetail({
         </Text>
       )}
       <ScrollView
+        ref={entryScroll}
         style={styles.entryScroll}
         contentContainerStyle={[
           styles.entryContent,
@@ -604,23 +660,33 @@ function EntryDetail({
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <HeadwordSection hit={entry} />
-        <MeaningSection glosses={entry.glosses} partsOfSpeech={entry.pos} />
-        <OtherSpellingsRow primary={entry.primary} spellings={entry.kanji} />
+        <HeadwordSection hit={entry} lookupCount={lookupCount} />
+        {/* Keyed by entry so another word starts with its lists collapsed. */}
+        <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
+        <OtherSpellingsRow
+          key={`spellings-${entry.id}`}
+          primary={displayHeadword(entry)}
+          spellings={entry.kanji}
+        />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             flat
             label={kanjiReferenceLabel(kanjiReference)}
-            characters={distinctIdeographs(entry.primary)}
+            characters={distinctIdeographs(displayHeadword(entry))}
             onOpenKanji={onOpenKanji}
           />
         )}
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
-        <ExampleSentencesSection key={entry.id} term={entry.primary} />
+        <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} />
         {/* The Anki action ends the entry's content in both orientations, so the reader scrolls to
             it with the entry it belongs to, drawn as the entry's own last section. */}
-        <AddToAnkiBar entry={entry} anki={anki} exportState={exportState} />
+        <AddToAnkiBar
+          entry={entry}
+          anki={anki}
+          exportState={exportState}
+          onInlineConfirmLayout={() => entryScroll.current?.scrollToEnd()}
+        />
       </ScrollView>
     </View>
   );
@@ -672,7 +738,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: spacing.s,
     minHeight: 52,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
   },
   toolbarTitle: {flex: 1, marginHorizontal: spacing.s},
   spacer: {flex: 1},

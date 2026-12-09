@@ -334,6 +334,11 @@ function ChartBar({
 }
 
 /** How deep the named tab's own stack is: a pushed page hides the bar. */
+/** True while the selected tab shows its own root, with no pushed page over it. */
+export function isTabRoot(state: MaterialTopTabBarProps["state"]): boolean {
+  return stackDepth(state, state.routes[state.index]?.name ?? "") === 0;
+}
+
 function stackDepth(state: MaterialTopTabBarProps["state"], name: string): number {
   const route = state.routes.find((candidate) => candidate.name === name);
   const nested = route?.state;

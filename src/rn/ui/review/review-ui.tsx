@@ -25,7 +25,6 @@
  */
 import React, {useEffect, useRef} from "react";
 import {
-  ActivityIndicator,
   StyleSheet,
   Text,
   TextInput,
@@ -277,10 +276,13 @@ export function SourceRow({
 export function SubHeader({
   title,
   right,
+  action,
   onBack,
 }: {
   title: string;
   right?: string | null;
+  /** A control sitting just before the count. */
+  action?: React.ReactNode;
   onBack: () => void;
 }) {
   const {colors} = useTheme();
@@ -289,13 +291,35 @@ export function SubHeader({
       title={title}
       onBack={onBack}
       trailing={
-        right != null ? (
-          <Text numberOfLines={1} style={[styles.subHeaderRight, {color: colors.onSurfaceVariant}]}>
-            {right}
-          </Text>
+        action != null || right != null ? (
+          <>
+            {action}
+            {right != null && (
+              <Text numberOfLines={1} style={[styles.subHeaderRight, {color: colors.onSurfaceVariant}]}>
+                {right}
+              </Text>
+            )}
+          </>
         ) : undefined
       }
     />
+  );
+}
+
+/** The Anki session's way back one rating: a 48 dp header icon, greyed when nothing is held. */
+export function UndoButton({disabled, onPress}: {disabled: boolean; onPress: () => void}) {
+  const {colors} = useTheme();
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel="Undo last rating"
+      accessibilityState={{disabled}}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.headerAction}
+    >
+      <Icon name="undo" size={24} color={disabled ? colors.onDisabled : colors.iconSecondary} />
+    </PressableScale>
   );
 }
 
@@ -483,7 +507,7 @@ export function StudyRow({
       </View>
       <View style={styles.studyTrailing}>
         {loading ? (
-          <ActivityIndicator size="small" color={colors.accent} />
+          <BusySpinner size={20} />
         ) : complete ? (
           <SuccessCheck />
         ) : trailing != null ? (
@@ -710,10 +734,13 @@ export const AnswerInput = React.forwardRef<TextInput, TextInputProps>(function 
   const {colors} = useTheme();
   return (
     <TextInput
+      key={colors.accent}
       ref={ref}
       {...props}
       placeholderTextColor={props.placeholderTextColor ?? colors.onSurfaceVariant}
       cursorColor={props.cursorColor ?? colors.accent}
+      selectionColor={props.selectionColor ?? colors.selection}
+      selectionHandleColor={props.selectionHandleColor ?? colors.accent}
       underlineColorAndroid="transparent"
       style={[styles.input, {color: colors.onSurface}, props.style]}
     />
@@ -725,12 +752,24 @@ export const AnswerInput = React.forwardRef<TextInput, TextInputProps>(function 
  * right one was. Colour is never the only signal; the words say it too. It holds still: the answer
  * the reader got wrong is what moves, so the verdict that names the mistake stays put and readable.
  */
-export function Feedback({tone, text}: {tone: "right" | "wrong"; text: string}) {
+export function Feedback({
+  tone,
+  text,
+  centered = false,
+}: {
+  tone: "right" | "wrong";
+  text: string;
+  centered?: boolean;
+}) {
   const {colors} = useTheme();
   return (
     <Text
       accessibilityLiveRegion="polite"
-      style={[styles.feedback, {color: tone === "right" ? colors.success : colors.error}]}
+      style={[
+        styles.feedback,
+        centered && styles.feedbackCentered,
+        {color: tone === "right" ? colors.success : colors.error},
+      ]}
     >
       {text}
     </Text>
@@ -850,7 +889,7 @@ export function StateChip({label}: {label: string}) {
  * Sized by the style's own 16 dp unless a caller asks for another one: the review flow's rows are
  * the default, and the search notice's 24 dp glyph column asks for a ring that sits inside it.
  */
-export function BusySpinner({size}: {size?: number} = {}) {
+export function BusySpinner({size, color}: {size?: number; color?: string} = {}) {
   const {colors} = useTheme();
   const spin = useSharedValue(0);
   useEffect(() => {
@@ -872,10 +911,11 @@ export function BusySpinner({size}: {size?: number} = {}) {
   return (
     <Animated.View
       pointerEvents="none"
+      accessibilityRole="progressbar"
       style={[
         styles.busySpinner,
         size != null && {width: size, height: size, borderRadius: size / 2},
-        {borderColor: colors.accent, borderTopColor: "transparent"},
+        {borderColor: color ?? colors.accent, borderTopColor: "transparent"},
         rotation,
       ]}
     />
@@ -890,6 +930,43 @@ export function BusyRow({message}: {message: string}) {
       <BusySpinner />
       <Text style={[typeScale.bodySmall, styles.busyText, {color: colors.onSurfaceVariant}]}>
         {message}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * A loading state that stands alone as status text: a small spinner beside plain words, never an
+ * ellipsis (the app font sets U+2026 mid-height instead of on the baseline). The same ring and
+ * spacing as `BusyRow`, with the text size and outer spacing the caller's line already had.
+ */
+export function LoadingLine({
+  text,
+  size = "small",
+  style,
+}: {
+  text: string;
+  size?: "small" | "medium";
+  style?: StyleProp<ViewStyle>;
+}) {
+  const {colors} = useTheme();
+  return (
+    <View
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={text}
+      accessibilityLiveRegion="polite"
+      style={[styles.busyRow, style]}
+    >
+      <BusySpinner />
+      <Text
+        style={[
+          size === "medium" ? typeScale.bodyMedium : typeScale.bodySmall,
+          styles.busyText,
+          {color: colors.onSurfaceVariant},
+        ]}
+      >
+        {text}
       </Text>
     </View>
   );
@@ -963,6 +1040,7 @@ const styles = StyleSheet.create({
   // The review's own count/state on the shared app bar's trailing edge, in the flow's quiet tone. It
   // shrinks and ellipsizes rather than pushing the title off at a large font or a long count.
   subHeaderRight: {...typeScale.micro, flexShrink: 1},
+  headerAction: {width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center"},
   progressArea: {marginTop: 2},
   progressTrack: {height: 2, width: "100%", overflow: "hidden"},
   progressFill: {height: 2},
@@ -1028,7 +1106,9 @@ const styles = StyleSheet.create({
     // The typed answer carries no tracking of its own, so the state title's tightening is cancelled
     // here rather than letting the field's characters crowd as the reader types.
     letterSpacing: 0,
-    textAlign: "left",
+    // The answer is written under the prompt, which is centred: the placeholder, the typed text and the
+    // caret of an empty field all centre with it, on the review and the lesson quiz alike.
+    textAlign: "center",
     width: "100%",
     minHeight: 62,
     paddingTop: 9,
@@ -1041,6 +1121,7 @@ const styles = StyleSheet.create({
     borderRadius: 0,
   },
   feedback: {...typeScale.bodySmall, minHeight: 21, marginTop: 17},
+  feedbackCentered: {textAlign: "center"},
   answerStroke: {width: "100%"},
   answerStrokeLine: {position: "absolute", left: 0, right: 0, bottom: 0, height: 2},
   answerShake: {width: "100%"},

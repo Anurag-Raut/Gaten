@@ -22,6 +22,7 @@
  * count was taken over — the copy beside the grid says so rather than letting the reader assume
  * midnight.
  */
+import type {WaniKaniLedgerSummary} from "../../native/GatenWaniKani";
 import type {AnkiActivityDay, AnkiCollectionCounts} from "./useAnkiStats";
 
 /**
@@ -201,17 +202,33 @@ function dayBefore(now: number, daysAgo: number): Date {
   return day;
 }
 
+/** What a grid counts: Anki's distinct cards, or the reviews Gaten itself sent to WaniKani. */
+export type ActivityUnit = "cards" | "reviews";
+
+/** Caption for the Study activity active-days figure, singular for 1 and plural otherwise. */
+export function activeDaysCaption(activeDays: number | null): string {
+  return activeDays === 1 ? "active day" : "active days";
+}
+
+/** Caption for the Study activity total-count figure, singular for 1 and plural otherwise. */
+export function activityCountCaption(unit: ActivityUnit, count: number | null): string {
+  if (unit === "reviews") {
+    return count === 1 ? "review" : "reviews";
+  }
+  return count === 1 ? "card" : "cards";
+}
+
 /**
  * The sentence a screen reader reads for one cell: the local date the cell sits on, then what the
  * day held. An answered zero and a day the source would not answer are different facts, so they get
  * different sentences — and the unknown one uses the exact words the design asks for.
  */
-function spokenFor(day: Date, cards: number | null): string {
+function spokenFor(day: Date, cards: number | null, unit: ActivityUnit): string {
   const date = dateFor(day);
   if (cards == null) {
     return `${date}, Activity unknown`;
   }
-  return cards === 0 ? `${date}, No cards` : `${date}, ${cards} cards`;
+  return cards === 0 ? `${date}, No ${unit}` : `${date}, ${cards} ${activityCountCaption(unit, cards)}`;
 }
 
 /** The local date one cell sits on, in the grid's own short form ("Mon 5 Jan"). */
@@ -231,6 +248,8 @@ export interface HeatmapCell {
   date: string;
   /** What a screen reader reads for this cell. */
   spoken: string;
+  /** What `cards` counts: the field keeps its name from the Anki grid, the unit says what it is. */
+  unit: ActivityUnit;
 }
 
 /** The twelve-week grid, and the summary the page states beside it. */
@@ -243,6 +262,8 @@ export interface HeatmapGrid {
   cards: number | null;
   /** True when at least one day in the window could not be read. */
   partial: boolean;
+  /** What the cells count. */
+  unit: ActivityUnit;
 }
 
 /** One day with somewhere to sit in the grid, before it is painted into a cell. */
@@ -270,7 +291,11 @@ interface PlacedDay {
  * it is simply unknown, and `partial` says that some of the drawn days are missing. Nothing here
  * reads a clock other than the one passed in, so the same window always draws the same way.
  */
-export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
+export function heatmap(
+  activity: AnkiActivityDay[],
+  now: number,
+  unit: ActivityUnit = "cards"
+): HeatmapGrid {
   const thisMonday = mondayOf(now);
   const placed: PlacedDay[] = [];
 
@@ -302,7 +327,8 @@ export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
       cards: day.cards,
       level: day.cards == null ? null : day.cards === 0 ? 0 : bandOf(day.cards, bands),
       date: dateFor(day.at),
-      spoken: spokenFor(day.at, day.cards),
+      spoken: spokenFor(day.at, day.cards, unit),
+      unit,
     };
   }
 
@@ -312,7 +338,60 @@ export function heatmap(activity: AnkiActivityDay[], now: number): HeatmapGrid {
     cards:
       answered.length === 0 ? null : answered.reduce((total, day) => total + day.cards, 0),
     partial: placed.some((day) => day.cards == null),
+    unit,
   };
+}
+
+/** The local `YYYY-MM-DD` of [date], the form the ledger's `perDay` is keyed by. */
+export function localDateKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * The first local day the ledger can speak for, as `YYYY-MM-DD`, or null when it has recorded nothing.
+ * Everything before it is unknown rather than zero: the ledger only holds reviews Gaten sent, so a day
+ * before the first one says nothing about what was reviewed elsewhere. A ledger the cap has cut is
+ * complete only from the day after the newest dropped review, because the cut day is partial.
+ */
+export function ledgerKnownFrom(ledger: WaniKaniLedgerSummary): string | null {
+  if (ledger.perDay.length === 0) {
+    return null;
+  }
+  let from = ledger.perDay[0].date;
+  if (ledger.truncatedThrough != null) {
+    const afterCut = new Date(ledger.truncatedThrough);
+    afterCut.setDate(afterCut.getDate() + 1);
+    const key = localDateKey(afterCut);
+    if (key > from) {
+      from = key;
+    }
+  }
+  return from;
+}
+
+/**
+ * The ledger's reviews per local day as the window the grid reads, today first: a number from the
+ * first known day on (zero when that day holds no review), null before it. `since` is that first known
+ * day. A null ledger — WaniKani not connected, or never read — has no known day at all.
+ */
+export function ledgerActivity(
+  ledger: WaniKaniLedgerSummary | null,
+  now: number,
+  days: number
+): {activity: AnkiActivityDay[]; since: string | null} {
+  const since = ledger == null ? null : ledgerKnownFrom(ledger);
+  const counts = new Map<string, number>();
+  for (const day of ledger?.perDay ?? []) {
+    counts.set(day.date, day.count);
+  }
+  const activity: AnkiActivityDay[] = [];
+  for (let daysAgo = 0; daysAgo < days; daysAgo += 1) {
+    const key = localDateKey(dayBefore(now, daysAgo));
+    activity.push({daysAgo, cards: since == null || key < since ? null : counts.get(key) ?? 0});
+  }
+  return {activity, since};
 }
 
 /**
@@ -587,4 +666,121 @@ export function daysOnLevelLabel(days: number | null): string | null {
     return "Less than a day on this level";
   }
   return `${whole} ${whole === 1 ? "day" : "days"} on this level`;
+}
+
+// --- Next 24 hours --------------------------------------------------------------------------------
+
+/** One hour of the forecast bucket list, as the column chart draws it. */
+export interface ForecastHour {
+  /** Epoch milliseconds of the top of the hour (WaniKani's own bucket boundary). */
+  at: number;
+  /** Reviews that become available in that hour; null when the snapshot does not cover it. */
+  count: number | null;
+  /** The reader's local clock for the hour (`3 pm`), or `Now` for the first. */
+  label: string;
+  /** The same hour for a screen reader (`3 pm`, never `Now`). */
+  clock: string;
+  /** True for the first column: the hour the reader is in, which carries everything available now. */
+  current: boolean;
+}
+
+/** The forecast as the page draws and states it. */
+export interface Forecast {
+  /** `FORECAST_HOURS` columns, the current hour first. */
+  hours: ForecastHour[];
+  /** Sum of the hours the snapshot covers: reviews due now and in the next 24 hours. */
+  total: number;
+  /** True when some hour is not covered, so `total` is "at least" and those columns are unknown. */
+  partial: boolean;
+  /** The busiest known hour with reviews in it, or null when none has any. */
+  peak: {count: number; clock: string} | null;
+  /** True when no hour at all is known. */
+  unknown: boolean;
+}
+
+/**
+ * The hour columns WaniKani's summary answers: the current hour and the 24 after it. Home's
+ * "due in 24 hours" is the sum of the same 25 buckets, so the two figures agree.
+ */
+export const FORECAST_HOURS = 25;
+
+const HOUR_MS = 3_600_000;
+
+/** `3 pm`, or `3:30 pm` for a zone whose clock does not sit on the UTC hour. */
+export function clockLabel(at: number): string {
+  const when = new Date(at);
+  const hours = when.getHours();
+  const minutes = when.getMinutes();
+  const suffix = hours >= 12 ? "pm" : "am";
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  return minutes === 0 ? `${hour12} ${suffix}` : `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * The next 24 hours, from the snapshot's hourly buckets, laid out from the reader's current hour.
+ *
+ * WaniKani's first bucket accumulates everything that is already available, so every bucket at or
+ * before the current hour is folded into the first column — which is what a snapshot that has aged
+ * past a few hours still honestly says: that much was due and is now. A column the snapshot does not
+ * cover (it was read hours ago and never reached this far, or the list is empty) has no count: it is
+ * unknown, never zero, and the total says "at least" rather than pretending to a full sum. A bucket
+ * WaniKani answered with no subjects is a real zero. Null when no bucket exists at all.
+ */
+export function forecastHours(
+  buckets: {availableAt: number; count: number}[] | null | undefined,
+  now: number
+): Forecast | null {
+  if (buckets == null || buckets.length === 0) {
+    return null;
+  }
+  const start = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const byHour = new Map<number, number>();
+  let folded: number | null = null;
+  for (const bucket of buckets) {
+    if (!Number.isFinite(bucket.availableAt) || !Number.isFinite(bucket.count) || bucket.count < 0) {
+      continue;
+    }
+    const hour = Math.floor(bucket.availableAt / HOUR_MS) * HOUR_MS;
+    if (hour <= start) {
+      folded = (folded ?? 0) + bucket.count;
+    } else {
+      byHour.set(hour, (byHour.get(hour) ?? 0) + bucket.count);
+    }
+  }
+  const hours: ForecastHour[] = [];
+  let total = 0;
+  let known = 0;
+  let peak: Forecast["peak"] = null;
+  for (let index = 0; index < FORECAST_HOURS; index += 1) {
+    const at = start + index * HOUR_MS;
+    const count = index === 0 ? folded : byHour.get(at) ?? null;
+    const clock = clockLabel(at);
+    hours.push({at, count, label: index === 0 ? "Now" : clock, clock, current: index === 0});
+    if (count != null) {
+      known += 1;
+      total += count;
+      if (count > 0 && (peak == null || count > peak.count)) {
+        peak = {count, clock: index === 0 ? "now" : clock};
+      }
+    }
+  }
+  return {hours, total, partial: known > 0 && known < FORECAST_HOURS, peak, unknown: known === 0};
+}
+
+/** The column height share, 0 through 1, against the busiest known hour; null for an unknown hour. */
+export function forecastShare(hour: ForecastHour, peak: number): number | null {
+  if (hour.count == null) {
+    return null;
+  }
+  return peak > 0 ? Math.min(1, hour.count / peak) : 0;
+}
+
+/** The header figure for the section: `128 reviews`, `at least 40 reviews`, or null when unknown. */
+export function forecastTotalLabel(forecast: Forecast | null): string | null {
+  if (forecast == null || forecast.unknown) {
+    return null;
+  }
+  const noun = forecast.total === 1 ? "review" : "reviews";
+  const figure = formatCount(forecast.total);
+  return forecast.partial ? `at least ${figure} ${noun}` : `${figure} ${noun}`;
 }

@@ -1,11 +1,12 @@
 {
   "name": "gaten",
-  "version": "0.1.0",
+  "version": "0.6.2",
   "private": true,
   "main": "index.js",
   "scripts": {
     "start": "react-native start",
-    "build:play-bundle": "tools/build-play-bundle.sh"
+    "build:play-bundle": "tools/build-play-bundle.sh",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@react-navigation/material-top-tabs": "^7.8.1",
@@ -28,6 +29,7 @@
     "@react-native/metro-config": "0.86.3",
     "@react-native/typescript-config": "0.86.3",
     "@types/react": "^19.3.0",
+    "patch-package": "^8.0.1",
     "typescript": "^5.8.3"
   }
 }
