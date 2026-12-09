@@ -16,10 +16,10 @@
 
 </div>
 
-<!--
-  Demo video: drag an .mp4 into the GitHub README editor, then paste the
-  github.com/user-attachments URL on its own line right here so it plays inline.
--->
+<div align="center">
+  <img src="docs/readme/demo.gif" alt="Searching for 食べる, opening its word details and going back" width="240">
+  <br><sub>Search a word and open its details. <a href="docs/readme/demo.mp4">Full-quality video</a></sub>
+</div>
 
 ---
 
@@ -36,11 +36,10 @@ There is no account and no server. Reading runs on the device and works in airpl
 
 <table>
   <tr>
-    <td align="center"><img src="docs/readme/shot-01-home.png" alt="Home: search, daily streak, Anki and WaniKani status" width="180"><br><sub><b>Home</b></sub></td>
-    <td align="center"><img src="docs/readme/shot-02-dictionary-lookup.png" alt="Dictionary search results" width="180"><br><sub><b>Search</b></sub></td>
-    <td align="center"><img src="docs/readme/shot-03-word-details.png" alt="Word details with meanings and an Add to Anki button" width="180"><br><sub><b>Word details</b></sub></td>
-    <td align="center"><img src="docs/readme/shot-04-anki-deck-picker.png" alt="Choose an Anki deck to review" width="180"><br><sub><b>Pick a deck</b></sub></td>
-    <td align="center"><img src="docs/readme/shot-05-anki-answer.png" alt="Anki answer with example sentences and WaniKani kanji" width="180"><br><sub><b>Review</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-home.png" alt="Home: search, daily streak, Anki and WaniKani status" width="220"><br><sub><b>Home</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-search.png" alt="Dictionary search results for taberu" width="220"><br><sub><b>Search</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-word-details.png" alt="Word details with meanings, WaniKani kanji and example sentences" width="220"><br><sub><b>Word details</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-analytics.png" alt="Analytics: Anki and WaniKani progress" width="220"><br><sub><b>Analytics</b></sub></td>
   </tr>
 </table>
 
