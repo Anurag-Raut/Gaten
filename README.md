@@ -1,14 +1,107 @@
-# Gaten
+<div align="center">
 
-Gaten is an Android app for reading Japanese on screen. When you hit a word you cannot read —
-in a game, a manga viewer, a website, a chat — you fire a trigger, lasso the text, and Gaten
-shows the words it recognises, their kana readings and English meanings from an offline
-dictionary. You can also search by kanji, kana, or romaji directly in Gaten, explore an
-entry, and add it to Anki without capturing a screen. Reading runs entirely on the device: there is no account and no server, and it works
-in airplane mode. Gaten uses the network for WaniKani only after the reader asks for it — connecting
-a personal access token, reading the reference page for a kanji the reader taps, and
-reviewing what the account has due (see *Optional WaniKani reference pages* and *Reviewing in
-Gaten*).
+<img src="docs/readme/banner.png" alt="Gaten — Look up. Save. Study. Offline Japanese dictionary with Anki and WaniKani built in." width="100%">
+
+<br>
+
+**Read Japanese anywhere on your phone. Look it up, save it to Anki, keep studying — without leaving the app you were in.**
+
+[![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-4338ca?style=flat-square)](LICENSE)
+[![Android 10+](https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#install)
+[![Offline first](https://img.shields.io/badge/reading-100%25%20offline-111827?style=flat-square)](#privacy-first)
+[![React Native](https://img.shields.io/badge/React%20Native-0.86-61dafb?style=flat-square&logo=react&logoColor=white)](#under-the-hood)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](#under-the-hood)
+
+[Features](#features) · [At a glance](#at-a-glance) · [Install](#install) · [Build from source](#building-from-source) · [Privacy](#privacy) · [Credits](#credits-and-licences)
+
+</div>
+
+<!--
+  Demo video: drag an .mp4 into the GitHub README editor, then paste the
+  github.com/user-attachments URL on its own line right here so it plays inline.
+-->
+
+---
+
+## Why Gaten
+
+You are reading a game, a manga page, a website or a chat, and you hit a word you cannot read.
+Gaten is built for exactly that moment. Fire a trigger, circle the text, and the words in it appear
+with their kana readings and English meanings from an offline dictionary. One tap saves a word to
+Anki. When you want to study, the same app reviews your Anki decks and your WaniKani queue.
+
+There is no account and no server. Reading runs on the device and works in airplane mode.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/readme/shot-01-home.png" alt="Home: search, daily streak, Anki and WaniKani status" width="180"><br><sub><b>Home</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-02-dictionary-lookup.png" alt="Dictionary search results" width="180"><br><sub><b>Search</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-03-word-details.png" alt="Word details with meanings and an Add to Anki button" width="180"><br><sub><b>Word details</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-04-anki-deck-picker.png" alt="Choose an Anki deck to review" width="180"><br><sub><b>Pick a deck</b></sub></td>
+    <td align="center"><img src="docs/readme/shot-05-anki-answer.png" alt="Anki answer with example sentences and WaniKani kanji" width="180"><br><sub><b>Review</b></sub></td>
+  </tr>
+</table>
+
+## Features
+
+| | |
+| --- | --- |
+| 🔍 **Look up anything on screen** | Trigger from a floating bubble, a Quick Settings tile, or a hardware key. Tap a line or circle exactly what you want to read. |
+| 📖 **Offline dictionary** | JMdict and JMnedict bundled on the device, with deinflection, so conjugated verbs and adjectives resolve to their dictionary form. |
+| 👁️ **Two OCR engines** | Google ML Kit's Japanese recognizer works out of the box. PP-OCRv6 Medium is an optional, more accurate engine delivered through Google Play. |
+| 🃏 **Anki, built in** | Add a word to AnkiDroid in one tap with your own deck, tags, fields and card layout. Review your Anki decks inside Gaten, with AnkiDroid doing the scheduling. |
+| 🐊 **WaniKani, built in** | Connect a personal access token to see WaniKani's kanji and radical pages, then do your lessons and reviews in Gaten. |
+| 📊 **Analytics** | Anki collection stats, WaniKani progress and study activity on one page. Home keeps a daily streak. |
+| 🈶 **Kanji reference** | Remembering the Kanji keywords and stories next to the kanji you look up, readable offline. |
+| 🔤 **Search by kanji, kana or romaji** | Type `neko`, `ねこ` or `猫`. Entries open with example sentences from the Tanaka Corpus. |
+| 🎨 **Light, dark and your accent** | Pick the theme and accent independently. The launcher icon follows light and dark mode. |
+
+## At a glance
+
+```
+ Trigger ──▶ Capture ──▶ Detect ──▶ Read ──▶ Tap or circle ──▶ Dictionary ──▶ Anki / WaniKani
+ bubble,     frozen      ML Kit     selected   pick a line,      JMdict +       save the word,
+ tile, key   screenshot  finds the  OCR engine  or lasso text     JMnedict       study the kanji
+                         lines      reads them
+```
+
+The numbered [How it works](#how-it-works) walk-through below covers each step in detail.
+
+## Install
+
+Gaten needs **Android 10 or newer** (API 29). [AnkiDroid](https://github.com/ankidroid/Anki-Android)
+is optional and only needed for flashcards.
+
+- **Early access** — builds go to Google Play internal testing from the `dev` branch, with each
+  build announced as a pre-release on the [Releases](../../releases) page.
+- **From source** — see [Building from source](#building-from-source).
+
+After installing, follow [Setup on a phone](#setup-on-a-phone) to turn on lookup mode and add the
+Quick Settings tile. Manual dictionary search works without any permission.
+
+## Privacy first
+
+- **Reading is offline.** Capture, OCR, dictionary and Anki export all happen on the device.
+- **No account and no server.**
+- **The network is used only when you ask.** The one exception is WaniKani, after you connect a
+  token. See [Privacy](#privacy) for every request Gaten can make.
+
+## Under the hood
+
+React Native (Fabric, Hermes) for the in-app UI, Kotlin for the lookup service and all business
+logic, and Jetpack Compose for the lookup overlay. Details are in [UI stack](#ui-stack),
+[the design language](docs/Gaten_Ink_Design_Language_v1.md) and [docs/](docs/README.md).
+
+Gaten is licensed under the [GPL-3.0-or-later](LICENSE) and began as a fork of
+[CircleToSearch](https://github.com/AKS-Labs/CircleToSearch) by AKS-Labs.
+
+---
+
+# Full documentation
+
+Everything below is the detailed reference for how Gaten behaves.
 
 ## How it works
 
