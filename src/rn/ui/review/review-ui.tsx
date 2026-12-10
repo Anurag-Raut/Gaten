@@ -425,6 +425,9 @@ export function MetricPair({
   );
 }
 
+/** The study row's chevron, and the width a row without one keeps free for it. */
+const CHEVRON_SIZE = 22;
+
 /**
  * The one row both hubs are built from: what the row is about at the leading edge, its name with the
  * lines under it, and — in the trailing lane both providers share — the count with its caption or the
@@ -521,8 +524,13 @@ export function StudyRow({
           </Text>
         )}
       </View>
-      {/* The chevron says the row leads somewhere: a cleared or locked informational row has none. */}
-      {onPress != null && <InkIcon name="chevron" size={22} color={colors.onSurfaceVariant} />}
+      {/* The chevron says the row leads somewhere: a cleared or locked informational row has none,
+          but keeps its slot empty, so every row's count and check stand in the same column. */}
+      {onPress != null ? (
+        <InkIcon name="chevron" size={CHEVRON_SIZE} color={colors.onSurfaceVariant} />
+      ) : (
+        <View style={styles.studyChevronSpacer} />
+      )}
     </>
   );
   const rowStyle = [styles.studyRow, {minHeight, borderBottomColor: colors.outlineVariant}];
@@ -1067,7 +1075,10 @@ const styles = StyleSheet.create({
   studyTitle: {...typeScale.titleMedium, letterSpacing: -0.25},
   studySubline: {...typeScale.bodySmall, marginTop: 3},
   studyExtra: {...typeScale.micro, marginTop: 3},
-  studyTrailing: {alignItems: "flex-end", marginStart: spacing.s},
+  // One column for whatever the lane holds, wide enough for a three-figure count: the count, its
+  // caption, the check and the spinner share a centre line from row to row.
+  studyTrailing: {minWidth: spacing.xl * 2, alignItems: "center", marginStart: spacing.s},
+  studyChevronSpacer: {width: CHEVRON_SIZE},
   studyCount: {...typeScale.metric},
   studyCountLabel: {...typeScale.micro, marginTop: 1},
   metricRow: {flexDirection: "row", alignItems: "flex-start", marginTop: spacing.s},

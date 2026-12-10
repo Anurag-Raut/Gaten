@@ -553,7 +553,8 @@ neutral surface, or Anki's deterministic procedural deck art), the title with it
 most one `Label · value` line, then the trailing lane — the count in the reader's accent with its
 caption, or a **22 dp accent check** — and a **22 dp chevron**. The whole row is one target of at
 least 48 dp with one accessibility label and no button nested inside it. A chevron appears only on a
-row that opens something.
+row that opens something; a row without one keeps the 22 dp slot empty. The trailing lane is at least
+**48 dp** wide and centres its content, so counts, captions and checks line up from row to row.
 
 Rows carry a **1 dp `outlineVariant`** bottom rule on the page surface; there is no card, tinted
 panel or radius. Row floors: **90 dp** for an Anki deck row, **110 dp** for a WaniKani row, raised to
