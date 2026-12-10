@@ -74,6 +74,9 @@ internal interface MediaKeys {
  * app behind keeps playing — a video advancing under a still picture is what this exists to stop.
  * The overlay draws the media pause and the media play, so the two are always paired.
  *
+ * **The rule, with or without notification access: only playback that was actually playing is paused,
+ * and only that is resumed.** Media the user had paused, or silence, is left alone on both sides.
+ *
  * Pausing is by media session ([MediaSessions.active]), which needs the notification-listener access
  * [hasNotificationAccess] reports; only sessions that are actually playing are touched. Resume plays
  * back only the sessions this instance paused, and only when they were playing at the time, so a
@@ -88,7 +91,8 @@ internal interface MediaKeys {
  * the new lookup closes. [release] tears the worker thread down, dropping anything still queued with it.
  *
  * Without that access the session list is unavailable, so [pause] falls back to dispatching a media
- * pause key event and [resume] a media play one. `AudioManager.dispatchMediaKeyEvent` is public
+ * pause key event, and only when `AudioManager.isMusicActive` says something is playing; [resume]
+ * sends a media play one only if that pause key was sent. `AudioManager.dispatchMediaKeyEvent` is public
  * API (since API 19) with no permission requirement — not annotated `@RequiresPermission` in the
  * SDK, and the platform's `MediaSessionService.dispatchMediaKeyEvent` enforces none — so a plain
  * app can send the same key the hardware button would.
@@ -227,9 +231,7 @@ class MediaPauser internal constructor(
         }
 
         if (!hasAccess()) {
-            Log.d(TAG, "No notification access - pausing with a media key event instead")
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            pauseByKeyEvent("No notification access", abandoned)
             return
         }
 
@@ -237,16 +239,14 @@ class MediaPauser internal constructor(
             sessions.active()
         } catch (e: SecurityException) {
             // Access can be revoked between the check above and the call.
-            Log.w(TAG, "Media session access denied - pausing with a media key event instead", e)
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            Log.w(TAG, "Media session access denied", e)
+            pauseByKeyEvent("Media session access denied", abandoned)
             return
         } catch (e: RuntimeException) {
             // The media-session service itself can be gone; the key event is the way out of that too,
             // and without this the whole pause would die silently inside the executor.
-            Log.w(TAG, "Media sessions could not be read - pausing with a media key event instead", e)
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            Log.w(TAG, "Media sessions could not be read", e)
+            pauseByKeyEvent("Media sessions could not be read", abandoned)
             return
         }
 
@@ -292,16 +292,31 @@ class MediaPauser internal constructor(
         // pausable, send the same key a headset button would. It stays quiet when nothing plays, so
         // an overlay over silence never queues a play() for the way out.
         val musicActive = audio.isMusicActive()
-        if (paused.isEmpty() && musicActive) {
-            Log.d(TAG, "No pausable media session - pausing with a media key event instead")
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
-        }
+        if (paused.isEmpty()) pauseByKeyEvent("No pausable media session", abandoned, musicActive)
         Log.d(
             TAG,
             "Media pause done: paused ${paused.size} of ${active.size} session(s)" +
                 ", musicActive=$musicActive" + if (abandoned) ", nothing recorded (abandoned)" else ""
         )
+    }
+
+    /**
+     * The fallback for every case where no session can be paused. The key is sent only when something
+     * is playing: sent unconditionally, it would be recorded and the matching play key would start
+     * media the user had paused.
+     */
+    private fun pauseByKeyEvent(
+        why: String,
+        abandoned: Boolean,
+        musicActive: Boolean = audio.isMusicActive()
+    ) {
+        if (!musicActive) {
+            Log.d(TAG, "$why - nothing playing, so no media key event")
+            return
+        }
+        Log.d(TAG, "$why - pausing with a media key event instead")
+        dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        if (!abandoned) pausedByKeyEvent = true
     }
 
     /** Restores only this cycle's paused playback, rechecking cancellation before each player. */

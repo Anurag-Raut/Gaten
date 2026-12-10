@@ -289,7 +289,7 @@ class MediaPauserTest {
     @Test
     fun withoutNotificationAccessTheKeyEventsAreThePauseAndThePlay() {
         val youtube = FakeSession("com.google.android.youtube", playing)
-        val fixture = Fixture(listOf(youtube), access = false)
+        val fixture = Fixture(listOf(youtube), access = false, musicActive = true)
 
         fixture.pauser.pause()
         fixture.runPending()
@@ -304,28 +304,6 @@ class MediaPauserTest {
             listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
             fixture.keys.dispatched
         )
-    }
-
-    @Test
-    fun aDeniedSessionLookupFallsBackToTheKeyEvent() {
-        val fixture = Fixture(listOf(FakeSession("com.google.android.youtube", playing)))
-        fixture.sessions.denied = true
-
-        fixture.pauser.pause()
-        fixture.runPending()
-
-        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
-    }
-
-    @Test
-    fun aDeadSessionServiceFallsBackToTheKeyEvent() {
-        val fixture = Fixture(listOf(FakeSession("com.google.android.youtube", playing)))
-        fixture.sessions.broken = RuntimeException("media session service is gone")
-
-        fixture.pauser.pause()
-        fixture.runPending()
-
-        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
     }
 
     @Test
@@ -345,6 +323,80 @@ class MediaPauserTest {
         sessionless.pauser.pause()
         sessionless.runPending()
         assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), sessionless.keys.dispatched)
+    }
+
+    // --- the media key fallbacks: only what was playing is paused and resumed ---
+
+    @Test
+    fun withoutAccessSilenceGetsNoPauseKeyAndNoPlayKey() {
+        assertSilenceIsLeftAlone(Fixture(access = false, musicActive = false))
+    }
+
+    @Test
+    fun deniedSessionsLeaveSilenceAlone() {
+        val fixture = Fixture(musicActive = false)
+        fixture.sessions.denied = true
+
+        assertSilenceIsLeftAlone(fixture)
+    }
+
+    @Test
+    fun deniedSessionsStillPauseAndPlayBackPlayingMedia() {
+        val fixture = Fixture(musicActive = true)
+        fixture.sessions.denied = true
+
+        assertPlaybackIsPausedAndPlayedBack(fixture)
+    }
+
+    @Test
+    fun unreadableSessionsLeaveSilenceAlone() {
+        val fixture = Fixture(musicActive = false)
+        fixture.sessions.broken = IllegalStateException("the media session service is gone")
+
+        assertSilenceIsLeftAlone(fixture)
+    }
+
+    @Test
+    fun unreadableSessionsStillPauseAndPlayBackPlayingMedia() {
+        val fixture = Fixture(musicActive = true)
+        fixture.sessions.broken = IllegalStateException("the media session service is gone")
+
+        assertPlaybackIsPausedAndPlayedBack(fixture)
+    }
+
+    @Test
+    fun anAbandonedKeyEventPauseRecordsNothingToStartAgain() {
+        val fixture = Fixture(access = false, musicActive = true)
+
+        fixture.pauser.pause(delayMs = 100)
+        fixture.pauser.discard()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+    }
+
+    private fun assertSilenceIsLeftAlone(fixture: Fixture) {
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertTrue(fixture.keys.dispatched.isEmpty())
+    }
+
+    private fun assertPlaybackIsPausedAndPlayedBack(fixture: Fixture) {
+        fixture.pauser.pause()
+        fixture.runPending()
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+
+        fixture.pauser.resume()
+        fixture.runPending()
+        assertEquals(
+            listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
+            fixture.keys.dispatched
+        )
     }
 
     // --- teardown ---
