@@ -81,6 +81,7 @@ import {OnboardingFlow} from "./onboarding/OnboardingFlow";
 import {STEP_SCENE_MS} from "./onboarding/onboarding-motion";
 import {reviewStore} from "./review/review-store";
 import * as searchStore from "./search/searchStore";
+import {usePagerHeld} from "./pagerHold";
 
 /** The Home root's props: its own stack plus the tab level above it, for the review flow's page. */
 type HomeRouteProps<RouteName extends keyof HomeStackParamList> =
@@ -384,7 +385,8 @@ function SettingsPageRoute({route}: {route: {params: SettingsPageParams}}) {
 
 /**
  * Keeps the pager still while the focused tab is not on its own ground: a page pushed inside a tab
- * (a word, a kanji, a settings page, the review flow) must not be swiped away.
+ * (a word, a kanji, a settings page, the review flow) must not be swiped away. It is also held still
+ * while a row swipe on the page owns the finger (`holdPager`).
  *
  * Applied through `navigation.setOptions` rather than declared in the navigator's `screenOptions`
  * alone, because the declarative gate did not hold: on the moto g35 a horizontal drag on the pushed
@@ -401,9 +403,12 @@ function SwipeGate({
   // The focused tab screen's own navigation prop: `setOptions` is what changes a mounted screen's
   // options, and it targets exactly this route.
   const setOptions = descriptors[focused?.key ?? ""]?.navigation.setOptions;
+  // A row swipe on the tab's own page (Home's "Looked up often") holds the pager while it owns the
+  // finger, so the same drag does not also move to the next tab.
+  const held = usePagerHeld();
   useEffect(() => {
-    setOptions?.({swipeEnabled: depth === 0});
-  }, [setOptions, depth]);
+    setOptions?.({swipeEnabled: depth === 0 && !held});
+  }, [setOptions, depth, held]);
   return null;
 }
 

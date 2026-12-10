@@ -77,6 +77,7 @@ import * as GatenWaniKani from "../../native/GatenWaniKani";
 import * as store from "../search/searchStore";
 import * as bridge from "../../native/GatenLookupSheet";
 import {NoMatchesArt, NoTextArt} from "./LookupEmptyArtwork";
+import {sheetCounting} from "./lookupCounting";
 
 /** A page over the entry, walked down by Back before the lookup itself closes. */
 type ReferenceTarget =
@@ -105,6 +106,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     source: "",
     words: [],
     selected: 0,
+    touched: -1,
     query: "",
     emptyKind: null,
   });
@@ -116,6 +118,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   // How the searched entry was reached: a search result counts as a lookup, a word reopened from the
   // recently-looked-up list does not.
   const [searchedOrigin, setSearchedOrigin] = useState<"search" | "recent">("search");
+  // Counts the reader's own tab picks since native last published; zero means the shown tab is the
+  // one native opened on, which is only a lookup when it is the word the finger landed on.
+  const [pickSerial, setPickSerial] = useState(0);
   const [references, setReferences] = useState<ReferenceTarget[]>([]);
   const [wanikaniConfigured, setWanikaniConfigured] = useState(false);
   const input = useRef<TextInput>(null);
@@ -177,6 +182,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       const parsed = bridge.parseState(raw);
       if (!belongs(parsed)) return;
       setState(parsed);
+      setPickSerial(0);
       setSearchOpen(false);
       setSearchedEntry(null);
       setSearchedQuery(null);
@@ -216,29 +222,45 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     return selectedWord?.entries[0] ?? null;
   }, [searchedEntry, selectedWord]);
 
-  // The entry's session, run on the surface that shows it: remember the lookup and refresh Anki's
-  // duplicate state. This is the same work the Home word detail does on focus, without needing a
+  // The entry's session, run on the surface that shows it: refresh Anki's duplicate state and the
+  // kanji reference. This is the same work the Home word detail does on focus, without needing a
   // navigator in the overlay.
-  const recordedEntryId = useRef<number | null>(null);
-  const countedEntryId = useRef<number | null>(null);
+  useEffect(() => {
+    if (displayedEntry == null) return;
+    void GatenWaniKani.isConfigured().then(setWanikaniConfigured);
+    void anki.prepareExport(displayedEntry);
+  }, [displayedEntry]);
+
+  // The words this sheet already put in the recent list and the tally. A word counts once per
+  // lookup however often the reader flips back to its tab, and a republished state (the sheet
+  // exiting on Select again) never counts the first tab again.
+  const rememberedIds = useRef(new Set<number>());
+  const countedIds = useRef(new Set<number>());
   // How often the shown word was looked up in 30 days, read after this showing is counted.
   const [lookupCount, setLookupCount] = useState<{entryId: number; count: number} | null>(null);
   useEffect(() => {
     if (displayedEntry == null) return;
     let cancelled = false;
-    void GatenWaniKani.isConfigured().then(setWanikaniConfigured);
-    if (recordedEntryId.current !== displayedEntry.id) {
-      recordedEntryId.current = displayedEntry.id;
-      void GatenDict.rememberLookup(displayedEntry).catch((error: unknown) => {
-        recordedEntryId.current = null;
+    const entry = displayedEntry;
+    // Only the word the reader opened counts: the one the finger landed on, a tab they picked, a
+    // search result they picked. The other words in the tapped line are only shown as tabs.
+    const counting =
+      state.mode === "hidden"
+        ? {tally: null, remember: false}
+        : sheetCounting({
+            searchedOrigin: searchedEntry == null ? null : searchedOrigin,
+            picked: pickSerial > 0,
+            selected: state.selected,
+            touched: state.touched,
+            wordCount: state.words.length,
+          });
+    if (counting.remember && !rememberedIds.current.has(entry.id)) {
+      rememberedIds.current.add(entry.id);
+      void GatenDict.rememberLookup(entry).catch((error: unknown) => {
+        rememberedIds.current.delete(entry.id);
         console.warn("Could not save the recent word lookup", error);
       });
     }
-    // The word the sheet found on screen is a lookup, and so is one picked from the sheet's search
-    // results; one reopened from the recent list is not.
-    const source: GatenDict.LookupSource | null =
-      searchedEntry == null ? "sheet" : searchedOrigin === "search" ? "search" : null;
-    const entry = displayedEntry;
     const readCount = () => {
       void GatenDict.lookupCount(entry.id)
         .then((count) => {
@@ -246,22 +268,21 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         })
         .catch((error: unknown) => console.warn("Could not read the lookup count", error));
     };
-    if (source != null && countedEntryId.current !== entry.id) {
-      countedEntryId.current = entry.id;
-      void GatenDict.recordLookup(entry, source)
+    if (counting.tally != null && !countedIds.current.has(entry.id)) {
+      countedIds.current.add(entry.id);
+      void GatenDict.recordLookup(entry, counting.tally)
         .catch((error: unknown) => {
-          countedEntryId.current = null;
+          countedIds.current.delete(entry.id);
           console.warn("Could not count the word lookup", error);
         })
         .finally(readCount);
     } else {
       readCount();
     }
-    void anki.prepareExport(displayedEntry);
     return () => {
       cancelled = true;
     };
-  }, [displayedEntry]);
+  }, [displayedEntry, pickSerial, state.mode]);
 
   const searchState = useSyncExternalStore(lookupSearch.subscribe, lookupSearch.getState);
   const searchRowsData = useMemo(
@@ -437,6 +458,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
               onSelectWord={(index) => {
                 setSearchedEntry(null);
                 setState((s) => ({...s, selected: index}));
+                setPickSerial((serial) => serial + 1);
               }}
               onOpenKanji={(character) => setReferences((s) => [...s, {kind: "kanji", character}])}
               onSearch={() => setSearchOpen(true)}

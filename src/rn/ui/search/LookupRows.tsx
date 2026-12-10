@@ -25,21 +25,36 @@ import {spacing, typeScale} from "../tokens";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
 import {lookupCountLabel, lookupCountText} from "./frequentLookups";
 
+/** One more thing a row can do, which a screen reader reaches by name from the row's actions. */
+export interface LookupRowAction {
+  label: string;
+  run: () => void;
+}
+
 /**
  * One looked-up word: headword over reading, a short gloss, and an optional trailing slot (Home puts
- * the count and the add button there). The row body opens the word; the trailing slot is outside the
- * body's press so its own buttons keep their own targets.
+ * the count there). The row body opens the word; the trailing slot is outside the body's press so any
+ * buttons in it keep their own targets.
  */
 export function LookupWordRow({
   hit,
   last,
   onPress,
   trailing,
+  actions,
+  onLongPress,
 }: {
   hit: SearchResult;
   last: boolean;
   onPress: () => void;
   trailing?: ReactNode;
+  /**
+   * What the row's trailing buttons do, again as the row's own accessibility actions, so a screen
+   * reader reaches them from the row as well as from each button.
+   */
+  actions?: readonly LookupRowAction[];
+  /** A shortcut for one of [actions]; never the only way to it. */
+  onLongPress?: () => void;
 }) {
   const {colors} = useTheme();
   const {fontScale} = useWindowDimensions();
@@ -67,6 +82,17 @@ export function LookupWordRow({
       accessibilityRole="button"
       accessibilityLabel={`Open ${headword}${reading ? `, ${reading}` : ""}${gloss ? `, ${gloss}` : ""}`}
       onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityActions={
+        actions?.length ? actions.map((action) => ({name: action.label, label: action.label})) : undefined
+      }
+      onAccessibilityAction={
+        actions?.length
+          ? (event) => {
+              actions.find((action) => action.label === event.nativeEvent.actionName)?.run();
+            }
+          : undefined
+      }
       style={[
         styles.row,
         stacked && styles.rowStacked,

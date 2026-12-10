@@ -47,7 +47,13 @@ import {
 } from "./search/searchParts";
 import {PressableScale} from "./PressableScale";
 import * as store from "./search/searchStore";
-import type {SearchResult} from "../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../native/GatenDict";
+import {
+  addedFrequentMessage,
+  hiddenFrequentMessage,
+  undoAddFailedMessage,
+} from "./search/frequentLookups";
+import {Snackbar} from "./Snackbar";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./search/SearchScreen";
 import {
   openSettingsPage,
@@ -55,7 +61,7 @@ import {
   type RootTabParamList,
   type WordOrigin,
 } from "./navigation";
-import {useHomeDashboard} from "./home/useHomeDashboard";
+import {useHomeDashboard, type FrequentNotice} from "./home/useHomeDashboard";
 import {reviewStore} from "./review/review-store";
 
 type HomeScreenProps = Partial<
@@ -413,6 +419,13 @@ export function HomeScreen({
       {/* Only while Home is the screen on show: the same gate that keeps it off a pushed page's
           dialogs keeps it off another tab, so it can never stack on a dialog the reader raised. */}
       {focused && <SupportPrompt />}
+      {focused && !searchMode && home.frequentNotice != null ? (
+        <FrequentSnackbar
+          notice={home.frequentNotice}
+          onUndo={home.undoFrequentNotice}
+          onDismiss={home.dismissFrequentNotice}
+        />
+      ) : null}
     </View>
   );
 }
@@ -458,3 +471,34 @@ const styles = StyleSheet.create({
 
 /** Search mode uses the same short, emphasized transition in both directions. */
 const SEARCH_TRANSITION_MS = 220;
+
+/**
+ * The snackbar over "Looked up often": what a row's swipe just did, with Undo, or why an Undo
+ * could not take the note back out of Anki. A new notice replays the entrance.
+ */
+function FrequentSnackbar({
+  notice,
+  onUndo,
+  onDismiss,
+}: {
+  notice: FrequentNotice;
+  onUndo: () => void;
+  onDismiss: () => void;
+}) {
+  const headword = displayHeadword(notice.row.entry);
+  const message =
+    notice.kind === "removed"
+      ? hiddenFrequentMessage(headword)
+      : notice.kind === "added"
+        ? addedFrequentMessage(headword)
+        : undoAddFailedMessage(headword, notice.message);
+  return (
+    <Snackbar
+      animationKey={`${notice.kind}-${notice.row.entry.id}`}
+      message={message}
+      action={notice.kind === "undoFailed" ? undefined : "Undo"}
+      onAction={onUndo}
+      onDismiss={onDismiss}
+    />
+  );
+}

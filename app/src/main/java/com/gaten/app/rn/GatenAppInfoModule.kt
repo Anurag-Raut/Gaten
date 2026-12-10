@@ -178,6 +178,22 @@ class GatenAppInfoModule(
         promise.resolve(null)
     }
 
+    @ReactMethod
+    fun getFrequentSwipeTips(promise: Promise) {
+        val prefs = prefs(reactApplicationContext)
+        promise.resolve(
+            Arguments.createMap().apply {
+                putBoolean("swiped", prefs.getBoolean(KEY_FREQUENT_SWIPED, false))
+            }
+        )
+    }
+
+    @ReactMethod
+    fun markFrequentSwipeUsed(promise: Promise) {
+        prefs(reactApplicationContext).edit().putBoolean(KEY_FREQUENT_SWIPED, true).apply()
+        promise.resolve(null)
+    }
+
     override fun invalidate() {
         scope.cancel()
     }
@@ -240,9 +256,10 @@ class GatenAppInfoModule(
         private const val ASSET_PATH = "db/jmdict.sqlite"
         private const val DB_FILE_NAME = "jmdict.sqlite"
 
-        /** The app's shared settings file, and the one key this module stores. */
+        /** The app's shared settings file, and the keys this module stores in it. */
         private const val PREFS_NAME = "gaten_settings"
         private const val KEY_ONBOARDING_STEP = "onboarding_step"
+        private const val KEY_FREQUENT_SWIPED = "frequent_swipe_used"
 
         /** The bytes of the SQLite header the schema version sits behind. */
         private const val HEADER_SIZE = 64

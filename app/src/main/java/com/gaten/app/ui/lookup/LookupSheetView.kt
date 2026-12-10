@@ -84,7 +84,8 @@ internal fun LookupSheetView(
                     sessionId = sessionId,
                     mode = if (phaseVisible) LookupSheetHost.MODE_SHEET else LookupSheetHost.MODE_HIDDEN,
                     source = result?.ocrText.orEmpty(),
-                    words = result?.words.orEmpty()
+                    words = result?.words.orEmpty(),
+                    touched = result?.touchedIndex
                 ),
                 actions
             )
@@ -111,6 +112,7 @@ internal fun LookupSheetView(
             },
             source = result?.ocrText.orEmpty(),
             words = words,
+            touched = result?.touchedIndex,
             emptyKind = if (empty) {
                 if (result?.ocrText.isNullOrBlank()) {
                     LookupSheetHost.EMPTY_NO_TEXT

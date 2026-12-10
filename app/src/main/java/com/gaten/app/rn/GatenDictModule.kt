@@ -237,6 +237,41 @@ class GatenDictModule(
         }
     }
 
+    /**
+     * Hides the word [entryId] from Home's "Looked up often" for good. It is still counted — only the
+     * frequent list leaves it out.
+     */
+    @ReactMethod
+    fun hideFromFrequent(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.hideFromFrequent(reactApplicationContext, entryId.toInt())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                promise.reject(CODE_HISTORY_INPUT, e.message, e)
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not hide the word", e)
+            }
+        }
+    }
+
+    /** Shows the word [entryId] in "Looked up often" again: the undo of [hideFromFrequent]. */
+    @ReactMethod
+    fun unhideFromFrequent(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.unhideFromFrequent(reactApplicationContext, entryId.toInt())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not show the word again", e)
+            }
+        }
+    }
+
     /** How many times the word [entryId] was looked up in the last 30 days. */
     @ReactMethod
     fun lookupCount(entryId: Double, promise: Promise) {

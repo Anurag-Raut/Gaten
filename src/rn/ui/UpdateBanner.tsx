@@ -5,25 +5,13 @@
  */
 
 /**
- * The in-app update snackbar: one line, one action and a close button, floating just above the bottom
- * bar and wearing the bar's own surface. It blocks nothing, and it is only drawn on a tab's root so
- * it never lies over a review's answer buttons or another pushed page's controls.
+ * The in-app update snackbar: the shared [Snackbar] with the update's one action. It is only drawn on
+ * a tab's root so it never lies over a review's answer buttons or another pushed page's controls.
  */
 import React, {useEffect, useState} from "react";
-import {AppState, StyleSheet, Text, View} from "react-native";
-import Animated, {FadeInDown, FadeOutDown} from "react-native-reanimated";
-import {useSafeAreaInsets} from "react-native-safe-area-context";
+import {AppState} from "react-native";
 import * as UpdateBridge from "../native/GatenUpdate";
-import {Button, IconButton} from "./components";
-import {useTheme} from "./theme";
-import {
-  BOTTOM_BAR_HEIGHT,
-  CONTENT_COLUMN,
-  FLOATING_BAR_ELEVATION,
-  shape,
-  spacing,
-  typeScale,
-} from "./tokens";
+import {Snackbar} from "./Snackbar";
 
 const COPY: Record<UpdateBridge.UpdatePrompt, {message: string; action: string}> = {
   available: {message: "New version available", action: "Update"},
@@ -65,46 +53,18 @@ function useUpdatePrompt(): UpdateBridge.UpdatePrompt | null {
 }
 
 export function UpdateBanner({visible}: {visible: boolean}) {
-  const {colors} = useTheme();
-  const insets = useSafeAreaInsets();
   const prompt = useUpdatePrompt();
   if (!visible || prompt === null) {
     return null;
   }
   const {message, action} = COPY[prompt];
   return (
-    <View
-      pointerEvents="box-none"
-      style={[styles.dock, {bottom: insets.bottom + BOTTOM_BAR_HEIGHT + spacing.s}]}
-    >
-      <Animated.View
-        key={prompt}
-        entering={FadeInDown.duration(220)}
-        exiting={FadeOutDown.duration(160)}
-        accessibilityLiveRegion="polite"
-        style={[styles.bar, {backgroundColor: colors.bottom, borderColor: colors.outlineVariant}]}
-      >
-        <Text style={[typeScale.titleSmall, styles.message, {color: colors.onSurface}]}>{message}</Text>
-        <Button label={action} variant="text" onPress={UpdateBridge.accept} />
-        <IconButton name="close" size={20} accessibilityLabel="Dismiss" onPress={UpdateBridge.dismiss} />
-      </Animated.View>
-    </View>
+    <Snackbar
+      animationKey={prompt}
+      message={message}
+      action={action}
+      onAction={UpdateBridge.accept}
+      onDismiss={UpdateBridge.dismiss}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  dock: {position: "absolute", left: 0, right: 0, paddingHorizontal: spacing.contentInset},
-  bar: {
-    ...CONTENT_COLUMN,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs,
-    paddingStart: spacing.l,
-    paddingEnd: spacing.xs,
-    paddingVertical: spacing.xs,
-    borderRadius: shape.medium,
-    borderWidth: StyleSheet.hairlineWidth,
-    elevation: FLOATING_BAR_ELEVATION,
-  },
-  message: {flex: 1},
-});

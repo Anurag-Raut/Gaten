@@ -1,7 +1,7 @@
 /**
  * The small facts about the app the settings pages put on screen: the version, the dictionary's
- * schema version, whether lookup mode is on, the support popup's own state, and how far the
- * first-run setup flow has got.
+ * schema version, whether lookup mode is on, the support popup's own state, how far the first-run
+ * setup flow has got, and what Home's "Looked up often" has taught about its swipes.
  */
 import { NativeModules } from "react-native";
 
@@ -15,6 +15,12 @@ interface GatenAppInfoNative {
   dismissSupportPrompt(permanent: boolean): Promise<void>;
   getOnboardingStep(): Promise<number>;
   setOnboardingStep(step: number): Promise<void>;
+  getFrequentSwipeTips?(): Promise<FrequentSwipeTips>;
+  markFrequentSwipeUsed?(): Promise<void>;
+}
+
+export interface FrequentSwipeTips {
+  swiped: boolean;
 }
 
 /** Non-PII app and device details formatted into user-initiated bug reports. */
@@ -115,4 +121,15 @@ export function getOnboardingStep(): Promise<number> {
  */
 export function setOnboardingStep(step: number): Promise<void> {
   return GatenAppInfo.setOnboardingStep(step);
+}
+
+export function getFrequentSwipeTips(): Promise<FrequentSwipeTips> {
+  const fn = nativeAppInfo?.getFrequentSwipeTips;
+  if (typeof fn !== "function") return Promise.resolve({swiped: true});
+  return fn.call(nativeAppInfo);
+}
+
+export function markFrequentSwipeUsed(): Promise<void> {
+  const fn = nativeAppInfo?.markFrequentSwipeUsed;
+  return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve();
 }

@@ -11,6 +11,7 @@ import com.gaten.app.dict.typedDictionaryOf
 import com.gaten.app.ocr.Box
 import com.gaten.app.ocr.LineSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,6 +45,29 @@ class TapLookupResultTest {
         val result = tapLookupResult(line, line.text, 180, 130, dictionaryOf("猫", "犬"))
         assertEquals(listOf("猫", "犬"), result.words.map { it.surface })
         assertEquals(4, result.words.first().start)
+    }
+
+    @Test
+    fun aTapOnAWordMarksItAsTheTouchedWord() {
+        val line = screenLine("猫と犬", top = 100)
+        // 犬 spans x 80..120; the finger is on it.
+        val result = tapLookupResult(line, line.text, 100, 130, dictionaryOf("猫", "犬"))
+        assertEquals("犬", result.words.first().surface)
+        assertEquals(0, result.touchedIndex)
+    }
+
+    @Test
+    fun aTapBetweenWordsTouchesNoWordEvenThoughOneRanksFirst() {
+        val line = screenLine("猫と犬", top = 100)
+        // The finger is on と (x 40..80), which the dictionary does not know: 猫 only ranks nearest.
+        val result = tapLookupResult(line, line.text, 60, 130, dictionaryOf("猫", "犬"))
+        assertEquals(listOf("猫", "犬"), result.words.map { it.surface })
+        assertNull(result.touchedIndex)
+    }
+
+    @Test
+    fun aLassoReadingNamesNoTouchedWord() {
+        assertNull(readingLookupResult("猫と犬", dictionaryOf("猫", "犬")).touchedIndex)
     }
 
     @Test

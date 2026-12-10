@@ -56,6 +56,8 @@ interface GatenDictNative {
   rememberSearch(query: string): Promise<void>;
   recordLookup(entry: SearchResult, source: LookupSource): Promise<void>;
   frequentLookups(limit: number): Promise<FrequentLookup[]>;
+  hideFromFrequent(entryId: number): Promise<void>;
+  unhideFromFrequent(entryId: number): Promise<void>;
   lookupCount(entryId: number): Promise<number>;
 }
 
@@ -124,6 +126,16 @@ export function recordLookup(entry: SearchResult, source: LookupSource): Promise
 /** Words looked up at least twice in the last 30 days, most often first, then most recent. */
 export function frequentLookups(limit: number): Promise<FrequentLookup[]> {
   return GatenDict.frequentLookups(limit);
+}
+
+/** Hides the word from Home's "Looked up often" for good; its lookups are still counted. */
+export function hideFromFrequent(entryId: number): Promise<void> {
+  return GatenDict.hideFromFrequent(entryId);
+}
+
+/** Shows a hidden word in "Looked up often" again: the undo of `hideFromFrequent`. */
+export function unhideFromFrequent(entryId: number): Promise<void> {
+  return GatenDict.unhideFromFrequent(entryId);
 }
 
 /** How many times the word was looked up in the last 30 days. */

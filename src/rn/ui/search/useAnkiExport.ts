@@ -19,6 +19,7 @@ import * as GatenAnki from "../../native/GatenAnki";
 import type {AnkiPreferencesResult, AnkiStatus, RemovalPlan} from "../../native/GatenAnki";
 import * as GatenHaptics from "../../native/GatenHaptics";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import {notesAddedSince} from "./frequentLookups";
 
 /** How long the "Added ✓" cue stays on the button after a note was written. */
 export const CELEBRATION_MS = 1600;
@@ -76,6 +77,7 @@ export interface AnkiExport extends AnkiExportState {
   requestRemoval: (entry: ExportEntry) => Promise<void>;
   confirmRemoval: (entry: ExportEntry) => Promise<void>;
   cancelRemoval: (entryId: number) => void;
+  undoAdd: (entry: ExportEntry, since: number) => Promise<UndoAddResult>;
   refreshAnkiStatus: () => Promise<void>;
 }
 
@@ -367,6 +369,49 @@ export async function confirmRemoval(entry: ExportEntry): Promise<void> {
   });
 }
 
+/** How an Undo of an add ended: [error] says why the note is still in Anki. */
+export interface UndoAddResult {
+  removed: boolean;
+  error?: string;
+}
+
+/**
+ * Takes back an add the reader just made (Home's "Added … Undo"): deletes the word's notes, but only
+ * when every one of them was created at or after [since] — the moment the add began — so a note the
+ * reader already had is never touched. Runs under the same guards as a removal, so it waits behind
+ * nothing and nothing runs beside it: an entry with a write under way, or that is not done, is left
+ * alone.
+ */
+export async function undoAdd(entry: ExportEntry, since: number): Promise<UndoAddResult> {
+  const current = rawExportState(entry.id);
+  if (isWriting(current)) {
+    return {removed: false, error: "Anki is still busy with this word."};
+  }
+  if (current.kind !== "done" || current.outcome !== "added") {
+    return {removed: false};
+  }
+  let result: UndoAddResult = {removed: false};
+  await runRemoval(entry.id, "added", async () => {
+    const card = buildAnkiCard(entry);
+    const plan = await GatenAnki.removalPlan(card);
+    const noteIds = notesAddedSince(plan.notes, since);
+    if (noteIds == null) {
+      result = {removed: false, error: "It was already in Anki before this add."};
+      return {kind: "done", outcome: "added"};
+    }
+    if (noteIds.length > 0) {
+      await GatenAnki.removeNotes(card, noteIds);
+    }
+    result = {removed: noteIds.length > 0};
+    return {kind: "idle"};
+  });
+  const after = rawExportState(entry.id);
+  if (after.kind === "done" && after.removeError) {
+    result = {removed: false, error: after.removeError};
+  }
+  return result;
+}
+
 /** Closes the confirmation; nothing was deleted. */
 export function cancelRemoval(entryId: number): void {
   const progress = state.exports[entryId];
@@ -413,6 +458,7 @@ export function useAnkiExport(): AnkiExport {
     requestRemoval,
     confirmRemoval,
     cancelRemoval,
+    undoAdd,
     refreshAnkiStatus,
   };
 }
