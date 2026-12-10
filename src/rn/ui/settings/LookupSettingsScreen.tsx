@@ -52,7 +52,7 @@ const HELP_PARAGRAPHS = [
   "Drag the floating button to move it, or drop it on the X at the bottom of the screen to remove it. Switch Floating button back on here to bring it back. The button appears while lookup mode is on.",
   "The Quick Settings tile can be switched off here and removed in Android's Quick Settings editor.",
   "Map a key to the broadcast action shown in Key Mapper.",
-  "Notification access lets Gaten control media sessions. Without it, some players may ignore media keys. Gaten resumes playback after a normal lookup dismissal; media stays paused after an interruption.",
+  "Gaten pauses what's playing while you look a word up, then resumes it. Notification access lets it see whether a video is playing or paused, so a paused video stays paused. Gaten doesn't read your notifications. Without access, a video you just paused may start playing when the lookup closes. Media stays paused after an interruption.",
   "Japanese recognition and dictionary lookup run on this device. Standard recognition is included with Gaten, so lookups work offline out of the box. Google ML Kit locates text for selection; its readings are not used as lookup answers. A selection the Enhanced engine cannot read falls back to Standard.",
   "WaniKani is an optional online reference. Its content is not included in Anki exports.",
   "With Anki access, Add to Anki writes a card. Grant access in Anki cards, where card layout and deck settings live.",
@@ -281,10 +281,10 @@ export function LookupSettingsScreen({onClose}: {onClose: () => void}) {
         <SettingsTile>
           <SettingsRow
             icon="pause_circle"
-            title="Improve media pause"
+            title="Pause videos correctly"
             summary={notificationAccess
-              ? "Uses media sessions to pause and resume playback."
-              : "Without notification access, some players may keep playing."}
+              ? "A paused video stays paused after a lookup."
+              : "Allow notification access so a paused video stays paused."}
             value={notificationAccess ? "Allowed" : "Not allowed"}
             onPress={() => {
               void GatenPlatform.openNotificationListenerSettings().then((opened) => {
