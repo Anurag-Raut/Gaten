@@ -310,3 +310,106 @@ test('a correction typed while a reading is judged is not mistaken for the retry
   assert.equal(session(store).incorrectReading, 1, 'the correction was judged once');
   assert.equal(asked.length, 2, 'the held reading was judged once and the correction once');
 });
+
+const {reviewCue, answerShake} = loadTypeScript('src/rn/ui/review/wanikani-cue.ts', (name) => {
+  throw new Error(`Unexpected import: ${String(name)}`);
+});
+
+/**
+ * The review screen's own cue loop over the real store: `useJudgedAnswer` compares each state it
+ * renders with the last one, and the field shakes on a key it has not shaken for. A render is taken
+ * only after the store settles, as React batches the store's synchronous updates into one.
+ */
+function watchCues(store) {
+  let previous = session(store);
+  let key = null;
+  let shaken = null;
+  const cues = [];
+  return {
+    cues,
+    render() {
+      const next = session(store);
+      const judged = reviewCue(previous, next);
+      previous = next;
+      if (judged != null) key = judged.tone === 'wrong' ? judged.key : null;
+      const shook = answerShake(shaken, key);
+      shaken = key;
+      if (judged != null) cues.push({tone: judged.tone, key: judged.key, shook});
+      return judged == null ? null : {tone: judged.tone, shook};
+    },
+  };
+}
+
+test('every judged answer on a retried review prompt cues, an edited one included', async () => {
+  const store = await openReviews({reviewQueue: async () => ({status: 'available', items: [radical(1)]})});
+  const screen = watchCues(store);
+  assert.equal(screen.render(), null, 'the prompt the screen mounts on is silent');
+
+  // The first wrong answer: a shake and the wrong haptic.
+  store.wkEntry('wrong');
+  assert.equal(screen.render(), null, 'a keystroke is silent');
+  store.wkCheck();
+  await until(() => session(store).phase === 'reviewed', 'wrong stop');
+  assert.deepEqual(screen.render(), {tone: 'wrong', shook: true});
+  assert.equal(screen.render(), null, 'the render after it is silent');
+
+  // Edited without clearing and still wrong: Enter judges it straight from the stop, and the screen
+  // never sees the prompt reopen — it still shakes and buzzes, on a key of its own.
+  store.wkEntry('wron');
+  assert.equal(screen.render(), null, 'editing the wrong answer is silent');
+  store.wkEntry('wrog');
+  store.wkContinue();
+  await until(() => session(store).incorrectMeaning === 2, 'edited wrong answer judged');
+  assert.equal(session(store).phase, 'reviewed');
+  assert.deepEqual(screen.render(), {tone: 'wrong', shook: true});
+
+  // The unchanged answer plus Enter clears the field for the retry: no verdict, so no cue.
+  store.wkContinue();
+  assert.equal(session(store).phase, 'answering');
+  assert.equal(screen.render(), null, 'Continue is silent');
+
+  // Cleared and retyped, still wrong: shakes again.
+  store.wkEntry('wrong');
+  assert.equal(screen.render(), null);
+  store.wkCheck();
+  await until(() => session(store).incorrectMeaning === 3, 'retyped wrong answer judged');
+  assert.deepEqual(screen.render(), {tone: 'wrong', shook: true});
+
+  // Edited into the right answer straight from the stop: the right-answer cue, and no shake.
+  store.wkEntry('mountain');
+  store.wkContinue();
+  await until(() => session(store).phase === 'correct', 'edited right answer judged');
+  assert.deepEqual(screen.render(), {tone: 'right', shook: false});
+  assert.equal(screen.render(), null);
+
+  const wrongKeys = screen.cues.filter((cue) => cue.tone === 'wrong').map((cue) => cue.key);
+  assert.equal(wrongKeys.length, 3);
+  assert.equal(new Set(wrongKeys).size, 3, 'each wrong answer has its own shake key');
+
+  // A screen mounting straight onto the judged prompt stays silent.
+  assert.equal(watchCues(store).render(), null);
+});
+
+test('an edited reading judged still wrong after its await cues again, too', async () => {
+  const store = await openReviewsWithLead(
+    {reviewQueue: async () => ({status: 'available', items: [item(1)]})},
+    () => 0.1
+  );
+  assert.equal(session(store).part, 'reading');
+  const screen = watchCues(store);
+
+  store.wkEntry('かわ');
+  store.wkCheck();
+  await until(() => session(store).phase === 'reviewed', 'wrong reading stop');
+  assert.deepEqual(screen.render(), {tone: 'wrong', shook: true});
+
+  store.wkEntry('かま');
+  store.wkContinue();
+  await until(() => session(store).incorrectReading === 2, 'edited reading judged');
+  assert.deepEqual(screen.render(), {tone: 'wrong', shook: true});
+
+  store.wkEntry('やま');
+  store.wkContinue();
+  await until(() => session(store).phase === 'correct', 'edited reading judged right');
+  assert.deepEqual(screen.render(), {tone: 'right', shook: false});
+});
