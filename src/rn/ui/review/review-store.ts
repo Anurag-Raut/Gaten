@@ -222,8 +222,10 @@ export interface WaniKaniLessonSession {
 /** How fresh the hub's numbers are, so the page can say what it is showing. */
 export type WaniKaniSync = "fresh" | "offline" | "failed";
 
-/** The queues the hub shows, from one `GET /summary` snapshot. */
+/** The queues the hub shows, and the reader's level, from one stats snapshot. */
 export interface WaniKaniSummary {
+  /** The WaniKani level the reader is on. */
+  level: number;
   dueNow: number;
   lessonsNow: number;
   /** When the next reviews come up, or null when WaniKani has none scheduled. */
@@ -1463,6 +1465,7 @@ class ReviewStore {
         const forecast = snapshot.forecast;
         this.set({step: this.hubStep({
           summary: {
+            level: snapshot.level,
             dueNow: snapshot.dueNow,
             lessonsNow: snapshot.lessonsNow,
             nextReviewAt: snapshot.nextReviewAt,
