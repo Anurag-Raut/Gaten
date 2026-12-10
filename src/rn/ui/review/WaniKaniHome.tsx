@@ -9,7 +9,8 @@
  * of it is waiting, and — once it is clear — the success check in the reader's accent. A tap anywhere
  * on a row is the whole action: it opens the review or lesson flow, retries the read that failed, or
  * takes the reader to the connection screen. The header's own Refresh control is the one button the
- * page carries; there is no summary line and no count the hub did not confirm.
+ * page carries; there is no summary line and no count the hub did not confirm. The reader's level
+ * sits quietly across from the page's heading once a snapshot has named it, and is absent until then.
  *
  * Today's two confirmed figures stand above the rows under Today's progress: each count, with its
  * own reason when it cannot be read, over one segmented bar that breaks the day's completed work
@@ -41,7 +42,7 @@ import {
 } from "../analytics/ink";
 import type {WaniKaniHubState} from "./review-store";
 import type {WaniKaniLearningPreferences} from "../../native/GatenWaniKani";
-import {deriveWaniKaniHub, type HubModuleModel} from "./wanikani-hub-model";
+import {deriveWaniKaniHub, hubLevelLabel, type HubModuleModel} from "./wanikani-hub-model";
 import {BusySpinner, SectionCaption, StudyRow, SuccessCheck} from "./review-ui";
 import {ProviderSetupHelp} from "./provider-setup-help";
 
@@ -192,6 +193,7 @@ export function WaniKaniHome({
   const stacked = width < 340 || fontScale >= 1.5;
   const [reviews, lessons] = deriveWaniKaniHub(hub);
   const allClear = reviews.complete && lessons.complete;
+  const level = hubLevelLabel(hub);
   const [todayHelpOpen, setTodayHelpOpen] = useState(false);
   // The one row action the reader is waiting on. Every row disables while it is in flight, and the
   // row it belongs to shows the spinner and what is happening instead of its standing words.
@@ -375,9 +377,14 @@ export function WaniKaniHome({
         ]}
       >
         <View style={styles.content}>
-          <Text accessibilityRole="header" style={[typeScale.headlineSmall, {color: colors.onSurface}]}>
-            Your study
-          </Text>
+          <View style={styles.titleRow}>
+            <Text accessibilityRole="header" style={[typeScale.headlineSmall, {color: colors.onSurface}]}>
+              Your study
+            </Text>
+            {level != null && (
+              <Text style={[typeScale.labelMedium, {color: colors.onSurfaceVariant}]}>{level}</Text>
+            )}
+          </View>
           <Text style={[styles.subtitle, {color: colors.onSurfaceVariant}]}>
             {allClear ? "Everything available is clear for now." : "Choose what to work on next."}
           </Text>
@@ -525,6 +532,15 @@ const styles = StyleSheet.create({
   // Refresh keeps the 48 dp ring every bar control answers to, drawn bare — no chip, fill, or
   // outline — so it reads exactly like the help beside it.
   refreshTarget: {width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center"},
+  // The level shares the heading's baseline, so its arrival moves nothing below; where large type
+  // leaves no room beside the heading it wraps under it.
+  titleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    columnGap: spacing.m,
+  },
   subtitle: {...typeScale.bodySmall, marginTop: spacing.s},
   updating: {marginTop: 4},
   // The background re-read: a small quiet chip, a spinner beside its own words.
