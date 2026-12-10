@@ -376,8 +376,9 @@ springs back. Without AnkiDroid the list is unfiltered and a right swipe does no
 removes. Long-press is a shortcut for removing, and both actions are also the row's accessibility
 actions, so neither needs a swipe.
 
-The swipes are taught twice. A muted `bodySmall` line in `onSurfaceVariant` under the list, **Swipe
-right to add to Anki · left to remove**, shows until the reader completes a first swipe, then is
+The swipes are taught twice. A muted `bodySmall` line in `onSurfaceVariant` under the heading, above
+the rows so the floating tab bar does not cover it before the page is scrolled, **Swipe right to add
+to Anki · left to remove**, shows until the reader completes a first swipe, then is
 gone for good; without AnkiDroid it reads **Swipe left to remove**. The first time the list shows
 with a row, the first row peeks once — a little right, then left, showing both panels, then home —
 unless the system asks for reduced motion. Both are stored flags. One snackbar at a time: a new one

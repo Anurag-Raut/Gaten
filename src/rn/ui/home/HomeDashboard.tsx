@@ -492,7 +492,7 @@ function ServiceCard({
  * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
  * worth a card. Each row opens the word and shows how often it was looked up in 30 days. A swipe right
  * adds it to the configured deck, the way Word details does (only when AnkiDroid is connected); a swipe
- * left takes it off this list; either way the row then leaves the list. A muted line under the list
+ * left takes it off this list; either way the row then leaves the list. A muted line under the heading
  * says so until the reader's first swipe, and the first row peeks both panels once.
  */
 function FrequentLookups({
@@ -517,6 +517,12 @@ function FrequentLookups({
           Looked up often
         </Text>
       </View>
+      {/* Above the rows: under them it sat behind the floating tab bar until the page was scrolled. */}
+      {teach.hint ? (
+        <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
+          {frequentSwipeHint(frequentAnkiReady)}
+        </Text>
+      ) : null}
       {frequentLookups.length > 0 ? (
         <View style={styles.recentList}>
           {frequentLookups.map((row, index) => (
@@ -533,11 +539,6 @@ function FrequentLookups({
               onRemove={() => home.hideFrequent(row)}
             />
           ))}
-          {teach.hint ? (
-            <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
-              {frequentSwipeHint(frequentAnkiReady)}
-            </Text>
-          ) : null}
         </View>
       ) : frequentLookupsStatus === "loading" ? (
         <View accessible accessibilityLabel="Loading words looked up often" style={styles.noRecentLookups}>
@@ -763,5 +764,5 @@ const styles = StyleSheet.create({
   // The spinner stands where the count was, in the same lane.
   frequentBusy: {minWidth: 24, alignItems: "flex-end", justifyContent: "center", marginRight: spacing.m},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
-  frequentHint: {paddingHorizontal: spacing.m, paddingTop: spacing.s},
+  frequentHint: {marginTop: spacing.xs},
 });
