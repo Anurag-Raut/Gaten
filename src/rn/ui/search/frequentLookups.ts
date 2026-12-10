@@ -68,8 +68,13 @@ export const REMOVE_FREQUENT_LABEL = "Remove from this list";
 /** What a screen reader calls a right swipe on a "Looked up often" row. */
 export const ADD_FREQUENT_LABEL = "Add to Anki";
 
-/** The muted line under "Looked up often" until the reader completes a first swipe. */
-export const FREQUENT_SWIPE_HINT = "Swipe right to add to Anki · left to remove";
+/**
+ * The muted line under "Looked up often" until the reader completes a first swipe. Without AnkiDroid a
+ * right swipe does nothing, so the line only teaches the swipe that works.
+ */
+export function frequentSwipeHint(canAdd: boolean): string {
+  return canAdd ? "Swipe right to add to Anki · left to remove" : "Swipe left to remove";
+}
 
 /** The snackbar line after a word is taken off "Looked up often" with a left swipe. */
 export function hiddenFrequentMessage(headword: string): string {

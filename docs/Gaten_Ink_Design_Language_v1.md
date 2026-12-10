@@ -377,10 +377,11 @@ removes. Long-press is a shortcut for removing, and both actions are also the ro
 actions, so neither needs a swipe.
 
 The swipes are taught twice. A muted `bodySmall` line in `onSurfaceVariant` under the list, **Swipe
-right to add to Anki · left to remove**, shows until the reader completes a first swipe, then is gone
-for good. The first time the list shows with a row, the first row peeks once — a little right, then
-left, showing both panels, then home — unless the system asks for reduced motion. Both are stored
-flags. One snackbar at a time: a new one replaces the last, and what the last reported stands.
+right to add to Anki · left to remove**, shows until the reader completes a first swipe, then is
+gone for good; without AnkiDroid it reads **Swipe left to remove**. The first time the list shows
+with a row, the first row peeks once — a little right, then left, showing both panels, then home —
+unless the system asks for reduced motion. Both are stored flags. One snackbar at a time: a new one
+replaces the last, and what the last reported stands.
 
 The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
 up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five

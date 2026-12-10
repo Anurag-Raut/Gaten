@@ -171,7 +171,6 @@ test('the hint shows until the first swipe, and the peek plays once without redu
   // Nothing before the stored flags are read, and nothing on an empty list.
   assert.deepEqual(tips(null, 3, false), {hint: false, peek: false});
   assert.deepEqual(tips(fresh, 0, false), {hint: false, peek: false});
-  assert.equal(model.FREQUENT_SWIPE_HINT, 'Swipe right to add to Anki · left to remove');
 });
 
 test('a row leaves after a right swipe only when it put the word in Anki', () => {
@@ -186,4 +185,9 @@ test('Undo of an add deletes only notes created since the swipe', () => {
   assert.deepEqual(model.notesAddedSince([{noteId: 2000}, {noteId: 2500}], 2000), [2000, 2500]);
   assert.equal(model.notesAddedSince([{noteId: 1999}, {noteId: 2500}], 2000), null);
   assert.deepEqual(model.notesAddedSince([], 2000), []);
+});
+
+test('the hint only teaches the right swipe when it can add', () => {
+  assert.equal(model.frequentSwipeHint(true), 'Swipe right to add to Anki · left to remove');
+  assert.equal(model.frequentSwipeHint(false), 'Swipe left to remove');
 });

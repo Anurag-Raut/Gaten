@@ -252,6 +252,7 @@ export function FrequentSwipeRow({
               />
               <Text
                 numberOfLines={1}
+                ellipsizeMode="clip"
                 style={[typeScale.labelLarge, {color: inAnki ? colors.onPrimaryContainer : colors.onPrimary}]}
               >
                 {inAnki ? "In Anki" : "Anki"}
@@ -264,7 +265,11 @@ export function FrequentSwipeRow({
             style={[styles.panel, styles.rightPanel, {backgroundColor: colors.error}, rightPanelStyle]}
           >
             <View style={styles.panelContent}>
-              <Text numberOfLines={1} style={[typeScale.labelLarge, {color: colors.background}]}>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="clip"
+                style={[typeScale.labelLarge, {color: colors.background}]}
+              >
                 Remove
               </Text>
             </View>

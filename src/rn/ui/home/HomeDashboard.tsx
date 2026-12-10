@@ -21,9 +21,9 @@ import {displayHeadword, type FrequentLookup} from "../../native/GatenDict";
 import {LookupWordRow, type LookupRowAction} from "../search/LookupRows";
 import {
   ADD_FREQUENT_LABEL,
-  FREQUENT_SWIPE_HINT,
   REMOVE_FREQUENT_LABEL,
   frequentSwipeActions,
+  frequentSwipeHint,
   frequentSwipeTips,
 } from "../search/frequentLookups";
 import {useAnkiExport} from "../search/useAnkiExport";
@@ -535,7 +535,7 @@ function FrequentLookups({
           ))}
           {teach.hint ? (
             <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
-              {FREQUENT_SWIPE_HINT}
+              {frequentSwipeHint(frequentAnkiReady)}
             </Text>
           ) : null}
         </View>
