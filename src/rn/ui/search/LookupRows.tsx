@@ -30,16 +30,25 @@ import {lookupCountLabel, lookupCountText} from "./frequentLookups";
  * the count and the add button there). The row body opens the word; the trailing slot is outside the
  * body's press so its own buttons keep their own targets.
  */
+/** The custom accessibility action a row's [secondaryAction] is announced under. */
+const SECONDARY_ACTION = "secondary";
+
 export function LookupWordRow({
   hit,
   last,
   onPress,
   trailing,
+  secondaryAction,
 }: {
   hit: SearchResult;
   last: boolean;
   onPress: () => void;
   trailing?: ReactNode;
+  /**
+   * A second thing the row can do: a long press runs it, and a screen reader reaches it by name
+   * from the row's actions, so it never depends on the long press alone.
+   */
+  secondaryAction?: {label: string; run: () => void};
 }) {
   const {colors} = useTheme();
   const {fontScale} = useWindowDimensions();
@@ -67,6 +76,17 @@ export function LookupWordRow({
       accessibilityRole="button"
       accessibilityLabel={`Open ${headword}${reading ? `, ${reading}` : ""}${gloss ? `, ${gloss}` : ""}`}
       onPress={onPress}
+      onLongPress={secondaryAction?.run}
+      accessibilityActions={
+        secondaryAction ? [{name: SECONDARY_ACTION, label: secondaryAction.label}] : undefined
+      }
+      onAccessibilityAction={
+        secondaryAction
+          ? (event) => {
+              if (event.nativeEvent.actionName === SECONDARY_ACTION) secondaryAction.run();
+            }
+          : undefined
+      }
       style={[
         styles.row,
         stacked && styles.rowStacked,

@@ -8,6 +8,7 @@ package com.gaten.app.data
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -146,5 +147,84 @@ class LookupTallyTest {
     fun anEmptyStoreReadsAsAnEmptyBook() {
         assertEquals(0, TallyBook.fromJson(null).size)
         assertEquals(0, TallyBook.fromJson("").count(1, start))
+    }
+
+    /** Round-trips the hidden set through its stored form. */
+    private fun HiddenFrequent.stored(): HiddenFrequent = HiddenFrequent.fromJson(toJson())
+
+    /** Two lookups an hour apart, so the word clears the frequent list's two-lookup floor. */
+    private fun TallyBook.twice(id: Int, at: Long) {
+        record(entry(id), "sheet", at)
+        record(entry(id), "sheet", at + 60 * minute)
+    }
+
+    @Test
+    fun aHiddenWordIsLeftOutOfTheTopAndTheNextOneFillsItsPlace() {
+        val book = TallyBook.empty()
+        book.twice(1, start)
+        book.twice(1, start + day)
+        book.twice(2, start)
+        book.twice(3, start)
+        val now = start + 2 * day
+        assertEquals(listOf(1, 2), book.top(now, 2, 2).map { it.entry.getInt("id") })
+        val hidden = HiddenFrequent.empty().apply { hide(1) }
+        assertEquals(listOf(2, 3), book.top(now, 2, 2, hidden.ids).map { it.entry.getInt("id") })
+    }
+
+    @Test
+    fun aHiddenWordIsStillCounted() {
+        val book = TallyBook.empty()
+        val hidden = HiddenFrequent.empty().apply { hide(1) }
+        book.twice(1, start)
+        book.record(entry(1), "search", start + 2 * 60 * minute)
+        val now = start + 3 * 60 * minute
+        assertEquals(3, book.stored().count(1, now))
+        assertTrue(book.top(now, 2, 5, hidden.ids).isEmpty())
+    }
+
+    @Test
+    fun unhidingBringsTheWordBack() {
+        val book = TallyBook.empty()
+        book.twice(1, start)
+        val hidden = HiddenFrequent.empty().apply { hide(1) }
+        hidden.unhide(1)
+        assertFalse(1 in hidden)
+        assertEquals(listOf(1), book.top(start + day, 2, 5, hidden.ids).map { it.entry.getInt("id") })
+    }
+
+    @Test
+    fun theHiddenSetSurvivesItsStoredForm() {
+        val hidden = HiddenFrequent.empty().apply {
+            hide(7)
+            hide(3)
+            hide(7)
+        }
+        val stored = hidden.stored()
+        assertEquals(setOf(3, 7), stored.ids)
+        assertTrue(7 in stored)
+        assertEquals(setOf(3, 7), stored.stored().ids)
+    }
+
+    @Test
+    fun aHiddenWordStaysHiddenAfterItsLookupsArePrunedAndItIsLookedUpAgain() {
+        val book = TallyBook.empty()
+        val hidden = HiddenFrequent.empty().apply { hide(1) }.stored()
+        book.twice(1, start)
+        // Thirty days later the old lookups are gone, the word comes back to the tally on its own...
+        book.twice(1, start + 31 * day)
+        // ...and the hidden set, stored apart from the tally, still keeps it off the list.
+        assertTrue(book.stored().top(start + 32 * day, 2, 5, hidden.ids).isEmpty())
+        assertEquals(2, book.count(1, start + 32 * day))
+    }
+
+    @Test
+    fun anEmptyHiddenStoreReadsAsNothingHidden() {
+        assertTrue(HiddenFrequent.fromJson(null).ids.isEmpty())
+        assertTrue(HiddenFrequent.fromJson("").ids.isEmpty())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun hidingAWordWithoutAnIdIsRefused() {
+        HiddenFrequent.empty().hide(0)
     }
 }

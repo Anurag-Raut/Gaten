@@ -28,6 +28,11 @@ export interface LookupSheetState {
   source: string;
   words: LookupSheetWord[];
   selected: number;
+  /**
+   * The index of the word the reader's finger landed on, or -1 when the gesture named no single
+   * word (a lasso, or a tap between words). Only this word counts as looked up on its own.
+   */
+  touched: number;
   query: string;
   emptyKind: "noText" | "noMatches" | null;
 }
@@ -72,6 +77,7 @@ export function parseState(raw: Record<string, unknown>): LookupSheetState {
     source: typeof raw.source === "string" ? raw.source : "",
     words,
     selected: typeof raw.selected === "number" ? raw.selected : 0,
+    touched: typeof raw.touched === "number" ? raw.touched : -1,
     query: typeof raw.query === "string" ? raw.query : "",
     emptyKind,
   };

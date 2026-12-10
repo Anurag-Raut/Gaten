@@ -47,7 +47,9 @@ import {
 } from "./search/searchParts";
 import {PressableScale} from "./PressableScale";
 import * as store from "./search/searchStore";
-import type {SearchResult} from "../native/GatenDict";
+import {displayHeadword, type SearchResult} from "../native/GatenDict";
+import {hiddenFrequentMessage} from "./search/frequentLookups";
+import {Snackbar} from "./Snackbar";
 import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./search/SearchScreen";
 import {
   openSettingsPage,
@@ -413,6 +415,15 @@ export function HomeScreen({
       {/* Only while Home is the screen on show: the same gate that keeps it off a pushed page's
           dialogs keeps it off another tab, so it can never stack on a dialog the reader raised. */}
       {focused && <SupportPrompt />}
+      {focused && !searchMode && home.hiddenFrequent != null ? (
+        <Snackbar
+          animationKey={String(home.hiddenFrequent.entry.id)}
+          message={hiddenFrequentMessage(displayHeadword(home.hiddenFrequent.entry))}
+          action="Undo"
+          onAction={home.undoHideFrequent}
+          onDismiss={home.dismissHiddenFrequent}
+        />
+      ) : null}
     </View>
   );
 }

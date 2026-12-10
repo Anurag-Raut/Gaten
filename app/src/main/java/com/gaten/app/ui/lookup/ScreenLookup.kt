@@ -342,7 +342,8 @@ internal fun scanTapLines(
         val ranked = rankWordsByTapDistance(words, currBoxes, x, y)
             .distinctBy { it.surface }
             .take(maxWords)
-        return LookupResult(ocrText = text, words = ranked)
+        val touched = ranked.firstOrNull()?.takeIf { isUnderFinger(currBoxes, it.start, it.end, x, y) }
+        return LookupResult(ocrText = text, words = ranked, touchedIndex = touched?.let { 0 })
     }
 
     val prevBoxes = if (pText != null) alignedBoxesFor(prevLine!!, pText) else emptyList()
@@ -392,7 +393,29 @@ internal fun scanTapLines(
     } else {
         emptyList()
     }
-    return LookupResult(ocrText = resultText, words = words, highlightBoxes = highlightBoxes)
+    val touched = top?.takeIf { isUnderFinger(combinedBoxes, it.start, it.end, x, y) }
+    return LookupResult(
+        ocrText = resultText,
+        words = words,
+        highlightBoxes = highlightBoxes,
+        touchedIndex = touched?.let { 0 }
+    )
+}
+
+/**
+ * True when ([x], [y]) lands on one of the glyph boxes covering [start] until [end], allowing a quarter
+ * glyph of slack for a finger that falls in the gap between two characters. A tap that only came
+ * nearest to a word — on punctuation, or on text the dictionary does not know — is not on it.
+ */
+internal fun isUnderFinger(boxes: List<Box>, start: Int, end: Int, x: Int, y: Int): Boolean {
+    val from = start.coerceIn(0, boxes.size)
+    val to = end.coerceIn(from, boxes.size)
+    for (index in from until to) {
+        val box = boxes[index]
+        val slack = minOf(box.width, box.height).toLong() / 4
+        if (pointDistanceSq(box, x, y) <= slack * slack) return true
+    }
+    return false
 }
 
 private fun alignedBoxesFor(line: ScreenLine, text: String): List<Box> {

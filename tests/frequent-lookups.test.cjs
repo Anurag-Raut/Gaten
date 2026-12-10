@@ -69,3 +69,13 @@ test('fewer candidates than five keeps what qualifies', async () => {
   const kept = await model.selectFrequent([{id: 1}, {id: 2}], async () => false);
   assert.equal(kept.length, 2);
 });
+
+test('hiding a word drops only that row and keeps the order', () => {
+  const rows = [1, 2, 3].map((id) => ({entry: {id}, count: 2}));
+  assert.deepEqual(model.withoutFrequent(rows, 2).map((row) => row.entry.id), [1, 3]);
+  assert.deepEqual(model.withoutFrequent(rows, 9).map((row) => row.entry.id), [1, 2, 3]);
+});
+
+test('the hidden snackbar names the word', () => {
+  assert.equal(model.hiddenFrequentMessage('食べる'), '食べる hidden from this list');
+});

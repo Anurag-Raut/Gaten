@@ -56,3 +56,19 @@ export async function selectFrequent<T>(
   }
   return kept;
 }
+
+/** The rows left once the reader hides [entryId] from the list, in the order given. */
+export function withoutFrequent<T extends {entry: {id: number}}>(rows: readonly T[], entryId: number): T[] {
+  return rows.filter((row) => row.entry.id !== entryId);
+}
+
+/** What a screen reader and the long press call hiding a word from "Looked up often". */
+export const HIDE_FREQUENT_LABEL = "Hide from this list";
+
+/** The snackbar line after a word is hidden from "Looked up often". */
+export function hiddenFrequentMessage(headword: string): string {
+  return `${headword} hidden from this list`;
+}
+
+/** How long the "hidden" snackbar offers Undo before it goes. */
+export const HIDDEN_SNACKBAR_MS = 6000;

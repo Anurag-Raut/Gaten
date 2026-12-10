@@ -80,6 +80,7 @@ object LookupSheetHost {
     const val KEY_SOURCE = "source"
     const val KEY_WORDS = "words"
     const val KEY_SELECTED = "selected"
+    const val KEY_TOUCHED = "touched"
     const val KEY_QUERY = "query"
     const val KEY_EMPTY_KIND = "emptyKind"
     const val MODE_SHEET = "sheet"
@@ -138,6 +139,7 @@ object LookupSheetHost {
         source: String,
         words: List<ScannedWord> = emptyList(),
         selected: Int = 0,
+        touched: Int? = null,
         searchQuery: String = "",
         emptyKind: String? = null
     ) {
@@ -146,6 +148,7 @@ object LookupSheetHost {
             putString(KEY_MODE, mode)
             putString(KEY_SOURCE, source)
             putInt(KEY_SELECTED, selected)
+            putInt(KEY_TOUCHED, touched ?: -1)
             putString(KEY_QUERY, searchQuery)
             if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
             putString(KEY_WORDS, wordsToJson(words))
@@ -160,6 +163,7 @@ object LookupSheetHost {
         source: String,
         words: List<ScannedWord> = emptyList(),
         selected: Int = 0,
+        touched: Int? = null,
         searchQuery: String = "",
         emptyKind: String? = null
     ): Bundle = Bundle().apply {
@@ -167,6 +171,7 @@ object LookupSheetHost {
         putString(KEY_MODE, mode)
         putString(KEY_SOURCE, source)
         putInt(KEY_SELECTED, selected)
+        putInt(KEY_TOUCHED, touched ?: -1)
         putString(KEY_QUERY, searchQuery)
         if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
         putString(KEY_WORDS, wordsToJson(words))

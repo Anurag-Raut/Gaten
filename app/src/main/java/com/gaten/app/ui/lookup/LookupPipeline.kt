@@ -41,7 +41,13 @@ data class LookupResult(
     val ocrText: String,
     val words: List<ScannedWord>,
     val error: String? = null,
-    val highlightBoxes: List<Box> = emptyList()
+    val highlightBoxes: List<Box> = emptyList(),
+    /**
+     * The index in [words] of the word the reader's finger actually landed on, or null when the
+     * gesture named no single word (a lasso, or a tap between words). Only this word counts as
+     * looked up when the sheet opens; the rest of the line waits for the reader to pick a tab.
+     */
+    val touchedIndex: Int? = null
 )
 
 /** The dictionary accessor when the dictionary failed to open: every word list comes back empty. */

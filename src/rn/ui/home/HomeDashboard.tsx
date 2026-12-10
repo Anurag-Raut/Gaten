@@ -18,6 +18,7 @@ import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
 import {displayHeadword, type FrequentLookup, type SearchResult} from "../../native/GatenDict";
 import {LookupWordRow} from "../search/LookupRows";
+import {HIDE_FREQUENT_LABEL} from "../search/frequentLookups";
 import {useAnkiExport, type AnkiExport, type ExportState} from "../search/useAnkiExport";
 import type {WordOrigin} from "../navigation";
 import type {HomeDashboardData} from "./useHomeDashboard";
@@ -512,6 +513,7 @@ function FrequentLookups({
               last={index === frequentLookups.length - 1}
               canAdd={frequentAnkiReady}
               onOpen={() => onOpenWord(row.entry.id, "home")}
+              onHide={() => home.hideFrequent(row)}
             />
           ))}
         </View>
@@ -562,17 +564,22 @@ function FrequentLookups({
   );
 }
 
-/** One word looked up often: the shared lookup row, its count, and the one-tap add. */
+/**
+ * One word looked up often: the shared lookup row, its count, and the one-tap add. A long press (or
+ * the row's "Hide from this list" accessibility action) hides the word from this list for good.
+ */
 function FrequentLookupRow({
   row,
   last,
   canAdd,
   onOpen,
+  onHide,
 }: {
   row: FrequentLookup;
   last: boolean;
   canAdd: boolean;
   onOpen: () => void;
+  onHide: () => void;
 }) {
   const {colors} = useTheme();
   const anki = useAnkiExport();
@@ -584,6 +591,7 @@ function FrequentLookupRow({
         hit={row.entry}
         last={last && failure == null}
         onPress={onOpen}
+        secondaryAction={{label: HIDE_FREQUENT_LABEL, run: onHide}}
         trailing={
           <>
             <Text
