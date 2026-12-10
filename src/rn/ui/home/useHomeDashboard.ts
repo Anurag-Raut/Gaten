@@ -35,8 +35,8 @@ import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
 export type {HomeStreakState, HomeWeekday} from "./streak";
 
 /**
- * The one snackbar "Looked up often" raises: a word taken off the list with `−`, a word that left it
- * because `+` put it in Anki (both offer Undo), or an Undo that could not take the note back out of
+ * The one snackbar "Looked up often" raises: a word taken off the list with a left swipe, a word that
+ * left it because a right swipe put it in Anki (both offer Undo), or an Undo that could not take the note back out of
  * Anki. A new one replaces the last; whatever the last one reported stays done.
  */
 export type FrequentNotice =
@@ -110,9 +110,9 @@ export interface HomeDashboardData {
   refreshFrequentLookups: () => void;
   /** What the snackbar over "Looked up often" says, while it shows. */
   frequentNotice: FrequentNotice | null;
-  /** The row's `−`: hides a word from the frequent list for good; it keeps being counted. */
+  /** A row's left swipe: hides a word from the frequent list for good; it keeps being counted. */
   hideFrequent: (row: FrequentLookup) => void;
-  /** The row's `+`: adds the word to Anki and, once it is in, hides it from the list for good. */
+  /** A row's right swipe: adds the word to Anki and, once it is in, hides it from the list for good. */
   addFrequent: (row: FrequentLookup) => Promise<void>;
   /** The snackbar's Undo: brings the word back, and takes back the note an add just wrote. */
   undoFrequentNotice: () => void;

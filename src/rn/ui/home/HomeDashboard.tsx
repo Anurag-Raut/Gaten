@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import React from "react";
+import React, {useMemo} from "react";
 import {
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import {useReducedMotion} from "react-native-reanimated";
 import {useTheme} from "../theme";
 import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
@@ -20,12 +21,12 @@ import {displayHeadword, type FrequentLookup} from "../../native/GatenDict";
 import {LookupWordRow, type LookupRowAction} from "../search/LookupRows";
 import {
   ADD_FREQUENT_LABEL,
+  FREQUENT_SWIPE_HINT,
   REMOVE_FREQUENT_LABEL,
-  frequentRowControls,
-  type FrequentAddSlot,
+  frequentSwipeActions,
+  frequentSwipeTips,
 } from "../search/frequentLookups";
 import {useAnkiExport} from "../search/useAnkiExport";
-import type {IconName} from "../icons";
 import type {WordOrigin} from "../navigation";
 import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
@@ -38,6 +39,7 @@ import {
   StreakFlameMark,
   ToriiServiceMark,
 } from "./HomeArtwork";
+import {FrequentSwipeRow, useFrequentSwipeTips} from "./FrequentSwipeRow";
 
 type HomeDashboardProps = {
   home: HomeDashboardData;
@@ -488,9 +490,10 @@ function ServiceCard({
 
 /**
  * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
- * worth a card. Each row opens the word, shows how often it was looked up in 30 days, and ends in
- * `+` (add to the configured deck, the way Word details does — only when AnkiDroid is connected) and
- * `−` (take it off this list); either way the row then leaves the list.
+ * worth a card. Each row opens the word and shows how often it was looked up in 30 days. A swipe right
+ * adds it to the configured deck, the way Word details does (only when AnkiDroid is connected); a swipe
+ * left takes it off this list; either way the row then leaves the list. A muted line under the list
+ * says so until the reader's first swipe, and the first row peeks both panels once.
  */
 function FrequentLookups({
   home,
@@ -503,6 +506,9 @@ function FrequentLookups({
 }) {
   const {colors} = useTheme();
   const {frequentLookups, frequentLookupsError, frequentLookupsStatus, frequentAnkiReady} = home;
+  const reducedMotion = useReducedMotion();
+  const {tips, markPeekPlayed, markSwiped} = useFrequentSwipeTips();
+  const teach = frequentSwipeTips(tips, frequentLookups.length, reducedMotion);
 
   return (
     <View style={styles.recentSection}>
@@ -519,11 +525,19 @@ function FrequentLookups({
               row={row}
               last={index === frequentLookups.length - 1}
               canAdd={frequentAnkiReady}
+              peek={index === 0 && teach.peek}
+              onPeekPlayed={markPeekPlayed}
+              onSwiped={markSwiped}
               onOpen={() => onOpenWord(row.entry.id, "home")}
               onAdd={() => void home.addFrequent(row)}
               onRemove={() => home.hideFrequent(row)}
             />
           ))}
+          {teach.hint ? (
+            <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
+              {FREQUENT_SWIPE_HINT}
+            </Text>
+          ) : null}
         </View>
       ) : frequentLookupsStatus === "loading" ? (
         <View accessible accessibilityLabel="Loading words looked up often" style={styles.noRecentLookups}>
@@ -573,16 +587,19 @@ function FrequentLookups({
 }
 
 /**
- * One word looked up often: the shared lookup row, its count, then two buttons in fixed columns on
- * every row — `+` adds the word to Anki (the same export store Word details uses) and `−` takes it off
- * this list; either way the row leaves the list once that is done. Without AnkiDroid the `+` column is
- * left empty, so `−` stays where it is on every row. While an add runs, neither button can be pressed.
- * A long press is a shortcut for `−`, and both are the row's accessibility actions too.
+ * One word looked up often: the shared lookup row and its count, swiped for its two actions — right
+ * adds the word to Anki (the same export store Word details uses), left takes it off this list; either
+ * way the row leaves the list once that is done. While an add runs, a spinner stands where the count
+ * is and the row takes no swipe. A long press is a shortcut for removing, and both actions are the
+ * row's accessibility actions too, so neither needs a swipe.
  */
 function FrequentLookupRow({
   row,
   last,
   canAdd,
+  peek,
+  onPeekPlayed,
+  onSwiped,
   onOpen,
   onAdd,
   onRemove,
@@ -590,6 +607,9 @@ function FrequentLookupRow({
   row: FrequentLookup;
   last: boolean;
   canAdd: boolean;
+  peek: boolean;
+  onPeekPlayed: () => void;
+  onSwiped: () => void;
   onOpen: () => void;
   onAdd: () => void;
   onRemove: () => void;
@@ -598,132 +618,60 @@ function FrequentLookupRow({
   const anki = useAnkiExport();
   const exportState = anki.exportFor(row.entry.id);
   const failure = exportState.kind === "failed" ? exportState.message : null;
-  const controls = frequentRowControls(canAdd, exportState.kind);
+  const swipe = frequentSwipeActions(canAdd, exportState.kind);
+  // One object per state, so the row's pan is only rebuilt when what it does changes.
+  const actions = useMemo(() => swipe, [swipe.right, swipe.left, swipe.busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const headword = displayHeadword(row.entry);
-  const actions: LookupRowAction[] = [];
-  if (controls.canPressAdd) actions.push({label: ADD_FREQUENT_LABEL, run: onAdd});
-  if (controls.canPressRemove) actions.push({label: REMOVE_FREQUENT_LABEL, run: onRemove});
+  const a11yActions: LookupRowAction[] = [];
+  if (actions.right === "add") a11yActions.push({label: ADD_FREQUENT_LABEL, run: onAdd});
+  if (actions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: onRemove});
+  const rule = !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant};
   return (
-    <View>
-      <LookupWordRow
-        hit={row.entry}
-        last={last && failure == null}
-        onPress={onOpen}
+    <View style={rule || undefined}>
+      <FrequentSwipeRow
         actions={actions}
-        onLongPress={controls.canPressRemove ? onRemove : undefined}
-        trailing={
-          <>
-            <Text
-              accessibilityLabel={`Looked up ${row.count} times`}
-              style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
-            >
-              {row.count}×
-            </Text>
-            <View style={styles.frequentButtons}>
-              {controls.add === "unavailable" ? (
-                // The `+` column, kept empty so `−` lines up with the rows that have both.
-                <View style={styles.frequentButtonTarget} />
-              ) : (
-                <FrequentRowButton
-                  {...addButtonLook(controls.add, headword)}
-                  disabled={!controls.canPressAdd}
-                  onPress={onAdd}
-                />
-              )}
-              <FrequentRowButton
-                icon="remove"
-                label={`Remove ${headword} from this list`}
-                disabled={!controls.canPressRemove}
-                dimmed={!controls.canPressRemove}
-                onPress={onRemove}
-              />
-            </View>
-          </>
-        }
-      />
+        peek={peek}
+        onPeekPlayed={onPeekPlayed}
+        onAdd={onAdd}
+        onRemove={onRemove}
+        onSwiped={onSwiped}
+      >
+        <LookupWordRow
+          hit={row.entry}
+          last
+          onPress={onOpen}
+          actions={a11yActions}
+          onLongPress={actions.left ? onRemove : undefined}
+          trailing={
+            actions.busy ? (
+              <View
+                accessible
+                accessibilityLabel={`Adding ${headword} to Anki`}
+                accessibilityState={{busy: true}}
+                style={styles.frequentBusy}
+              >
+                <BusySpinner size={18} color={colors.accent} />
+              </View>
+            ) : (
+              <Text
+                accessibilityLabel={`Looked up ${row.count} times`}
+                style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
+              >
+                {row.count}×
+              </Text>
+            )
+          }
+        />
+      </FrequentSwipeRow>
       {failure != null ? (
         <Text
           accessibilityLiveRegion="polite"
-          style={[
-            typeScale.bodySmall,
-            styles.frequentFailure,
-            {color: colors.error},
-            !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant},
-          ]}
+          style={[typeScale.bodySmall, styles.frequentFailure, {color: colors.error}]}
         >
           Could not add {headword} to Anki. {failure}
         </Text>
       ) : null}
     </View>
-  );
-}
-
-/**
- * How the `+` reads in each state: the plus, a spinner while a write runs, the check once the word is
- * in Anki, the error glyph (which tries again) after a failure.
- */
-function addButtonLook(
-  slot: Exclude<FrequentAddSlot, "unavailable">,
-  headword: string,
-): {icon: IconName | "busy"; label: string; tone: "accent" | "error"} {
-  switch (slot) {
-    case "busy":
-      return {icon: "busy", label: `Adding ${headword} to Anki`, tone: "accent"};
-    case "added":
-      return {icon: "check", label: `${headword} is in Anki`, tone: "accent"};
-    case "failed":
-      return {icon: "error", label: `Could not add ${headword} to Anki. Try again`, tone: "error"};
-    default:
-      return {icon: "add", label: `Add ${headword} to Anki`, tone: "accent"};
-  }
-}
-
-/**
- * One of a row's two buttons — `+` and `−` are the same element: a 32 dp filled disc with a 20 dp
- * accent glyph, centred in a 48 dp target.
- */
-function FrequentRowButton({
-  icon,
-  label,
-  tone = "accent",
-  disabled,
-  dimmed = false,
-  onPress,
-}: {
-  icon: IconName | "busy";
-  label: string;
-  tone?: "accent" | "error";
-  disabled: boolean;
-  /** Drawn faded: the button is held back while something else runs, not done. */
-  dimmed?: boolean;
-  onPress: () => void;
-}) {
-  const {colors} = useTheme();
-  const busy = icon === "busy";
-  const error = tone === "error";
-  return (
-    <PressableScale
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{disabled, busy}}
-      disabled={disabled}
-      onPress={onPress}
-      style={styles.frequentButtonTarget}
-    >
-      <View
-        style={[
-          styles.frequentButtonDisc,
-          {backgroundColor: error ? colors.errorContainer : colors.accentSubtle},
-          dimmed && styles.frequentButtonDimmed,
-        ]}
-      >
-        {busy ? (
-          <BusySpinner size={18} color={colors.accent} />
-        ) : (
-          <Icon name={icon} size={20} color={error ? colors.error : colors.accent} />
-        )}
-      </View>
-    </PressableScale>
   );
 }
 
@@ -811,12 +759,9 @@ const styles = StyleSheet.create({
   recentStatusText: {textAlign: "center"},
   errorMessage: {marginTop: spacing.xs},
   recentError: {minHeight: 48, justifyContent: "center", alignItems: "center"},
-  frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right"},
+  frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right", marginRight: spacing.m},
+  // The spinner stands where the count was, in the same lane.
+  frequentBusy: {minWidth: 24, alignItems: "flex-end", justifyContent: "center", marginRight: spacing.m},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
-  // `+` then `−`, each a fixed 48 dp column, so both sit in the same place on every row.
-  frequentButtons: {flexDirection: "row", alignItems: "center"},
-  // 48 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
-  frequentButtonTarget: {width: 48, height: 48, alignItems: "center", justifyContent: "center"},
-  frequentButtonDisc: {width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center"},
-  frequentButtonDimmed: {opacity: 0.38},
+  frequentHint: {paddingHorizontal: spacing.m, paddingTop: spacing.s},
 });

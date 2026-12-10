@@ -359,18 +359,28 @@ the word, left-aligned at full width, and still clamps to two lines. A clamped g
 ellipsis as three baseline periods — swapped in from the platform's `…` once layout reports the cut —
 and keeps the full gloss as its accessibility label.
 
-Home's rows end in the count in the accent (`4×`, tabular figures), then two buttons in fixed 48 dp
-columns: `+` and `−`, the same element — a 32 dp disc in `accentSubtle` with a 20 dp accent glyph
-(`−` is exactly the horizontal bar of `+`). `+` adds the word to the configured deck through the same
-export store as Word details and shows a spinner while it runs; once the word is in, the row leaves the
-list for good and the snackbar says **Added {word} to Anki** with Undo, which deletes only the note
-that add wrote and brings the row back. A failure keeps the row, shows the error glyph (tap to retry)
-and one error line under it. `−` takes the word off the list for good (it is still counted), the next
-word fills the gap, and the snackbar says **{word} removed from this list** with Undo. While an add
-runs, neither button can be pressed (`−` fades to 0.38). A word already in Anki shows the check, not
-pressable. Without AnkiDroid the list is unfiltered, the `+` column stays empty and only `−` shows, in
-the same place. Long-press is a shortcut for `−`; both are also the row's accessibility actions. One
-snackbar at a time: a new one replaces the last, and what the last reported stands.
+Home's rows end in the count in the accent (`4×`, tabular figures) and carry no buttons: the two
+actions are swipes. **Swipe right** adds the word to the configured deck through the same export store
+as Word details: an accent panel with a plus and **Anki** opens on the left as the row travels. **Swipe
+left** takes the word off the list for good (it is still counted): an error-coloured panel with
+**Remove** opens on the right. A release past 40 % of the row's width (or a fast flick past 20 %)
+acts, and the phone ticks as the row crosses that point; anything less springs back. The pan takes a
+sideways drag after 12 dp and gives way after 10 dp of vertical travel, so the page still scrolls, and
+it holds the tab pager still while it owns the finger. Once an add lands the row leaves the list and
+the snackbar says **Added {word} to Anki** with Undo, which deletes only the note that add wrote and
+brings the row back; while it runs a spinner stands where the count was and the row takes no swipe. A
+failure keeps the row with one error line under it, and a swipe right tries again. A removed row
+slides away, the next word fills the gap, and the snackbar says **{word} removed from this list** with
+Undo. A word already in Anki opens a quiet **In Anki** panel (`accentSubtle`) that never acts and
+springs back. Without AnkiDroid the list is unfiltered and a right swipe does nothing; left still
+removes. Long-press is a shortcut for removing, and both actions are also the row's accessibility
+actions, so neither needs a swipe.
+
+The swipes are taught twice. A muted `bodySmall` line in `onSurfaceVariant` under the list, **Swipe
+right to add to Anki · left to remove**, shows until the reader completes a first swipe, then is gone
+for good. The first time the list shows with a row, the first row peeks once — a little right, then
+left, showing both panels, then home — unless the system asks for reduced motion. Both are stored
+flags. One snackbar at a time: a new one replaces the last, and what the last reported stands.
 
 The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
 up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five

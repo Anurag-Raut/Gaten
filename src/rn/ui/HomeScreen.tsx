@@ -473,7 +473,7 @@ const styles = StyleSheet.create({
 const SEARCH_TRANSITION_MS = 220;
 
 /**
- * The snackbar over "Looked up often": what the row's `−` or `+` just did, with Undo, or why an Undo
+ * The snackbar over "Looked up often": what a row's swipe just did, with Undo, or why an Undo
  * could not take the note back out of Anki. A new notice replays the entrance.
  */
 function FrequentSnackbar({

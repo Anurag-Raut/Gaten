@@ -33,8 +33,8 @@ export interface LookupRowAction {
 
 /**
  * One looked-up word: headword over reading, a short gloss, and an optional trailing slot (Home puts
- * the count and its `+` and `−` buttons there). The row body opens the word; the trailing slot is outside the
- * body's press so its own buttons keep their own targets.
+ * the count there). The row body opens the word; the trailing slot is outside the body's press so any
+ * buttons in it keep their own targets.
  */
 export function LookupWordRow({
   hit,

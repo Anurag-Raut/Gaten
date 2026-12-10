@@ -85,26 +85,96 @@ test('the snackbars name the word', () => {
   );
 });
 
-test('a row offers + and − in each export state', () => {
-  const at = (canAdd, kind) => model.frequentRowControls(canAdd, kind);
-  assert.deepEqual(at(true, 'idle'), {add: 'add', canPressAdd: true, canPressRemove: true});
-  assert.deepEqual(at(true, 'failed'), {add: 'failed', canPressAdd: true, canPressRemove: true});
-  assert.deepEqual(at(true, 'done'), {add: 'added', canPressAdd: false, canPressRemove: true});
-  for (const kind of ['busy', 'checking', 'removing']) {
-    assert.deepEqual(at(true, kind), {add: 'busy', canPressAdd: false, canPressRemove: false}, kind);
+test('a row takes both swipes when idle or after a failure, and retries the add', () => {
+  const at = (canAdd, kind) => model.frequentSwipeActions(canAdd, kind);
+  assert.deepEqual(at(true, 'idle'), {right: 'add', left: true, busy: false});
+  assert.deepEqual(at(true, 'failed'), {right: 'add', left: true, busy: false});
+});
+
+test('a word already in Anki opens the non-acting In Anki panel and still removes', () => {
+  assert.deepEqual(model.frequentSwipeActions(true, 'done'), {right: 'inAnki', left: true, busy: false});
+});
+
+test('while an Anki write runs the row is busy and takes no swipe', () => {
+  for (const canAdd of [true, false]) {
+    for (const kind of ['busy', 'checking', 'removing']) {
+      assert.deepEqual(
+        model.frequentSwipeActions(canAdd, kind),
+        {right: 'none', left: false, busy: true},
+        `${canAdd} ${kind}`,
+      );
+    }
   }
 });
 
-test('without AnkiDroid only − can be pressed, and the + column stays reserved', () => {
-  assert.deepEqual(model.frequentRowControls(false, 'idle'), {
-    add: 'unavailable',
-    canPressAdd: false,
-    canPressRemove: true,
-  });
-  assert.equal(model.frequentRowControls(false, 'busy').canPressRemove, false);
+test('without AnkiDroid a right swipe does nothing and a left swipe still removes', () => {
+  for (const kind of ['idle', 'failed', 'done']) {
+    assert.deepEqual(model.frequentSwipeActions(false, kind), {right: 'none', left: true, busy: false}, kind);
+  }
 });
 
-test('a row leaves after + only when this press put the word in Anki', () => {
+test('the row follows the finger only in the directions it takes', () => {
+  const width = 400;
+  const all = model.frequentSwipeActions(true, 'idle');
+  assert.equal(model.frequentSwipeOffset(120, width, all), 120);
+  assert.equal(model.frequentSwipeOffset(-120, width, all), -120);
+  assert.equal(model.frequentSwipeOffset(900, width, all), width);
+  assert.equal(model.frequentSwipeOffset(-900, width, all), -width);
+  const noAnki = model.frequentSwipeActions(false, 'idle');
+  assert.equal(model.frequentSwipeOffset(120, width, noAnki), 0);
+  assert.equal(model.frequentSwipeOffset(-120, width, noAnki), -120);
+  const inAnki = model.frequentSwipeActions(true, 'done');
+  assert.equal(model.frequentSwipeOffset(80, width, inAnki), 40);
+  assert.equal(model.frequentSwipeOffset(900, width, inAnki), width * model.FREQUENT_SWIPE_IN_ANKI_REACH);
+  const busy = model.frequentSwipeActions(true, 'busy');
+  assert.equal(model.frequentSwipeOffset(120, width, busy), 0);
+  assert.equal(model.frequentSwipeOffset(-120, width, busy), 0);
+});
+
+test('a release acts past 40 % of the width or on a flick, and springs back otherwise', () => {
+  const width = 400;
+  const all = model.frequentSwipeActions(true, 'idle');
+  assert.equal(model.FREQUENT_SWIPE_ACT_FRACTION, 0.4);
+  assert.equal(model.frequentSwipeArmed(159, width, all), false);
+  assert.equal(model.frequentSwipeArmed(160, width, all), true);
+  assert.equal(model.frequentSwipeArmed(-160, width, all), true);
+  assert.equal(model.frequentSwipeOutcome(160, 0, width, all), 'add');
+  assert.equal(model.frequentSwipeOutcome(-160, 0, width, all), 'remove');
+  assert.equal(model.frequentSwipeOutcome(120, 0, width, all), 'none');
+  assert.equal(model.frequentSwipeOutcome(-120, 0, width, all), 'none');
+  // A flick acts from 20 % of the width, but only in the direction the row is moving.
+  assert.equal(model.frequentSwipeOutcome(80, 1200, width, all), 'add');
+  assert.equal(model.frequentSwipeOutcome(-80, -1200, width, all), 'remove');
+  assert.equal(model.frequentSwipeOutcome(79, 1200, width, all), 'none');
+  assert.equal(model.frequentSwipeOutcome(120, -1200, width, all), 'none');
+  assert.equal(model.frequentSwipeOutcome(0, 0, 0, all), 'none');
+});
+
+test('the In Anki panel never arms or acts, and a disabled direction never acts', () => {
+  const width = 400;
+  const inAnki = model.frequentSwipeActions(true, 'done');
+  assert.equal(model.frequentSwipeArmed(100, width, inAnki), false);
+  assert.equal(model.frequentSwipeOutcome(100, 2000, width, inAnki), 'none');
+  const noAnki = model.frequentSwipeActions(false, 'idle');
+  assert.equal(model.frequentSwipeOutcome(300, 0, width, noAnki), 'none');
+  assert.equal(model.frequentSwipeOutcome(-300, 0, width, noAnki), 'remove');
+});
+
+test('the hint shows until the first swipe, and the peek plays once without reduced motion', () => {
+  const tips = model.frequentSwipeTips;
+  const fresh = {peekShown: false, swiped: false};
+  assert.deepEqual(tips(fresh, 3, false), {hint: true, peek: true});
+  assert.deepEqual(tips(fresh, 3, true), {hint: true, peek: false});
+  assert.deepEqual(tips({peekShown: true, swiped: false}, 3, false), {hint: true, peek: false});
+  assert.deepEqual(tips({peekShown: false, swiped: true}, 3, false), {hint: false, peek: false});
+  assert.deepEqual(tips({peekShown: true, swiped: true}, 3, false), {hint: false, peek: false});
+  // Nothing before the stored flags are read, and nothing on an empty list.
+  assert.deepEqual(tips(null, 3, false), {hint: false, peek: false});
+  assert.deepEqual(tips(fresh, 0, false), {hint: false, peek: false});
+  assert.equal(model.FREQUENT_SWIPE_HINT, 'Swipe right to add to Anki · left to remove');
+});
+
+test('a row leaves after a right swipe only when it put the word in Anki', () => {
   assert.equal(model.leavesAfterAdd('idle', 'done'), true);
   assert.equal(model.leavesAfterAdd('failed', 'done'), true);
   assert.equal(model.leavesAfterAdd('idle', 'failed'), false);
@@ -112,7 +182,7 @@ test('a row leaves after + only when this press put the word in Anki', () => {
   assert.equal(model.leavesAfterAdd('done', 'done'), false);
 });
 
-test('Undo of + deletes only notes created since the press', () => {
+test('Undo of an add deletes only notes created since the swipe', () => {
   assert.deepEqual(model.notesAddedSince([{noteId: 2000}, {noteId: 2500}], 2000), [2000, 2500]);
   assert.equal(model.notesAddedSince([{noteId: 1999}, {noteId: 2500}], 2000), null);
   assert.deepEqual(model.notesAddedSince([], 2000), []);
