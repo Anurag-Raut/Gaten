@@ -142,6 +142,13 @@ export interface WaniKaniSession {
    * changed instead of clearing it. Empty whenever no wrong answer is held.
    */
   reviewedEntry: string;
+  /**
+   * How many answers this session has judged, right or wrong: raised by every check that lands a
+   * verdict, and by nothing else — not a refusal, a nudge, a keystroke or a Continue. The answer cue
+   * is read from it rising, because an edited retry is judged straight from the wrong answer's own
+   * stop, so the phase alone cannot tell a fresh judgement from the one already on screen.
+   */
+  checks: number;
   /** The wrong answers recorded for the subject on screen, which is what its review reports. */
   incorrectMeaning: number;
   incorrectReading: number;
@@ -640,6 +647,7 @@ function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
     wrapUp: false,
     fullOrder: null,
     reviewedEntry: "",
+    checks: 0,
     incorrectMeaning: 0,
     incorrectReading: 0,
     wrong: items.map(() => ({meaning: 0, reading: 0})),
@@ -1894,6 +1902,7 @@ class ReviewStore {
                 // editable while a reading's conversion answers, so `live.entry` may already hold a
                 // correction the reader typed during the await.
                 reviewedEntry: session.entry,
+                checks: live.checks + 1,
                 retrying: true,
                 phase: "reviewed",
                 feedback: { tone: "wrong", text: "Incorrect" },
@@ -1919,6 +1928,7 @@ class ReviewStore {
             session: {
               ...live,
               reviewedEntry: "",
+              checks: live.checks + 1,
               retrying: false,
               phase: "correct",
               feedback: { tone: "right", text: "✓ Correct" },
@@ -1950,7 +1960,9 @@ class ReviewStore {
         // Reopen the prompt so the check judges the edited text. `retrying` is left as it stands: the
         // part is still the wrong answer's retry until a check finishes it right, and a correction the
         // check refuses stays one. `wkCheck`'s own busy guard keeps a rapid second Enter from judging
-        // or counting it twice.
+        // or counting it twice. A meaning is judged without awaiting anything, so the screen may never
+        // render this reopened state: the verdict's cue comes from `checks` rising, not from the move
+        // out of `answering`.
         this.set({
           step: { kind: "wkReview", session: { ...session, phase: "answering" } },
         });

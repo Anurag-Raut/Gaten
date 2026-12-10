@@ -470,6 +470,7 @@ function answeringReading(patch = {}) {
     part: 'reading',
     entry: 'sひゅう',
     entryRefused: false,
+    checks: 0,
     incorrectMeaning: 0,
     incorrectReading: 0,
     ...patch,
@@ -479,7 +480,7 @@ function answeringReading(patch = {}) {
 test("a refused reading earns a wrong answer's cue, once, and only it", () => {
   const open = answeringReading();
   const refused = answeringReading({entryRefused: true});
-  const judged = answeringReading({phase: 'reviewed', incorrectReading: 1});
+  const judged = answeringReading({phase: 'reviewed', incorrectReading: 1, checks: 1});
 
   // The tap did not go through: the tone a wrong answer plays, under a key of its own.
   assert.equal(reviewRefusal(open, refused)?.tone, 'wrong');
