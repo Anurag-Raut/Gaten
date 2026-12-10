@@ -325,6 +325,59 @@ class MediaPauserTest {
         assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), sessionless.keys.dispatched)
     }
 
+    @Test
+    fun aJustPausedSessionGetsNoMediaKeyWhileMusicStillReadsActive() {
+        // Chrome keeps its audio stream open for seconds after a pause: the session already says
+        // PAUSED while isMusicActive still says true. A key here would be delivered to that session,
+        // and the play on close would start the video.
+        for (state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED)) {
+            val chrome = FakeSession("com.android.chrome", MediaPlayback(state, 0f))
+            val fixture = Fixture(listOf(chrome), musicActive = true)
+
+            fixture.pauser.pause()
+            fixture.runPending()
+            fixture.pauser.resume()
+            fixture.runPending()
+
+            assertTrue(fixture.keys.dispatched.isEmpty())
+            assertEquals(0, chrome.pauseCalls)
+            assertEquals(0, chrome.playCalls)
+        }
+    }
+
+    @Test
+    fun aSessionThatDoesNotSayItIsPausedStillGetsTheMediaKeyFallback() {
+        // A player can be audible while its session reports nothing usable.
+        for (state in listOf(null, MediaPlayback(PlaybackState.STATE_NONE, 0f))) {
+            val fixture = Fixture(
+                listOf(FakeSession("com.example.silent", state)),
+                musicActive = true
+            )
+
+            fixture.pauser.pause()
+            fixture.runPending()
+            fixture.pauser.resume()
+            fixture.runPending()
+
+            assertEquals(
+                listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
+                fixture.keys.dispatched
+            )
+        }
+    }
+
+    @Test
+    fun aPlayingSessionThatRefusesThePauseStillGetsTheKeyBesideAPausedOne() {
+        val broken = FakeSession("com.example.broken", playing).apply { pauseThrows = true }
+        val idle = FakeSession("com.android.chrome", paused)
+        val fixture = Fixture(listOf(broken, idle), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.runPending()
+
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+    }
+
     // --- the media key fallbacks: only what was playing is paused and resumed ---
 
     @Test

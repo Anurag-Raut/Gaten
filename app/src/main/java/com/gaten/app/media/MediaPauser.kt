@@ -80,7 +80,9 @@ internal interface MediaKeys {
  * Pausing is by media session ([MediaSessions.active]), which needs the notification-listener access
  * [hasNotificationAccess] reports; only sessions that are actually playing are touched. Resume plays
  * back only the sessions this instance paused, and only when they were playing at the time, so a
- * session the user had paused themselves is never started.
+ * session the user had paused themselves is never started. That holds for the media key fallback
+ * too: when no listed session is playing and one is paused or stopped, no key is sent, because the
+ * key would be delivered to that session and the play on the way out would start it.
  *
  * **A pause survives automatic dismissal.** [pause] is called the moment the frozen frame is on screen,
  * so from that instant the lookup has asked for the pause and nothing that later ends the lookup
@@ -261,6 +263,8 @@ class MediaPauser internal constructor(
         // One session at a time, and one that fails is left behind rather than taking the rest with
         // it: a stale controller in the list used to end this loop silently, so every session after
         // it — YouTube included — was never paused and no line was ever logged.
+        var anyPlaying = false
+        var anyPausedOrStopped = false
         for (controller in active) {
             val state = try {
                 controller.playbackState
@@ -270,9 +274,11 @@ class MediaPauser internal constructor(
                 continue
             }
             if (state == null || !isPlaying(state)) {
+                if (state != null && isPausedOrStopped(state)) anyPausedOrStopped = true
                 Log.d(TAG, "Not playing: ${describe(controller, state)}")
                 continue
             }
+            anyPlaying = true
             try {
                 controller.pause()
                 Log.d(TAG, "Media pause dispatched to ${controller.packageName}" +
@@ -291,8 +297,18 @@ class MediaPauser internal constructor(
         // "something is coming out of the music stream" flag; when it is set and no session was
         // pausable, send the same key a headset button would. It stays quiet when nothing plays, so
         // an overlay over silence never queues a play() for the way out.
+        //
+        // A paused or stopped session settles it the other way. `isMusicActive` stays set for several
+        // seconds after a player pauses (about ten for Chrome), and a media key goes to a session
+        // when there is one, so the play on the way out would start what the user had just paused.
         val musicActive = audio.isMusicActive()
-        if (paused.isEmpty()) pauseByKeyEvent("No pausable media session", abandoned, musicActive)
+        if (paused.isEmpty()) {
+            if (!anyPlaying && anyPausedOrStopped) {
+                Log.d(TAG, "A media session is paused or stopped - no media key event")
+            } else {
+                pauseByKeyEvent("No pausable media session", abandoned, musicActive)
+            }
+        }
         Log.d(
             TAG,
             "Media pause done: paused ${paused.size} of ${active.size} session(s)" +
@@ -383,6 +399,10 @@ class MediaPauser internal constructor(
             else -> false
         }
     }
+
+    /** States a player reports for media that was deliberately halted. */
+    private fun isPausedOrStopped(state: MediaPlayback): Boolean =
+        state.state == PlaybackState.STATE_PAUSED || state.state == PlaybackState.STATE_STOPPED
 
     /** One session as the log shows it: package, state and speed, which is what tells them apart. */
     private fun describe(controller: MediaSessionHandle, state: MediaPlayback?): String =
