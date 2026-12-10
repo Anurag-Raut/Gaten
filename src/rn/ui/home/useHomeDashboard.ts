@@ -21,32 +21,32 @@ import {
   exportStateFor,
   undoAdd,
   type ExportOutcome,
+  type ExportState,
 } from "../search/useAnkiExport";
 import {
   FREQUENT_CANDIDATES,
+  FREQUENT_SHOWN,
   HIDDEN_SNACKBAR_MS,
   leavesAfterAdd,
+  newcomerFrequentIds,
+  reconcileFrequentReload,
+  restoreFrequent,
   selectFrequent,
   withoutFrequent,
+  type FrequentRowEnter,
 } from "../search/frequentLookups";
 import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
 import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
 
 export type {HomeStreakState, HomeWeekday} from "./streak";
 
-/**
- * The one snackbar "Looked up often" raises: a word taken off the list with a left swipe, a word that
- * left it because a right swipe put it in Anki (both offer Undo), or an Undo that could not take the note back out of
- * Anki. A new one replaces the last; whatever the last one reported stays done.
- */
 export type FrequentNotice =
-  | {kind: "removed"; row: FrequentLookup}
+  | {kind: "removed"; row: FrequentLookup; index: number}
   | {
       kind: "added";
       row: FrequentLookup;
-      /** "duplicate": the word was in Anki already, so Undo only brings the row back. */
+      index: number;
       outcome: ExportOutcome;
-      /** When the add began (epoch ms): Undo deletes only notes created since. */
       since: number;
     }
   | {kind: "undoFailed"; row: FrequentLookup; message: string};
@@ -108,19 +108,31 @@ export interface HomeDashboardData {
   refreshAnki: () => void;
   refreshWaniKani: () => void;
   refreshFrequentLookups: () => void;
-  /** What the snackbar over "Looked up often" says, while it shows. */
   frequentNotice: FrequentNotice | null;
-  /** A row's left swipe: hides a word from the frequent list for good; it keeps being counted. */
+  frequentRowEnter: (entryId: number) => FrequentRowEnter;
+  frequentRollbackVersion: (entryId: number) => number;
   hideFrequent: (row: FrequentLookup) => void;
-  /** A row's right swipe: adds the word to Anki and, once it is in, hides it from the list for good. */
-  addFrequent: (row: FrequentLookup) => Promise<void>;
-  /** The snackbar's Undo: brings the word back, and takes back the note an add just wrote. */
+  beginAddFrequent: (row: FrequentLookup) => void;
+  completeAddFrequentLeave: (row: FrequentLookup) => void;
   undoFrequentNotice: () => void;
-  /** Closes the snackbar; what it reported stands. */
   dismissFrequentNotice: () => void;
 }
 
 /** How many study days Home's week and its streak are drawn from, today first. */
+
+const NO_ENTER: FrequentRowEnter = {kind: "none"};
+
+interface PendingAddSession {
+  row: FrequentLookup;
+  index: number;
+  before: ExportState["kind"];
+  since: number;
+  leaveDone: boolean;
+  removedFromList: boolean;
+  addDone: boolean;
+  addSucceeded: boolean;
+  outcome: ExportOutcome | null;
+}
 
 const EMPTY_ANKI: HomeAnkiState = {
   status: "loading",
@@ -248,14 +260,40 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const [frequentLookupsError, setFrequentLookupsError] = useState<string | null>(null);
   const [frequentAnkiReady, setFrequentAnkiReady] = useState(false);
   const [frequentNotice, setFrequentNotice] = useState<FrequentNotice | null>(null);
-  // The last hide or Undo still being saved: each waits for the one before, so the writes can never
-  // land reversed.
+  const [rollbackVersions, setRollbackVersions] = useState<Record<number, number>>({});
+  const frequentLookupsRef = useRef<FrequentLookup[]>(frequentLookups);
+  frequentLookupsRef.current = frequentLookups;
+  const frequentLookupsStatusRef = useRef<FrequentLookupsStatus>(frequentLookupsStatus);
+  frequentLookupsStatusRef.current = frequentLookupsStatus;
+  const pendingHiddenRef = useRef<Map<number, number>>(new Map());
+  const pendingRestoredRef = useRef<Map<number, {row: FrequentLookup; index: number}>>(new Map());
+  const pendingAddsRef = useRef<Map<number, PendingAddSession>>(new Map());
+  const enterIntentsRef = useRef<Map<number, FrequentRowEnter>>(new Map());
   const hiding = useRef<Promise<void>>(Promise.resolve());
-  // An add finishes whenever AnkiDroid answers; its snackbar only shows if Home is still in front.
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   const daysGeneration = useRef(0);
   const historyGeneration = useRef(0);
+
+  useEffect(() => {
+    for (const row of frequentLookups) {
+      enterIntentsRef.current.delete(row.entry.id);
+    }
+  }, [frequentLookups]);
+
+  const addPendingHidden = useCallback((entryId: number) => {
+    pendingHiddenRef.current.set(entryId, (pendingHiddenRef.current.get(entryId) ?? 0) + 1);
+  }, []);
+
+  const removePendingHidden = useCallback((entryId: number) => {
+    const count = (pendingHiddenRef.current.get(entryId) ?? 0) - 1;
+    if (count <= 0) pendingHiddenRef.current.delete(entryId);
+    else pendingHiddenRef.current.set(entryId, count);
+  }, []);
+
+  const clearPendingHidden = useCallback((entryId: number) => {
+    pendingHiddenRef.current.delete(entryId);
+  }, []);
 
   const loadStudyDays = useCallback(() => {
     const mine = daysGeneration.current + 1;
@@ -267,21 +305,15 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
         setDaily(counts);
       })
       .catch((error: unknown) => {
-        // A week that could not be read leaves the one already up alone, with the reason beside it.
         if (mine !== daysGeneration.current) return;
         setDailyError(errorMessage(error));
       });
   }, []);
 
-  /**
-   * Reads the words looked up often and drops the ones already in Anki — asking AnkiDroid only when it
-   * is installed and permitted, and only until five remain. Without AnkiDroid the list is unfiltered
-   * and Home offers no add button.
-   */
-  const loadFrequentLookups = useCallback(() => {
+  const loadFrequentLookups = useCallback((options?: {animateNewcomers?: boolean}) => {
     const mine = historyGeneration.current + 1;
     historyGeneration.current = mine;
-    setFrequentLookupsStatus((current) => current === "ready" ? "ready" : "loading");
+    setFrequentLookupsStatus((current) => (current === "ready" ? "ready" : "loading"));
     setFrequentLookupsError(null);
     void (async () => {
       const candidates = await GatenDict.frequentLookups(FREQUENT_CANDIDATES);
@@ -294,9 +326,18 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     })()
       .then(({kept, ankiReady}) => {
         if (mine !== historyGeneration.current) return;
-        // Word details resolves its entry from the search store; these rows have no search behind them.
-        primeRecentLookupHits(kept.map((row) => row.entry));
-        setFrequentLookups(kept);
+        const excludedIds = new Set(pendingHiddenRef.current.keys());
+        const restored = Array.from(pendingRestoredRef.current.values());
+        const next = reconcileFrequentReload(kept, excludedIds, restored, FREQUENT_SHOWN);
+        primeRecentLookupHits(next.map((row) => row.entry));
+        if (options?.animateNewcomers && frequentLookupsStatusRef.current === "ready") {
+          for (const entryId of newcomerFrequentIds(frequentLookupsRef.current, next)) {
+            if (!enterIntentsRef.current.has(entryId)) {
+              enterIntentsRef.current.set(entryId, {kind: "newcomer"});
+            }
+          }
+        }
+        setFrequentLookups(next);
         setFrequentAnkiReady(ankiReady);
         setFrequentLookupsStatus("ready");
         setFrequentLookupsError(null);
@@ -307,6 +348,10 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
         setFrequentLookupsError(errorMessage(error));
       });
   }, []);
+
+  const refreshFrequentLookups = useCallback(() => {
+    loadFrequentLookups();
+  }, [loadFrequentLookups]);
 
   /**
    * The two reads a mount, a foreground return and the Anki card's own retry all want: the shared
@@ -342,73 +387,197 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     }
   }, [focused, loadFrequentLookups]);
 
-  /**
-   * Takes the word off the list at once, then saves the hide and reads the list again so the next
-   * word below fills the gap. A hide that does not stick drops its own snackbar, and the reread shows
-   * the word again.
-   */
-  const persistHide = useCallback((row: FrequentLookup) => {
-    const entryId = row.entry.id;
-    setFrequentLookups((rows) => withoutFrequent(rows, entryId));
-    const saved = hiding.current
-      .catch(() => {})
-      .then(() => GatenDict.hideFromFrequent(entryId));
-    hiding.current = saved;
-    saved.then(loadFrequentLookups, (error: unknown) => {
-      console.warn("Could not hide the word from the frequent list", error);
-      setFrequentNotice((current) =>
-        current != null && current.kind !== "undoFailed" && current.row.entry.id === entryId ? null : current,
+  const persistHide = useCallback(
+    (entryId: number, alreadyExcluded: boolean) => {
+      if (!alreadyExcluded) {
+        addPendingHidden(entryId);
+        setFrequentLookups((rows) => withoutFrequent(rows, entryId));
+      }
+      const saved = hiding.current
+        .catch(() => {})
+        .then(() => GatenDict.hideFromFrequent(entryId));
+      hiding.current = saved;
+      saved.then(
+        () => {
+          removePendingHidden(entryId);
+          loadFrequentLookups({animateNewcomers: true});
+        },
+        (error: unknown) => {
+          console.warn("Could not hide the word from the frequent list", error);
+          removePendingHidden(entryId);
+          setFrequentNotice((current) =>
+            current != null && current.kind !== "undoFailed" && current.row.entry.id === entryId ? null : current,
+          );
+          loadFrequentLookups();
+        },
       );
-      loadFrequentLookups();
-    });
-  }, [loadFrequentLookups]);
+    },
+    [addPendingHidden, loadFrequentLookups, removePendingHidden],
+  );
 
-  const hideFrequent = useCallback((row: FrequentLookup) => {
-    persistHide(row);
-    setFrequentNotice({kind: "removed", row});
-  }, [persistHide]);
+  const finalizeAddSession = useCallback(
+    (session: PendingAddSession) => {
+      const entryId = session.row.entry.id;
+      if (pendingAddsRef.current.get(entryId) !== session) return;
+      pendingAddsRef.current.delete(entryId);
+      if (session.addSucceeded && session.outcome != null) {
+        persistHide(entryId, session.removedFromList);
+        if (focusedRef.current) {
+          setFrequentNotice({
+            kind: "added",
+            row: session.row,
+            index: session.index,
+            outcome: session.outcome,
+            since: session.since,
+          });
+        }
+        return;
+      }
+      if (session.removedFromList) {
+        removePendingHidden(entryId);
+        enterIntentsRef.current.set(entryId, {kind: "rollback"});
+        setFrequentLookups((rows) => restoreFrequent(rows, session.row, session.index, FREQUENT_SHOWN));
+      } else {
+        setRollbackVersions((prev) => ({...prev, [entryId]: (prev[entryId] ?? 0) + 1}));
+      }
+    },
+    [persistHide, removePendingHidden],
+  );
 
-  const addFrequent = useCallback(async (row: FrequentLookup) => {
-    const before = exportStateFor(row.entry.id).kind;
-    const since = Date.now();
-    await addToAnki(row.entry);
-    const after = exportStateFor(row.entry.id);
-    // A failure keeps the row, with the error the row already shows.
-    if (after.kind !== "done" || !leavesAfterAdd(before, after.kind)) return;
-    persistHide(row);
-    if (focusedRef.current) {
-      setFrequentNotice({kind: "added", row, outcome: after.outcome, since});
-    }
-  }, [persistHide]);
+  const hideFrequent = useCallback(
+    (row: FrequentLookup) => {
+      const entryId = row.entry.id;
+      const index = Math.max(
+        0,
+        frequentLookupsRef.current.findIndex((item) => item.entry.id === entryId),
+      );
+      pendingRestoredRef.current.delete(entryId);
+      persistHide(entryId, false);
+      setFrequentNotice({kind: "removed", row, index});
+    },
+    [persistHide],
+  );
 
-  /**
-   * Undo, in the order that keeps every write safe: first the hide still being saved, then — for an
-   * add — the note it wrote comes out of Anki (only a note created since the add began), and only
-   * then is the word shown on the list again. A note Anki would not give back still unhides the word,
-   * and the snackbar says why the note stayed.
-   */
+  const beginAddFrequent = useCallback(
+    (row: FrequentLookup) => {
+      const entryId = row.entry.id;
+      if (pendingAddsRef.current.has(entryId)) return;
+      const index = Math.max(
+        0,
+        frequentLookupsRef.current.findIndex((item) => item.entry.id === entryId),
+      );
+      const session: PendingAddSession = {
+        row,
+        index,
+        before: exportStateFor(entryId).kind,
+        since: Date.now(),
+        leaveDone: false,
+        removedFromList: false,
+        addDone: false,
+        addSucceeded: false,
+        outcome: null,
+      };
+      pendingAddsRef.current.set(entryId, session);
+      pendingRestoredRef.current.delete(entryId);
+      void addToAnki(row.entry).then(() => {
+        if (pendingAddsRef.current.get(entryId) !== session) return;
+        const after = exportStateFor(entryId);
+        session.addDone = true;
+        if (after.kind === "done" && leavesAfterAdd(session.before, after.kind)) {
+          session.addSucceeded = true;
+          session.outcome = after.outcome;
+        }
+        if (session.leaveDone) {
+          finalizeAddSession(session);
+        }
+      });
+    },
+    [finalizeAddSession],
+  );
+
+  const completeAddFrequentLeave = useCallback(
+    (row: FrequentLookup) => {
+      const entryId = row.entry.id;
+      const session = pendingAddsRef.current.get(entryId);
+      if (!session || session.leaveDone) return;
+      session.leaveDone = true;
+      if (session.addDone) {
+        finalizeAddSession(session);
+        return;
+      }
+      session.removedFromList = true;
+      addPendingHidden(entryId);
+      setFrequentLookups((rows) => withoutFrequent(rows, entryId));
+    },
+    [addPendingHidden, finalizeAddSession],
+  );
+
   const undoFrequentNotice = useCallback(() => {
     const notice = frequentNotice;
     setFrequentNotice(null);
     if (notice == null || notice.kind === "undoFailed") return;
-    const {row} = notice;
+    const {row, index} = notice;
+    const entryId = row.entry.id;
+    if (notice.kind === "removed") {
+      clearPendingHidden(entryId);
+      enterIntentsRef.current.set(entryId, {kind: "undo", direction: -1});
+      pendingRestoredRef.current.set(entryId, {row, index});
+      setFrequentLookups((rows) => restoreFrequent(rows, row, index, FREQUENT_SHOWN));
+      const undone = hiding.current
+        .catch(() => {})
+        .then(() => GatenDict.unhideFromFrequent(entryId));
+      hiding.current = undone;
+      undone.then(
+        () => {
+          pendingRestoredRef.current.delete(entryId);
+          loadFrequentLookups();
+        },
+        (error: unknown) => {
+          console.warn("Could not show the hidden word again", error);
+          pendingRestoredRef.current.delete(entryId);
+          loadFrequentLookups();
+        },
+      );
+      return;
+    }
     const undone = hiding.current
       .catch(() => {})
       .then(async () => {
-        if (notice.kind === "added" && notice.outcome === "added") {
+        let failed = false;
+        if (notice.outcome === "added") {
           const result = await undoAdd(row.entry, notice.since);
-          if (result.error != null && focusedRef.current) {
-            setFrequentNotice({kind: "undoFailed", row, message: result.error});
+          if (result.error != null) {
+            failed = true;
+            if (focusedRef.current) {
+              setFrequentNotice({kind: "undoFailed", row, message: result.error});
+            }
           }
         }
-        await GatenDict.unhideFromFrequent(row.entry.id);
+        await GatenDict.unhideFromFrequent(entryId);
+        if (!failed) {
+          clearPendingHidden(entryId);
+          enterIntentsRef.current.set(entryId, {kind: "undo", direction: 1});
+        }
       });
     hiding.current = undone;
-    undone.then(loadFrequentLookups, (error: unknown) => {
-      console.warn("Could not show the hidden word again", error);
-      loadFrequentLookups();
-    });
-  }, [frequentNotice, loadFrequentLookups]);
+    undone.then(
+      () => loadFrequentLookups(),
+      (error: unknown) => {
+        console.warn("Could not show the hidden word again", error);
+        loadFrequentLookups();
+      },
+    );
+  }, [clearPendingHidden, frequentNotice, loadFrequentLookups]);
+
+  const frequentRowEnter = useCallback(
+    (entryId: number): FrequentRowEnter => enterIntentsRef.current.get(entryId) ?? NO_ENTER,
+    [],
+  );
+
+  const frequentRollbackVersion = useCallback(
+    (entryId: number): number => rollbackVersions[entryId] ?? 0,
+    [rollbackVersions],
+  );
 
   const dismissFrequentNotice = useCallback(() => setFrequentNotice(null), []);
 
@@ -484,10 +653,13 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     frequentAnkiReady,
     refreshAnki: loadServices,
     refreshWaniKani: waniKaniStats.refresh,
-    refreshFrequentLookups: loadFrequentLookups,
+    refreshFrequentLookups,
     frequentNotice,
+    frequentRowEnter,
+    frequentRollbackVersion,
     hideFrequent,
-    addFrequent,
+    beginAddFrequent,
+    completeAddFrequentLeave,
     undoFrequentNotice,
     dismissFrequentNotice,
   };

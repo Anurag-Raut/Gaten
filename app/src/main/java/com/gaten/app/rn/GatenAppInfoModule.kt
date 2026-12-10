@@ -178,29 +178,16 @@ class GatenAppInfoModule(
         promise.resolve(null)
     }
 
-    /**
-     * Whether Home's "Looked up often" has already played its one-time swipe peek, and whether the
-     * reader has completed a swipe on it — after which the swipe hint under the list is gone for good.
-     */
     @ReactMethod
     fun getFrequentSwipeTips(promise: Promise) {
         val prefs = prefs(reactApplicationContext)
         promise.resolve(
             Arguments.createMap().apply {
-                putBoolean("peekShown", prefs.getBoolean(KEY_FREQUENT_PEEK_SHOWN, false))
                 putBoolean("swiped", prefs.getBoolean(KEY_FREQUENT_SWIPED, false))
             }
         )
     }
 
-    /** Records that the one-time swipe peek on "Looked up often" has played. */
-    @ReactMethod
-    fun markFrequentSwipePeekShown(promise: Promise) {
-        prefs(reactApplicationContext).edit().putBoolean(KEY_FREQUENT_PEEK_SHOWN, true).apply()
-        promise.resolve(null)
-    }
-
-    /** Records the reader's first completed swipe on "Looked up often", which retires the hint. */
     @ReactMethod
     fun markFrequentSwipeUsed(promise: Promise) {
         prefs(reactApplicationContext).edit().putBoolean(KEY_FREQUENT_SWIPED, true).apply()
@@ -272,7 +259,6 @@ class GatenAppInfoModule(
         /** The app's shared settings file, and the keys this module stores in it. */
         private const val PREFS_NAME = "gaten_settings"
         private const val KEY_ONBOARDING_STEP = "onboarding_step"
-        private const val KEY_FREQUENT_PEEK_SHOWN = "frequent_swipe_peek_shown"
         private const val KEY_FREQUENT_SWIPED = "frequent_swipe_used"
 
         /** The bytes of the SQLite header the schema version sits behind. */

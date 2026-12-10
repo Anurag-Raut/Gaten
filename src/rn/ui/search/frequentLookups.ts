@@ -57,9 +57,50 @@ export async function selectFrequent<T>(
   return kept;
 }
 
-/** The rows left once the reader hides [entryId] from the list, in the order given. */
 export function withoutFrequent<T extends {entry: {id: number}}>(rows: readonly T[], entryId: number): T[] {
   return rows.filter((row) => row.entry.id !== entryId);
+}
+
+export function withoutFrequentIds<T extends {entry: {id: number}}>(
+  rows: readonly T[],
+  excludedIds: ReadonlySet<number>,
+): T[] {
+  if (excludedIds.size === 0) return [...rows];
+  return rows.filter((row) => !excludedIds.has(row.entry.id));
+}
+
+export function restoreFrequent<T extends {entry: {id: number}}>(
+  rows: readonly T[],
+  row: T,
+  index: number,
+  limit: number = FREQUENT_SHOWN,
+): T[] {
+  const without = withoutFrequent(rows, row.entry.id);
+  const at = Math.max(0, Math.min(index, without.length));
+  return [...without.slice(0, at), row, ...without.slice(at)].slice(0, limit);
+}
+
+export function newcomerFrequentIds<T extends {entry: {id: number}}>(
+  previous: readonly T[],
+  next: readonly T[],
+): number[] {
+  const existing = new Set(previous.map((row) => row.entry.id));
+  return next.filter((row) => !existing.has(row.entry.id)).map((row) => row.entry.id);
+}
+
+export function reconcileFrequentReload<T extends {entry: {id: number}}>(
+  kept: readonly T[],
+  excludedIds: ReadonlySet<number>,
+  restored: ReadonlyArray<{row: T; index: number}>,
+  limit: number = FREQUENT_SHOWN,
+): T[] {
+  let next = withoutFrequentIds(kept, excludedIds);
+  for (const item of restored) {
+    if (!excludedIds.has(item.row.entry.id) && !next.some((row) => row.entry.id === item.row.entry.id)) {
+      next = restoreFrequent(next, item.row, item.index, limit);
+    }
+  }
+  return next.slice(0, limit);
 }
 
 /** What a screen reader and the long press call taking a word off "Looked up often" (a left swipe). */
@@ -174,18 +215,96 @@ export function frequentSwipeOutcome(
   return actions.left ? "remove" : "none";
 }
 
-/**
- * What teaches the swipes right now: the hint line until the reader's first completed swipe, and the
- * one-time peek on the first row — not under reduced motion, and not for a reader who has already
- * swiped. Neither shows before the stored flags are read, or on an empty list.
- */
-export function frequentSwipeTips(
-  stored: {peekShown: boolean; swiped: boolean} | null,
-  rowCount: number,
+export const FREQUENT_SLIDE_MS = 200;
+export const FREQUENT_SLIDE_MIN_MS = 120;
+export const FREQUENT_SLIDE_MAX_MS = 220;
+export const FREQUENT_COLLAPSE_MS = 220;
+export const FREQUENT_ENTER_MS = 220;
+export const FREQUENT_REENTRY_DELAY_MS = 160;
+export const FREQUENT_REENTRY_SLIDE_MS = 200;
+
+export function frequentSlideDuration(
+  offset: number,
+  velocity: number,
+  width: number,
+  direction: 1 | -1,
+): number {
+  "worklet";
+  if (width <= 0) return FREQUENT_SLIDE_MS;
+  const remaining = Math.max(0, width - Math.max(0, offset * direction));
+  if (remaining <= 0) return FREQUENT_SLIDE_MIN_MS;
+  const along = Math.max(0, velocity * direction);
+  const baseSpeed = (width * (1 - FREQUENT_SWIPE_ACT_FRACTION)) / (FREQUENT_SLIDE_MS / 1000);
+  const speed = Math.max(baseSpeed, along);
+  const ms = Math.round((remaining / speed) * 1000);
+  return Math.max(FREQUENT_SLIDE_MIN_MS, Math.min(FREQUENT_SLIDE_MAX_MS, ms));
+}
+
+export type FrequentSwipeRelease =
+  | {kind: "leave"; outcome: "add" | "remove"; direction: 1 | -1; slideMs: number; collapseMs: number}
+  | {kind: "springBack"}
+  | {kind: "snapBack"};
+
+export function frequentSwipeRelease(
+  offset: number,
+  velocity: number,
+  width: number,
+  actions: FrequentSwipeActions,
   reducedMotion: boolean,
-): {hint: boolean; peek: boolean} {
-  if (stored == null || rowCount === 0) return {hint: false, peek: false};
-  return {hint: !stored.swiped, peek: !stored.peekShown && !stored.swiped && !reducedMotion};
+): FrequentSwipeRelease {
+  "worklet";
+  const outcome = frequentSwipeOutcome(offset, velocity, width, actions);
+  if (outcome === "none") {
+    return reducedMotion ? {kind: "snapBack"} : {kind: "springBack"};
+  }
+  const direction: 1 | -1 = outcome === "add" ? 1 : -1;
+  if (reducedMotion) {
+    return {kind: "leave", outcome, direction, slideMs: 0, collapseMs: 0};
+  }
+  return {
+    kind: "leave",
+    outcome,
+    direction,
+    slideMs: frequentSlideDuration(offset, velocity, width, direction),
+    collapseMs: FREQUENT_COLLAPSE_MS,
+  };
+}
+
+export type FrequentRowEnter =
+  | {kind: "none"}
+  | {kind: "newcomer"}
+  | {kind: "undo"; direction: 1 | -1}
+  | {kind: "rollback"};
+
+export type FrequentEnterMotion =
+  | {kind: "instant"}
+  | {kind: "fadeSlideUp"; durationMs: number}
+  | {kind: "expandSlideIn"; direction: 1 | -1; expandMs: number; slideDelayMs: number; slideMs: number};
+
+export function frequentEnterMotion(
+  enter: FrequentRowEnter,
+  reducedMotion: boolean,
+): FrequentEnterMotion {
+  if (reducedMotion || enter.kind === "none") return {kind: "instant"};
+  if (enter.kind === "newcomer") {
+    return {kind: "fadeSlideUp", durationMs: FREQUENT_ENTER_MS};
+  }
+  const direction: 1 | -1 = enter.kind === "rollback" ? 1 : enter.direction;
+  return {
+    kind: "expandSlideIn",
+    direction,
+    expandMs: FREQUENT_COLLAPSE_MS,
+    slideDelayMs: FREQUENT_REENTRY_DELAY_MS,
+    slideMs: FREQUENT_REENTRY_SLIDE_MS,
+  };
+}
+
+export function showFrequentSwipeHint(
+  stored: {swiped: boolean} | null,
+  rowCount: number,
+): boolean {
+  if (stored == null || rowCount === 0) return false;
+  return !stored.swiped;
 }
 
 /**

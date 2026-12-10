@@ -160,17 +160,12 @@ test('the In Anki panel never arms or acts, and a disabled direction never acts'
   assert.equal(model.frequentSwipeOutcome(-300, 0, width, noAnki), 'remove');
 });
 
-test('the hint shows until the first swipe, and the peek plays once without reduced motion', () => {
-  const tips = model.frequentSwipeTips;
-  const fresh = {peekShown: false, swiped: false};
-  assert.deepEqual(tips(fresh, 3, false), {hint: true, peek: true});
-  assert.deepEqual(tips(fresh, 3, true), {hint: true, peek: false});
-  assert.deepEqual(tips({peekShown: true, swiped: false}, 3, false), {hint: true, peek: false});
-  assert.deepEqual(tips({peekShown: false, swiped: true}, 3, false), {hint: false, peek: false});
-  assert.deepEqual(tips({peekShown: true, swiped: true}, 3, false), {hint: false, peek: false});
-  // Nothing before the stored flags are read, and nothing on an empty list.
-  assert.deepEqual(tips(null, 3, false), {hint: false, peek: false});
-  assert.deepEqual(tips(fresh, 0, false), {hint: false, peek: false});
+test('the hint shows until the first swipe, and never before flags load or on an empty list', () => {
+  const show = model.showFrequentSwipeHint;
+  assert.equal(show({swiped: false}, 3), true);
+  assert.equal(show({swiped: true}, 3), false);
+  assert.equal(show(null, 3), false);
+  assert.equal(show({swiped: false}, 0), false);
 });
 
 test('a row leaves after a right swipe only when it put the word in Anki', () => {
@@ -190,4 +185,116 @@ test('Undo of an add deletes only notes created since the swipe', () => {
 test('the hint only teaches the right swipe when it can add', () => {
   assert.equal(model.frequentSwipeHint(true), 'Swipe right to add to Anki · left to remove');
   assert.equal(model.frequentSwipeHint(false), 'Swipe left to remove');
+});
+
+test('slide-out duration reflects remaining distance and release velocity within bounds', () => {
+  const width = 400;
+  assert.equal(model.frequentSlideDuration(160, 0, width, 1), model.FREQUENT_SLIDE_MS);
+  assert.equal(model.frequentSlideDuration(-160, 0, width, -1), model.FREQUENT_SLIDE_MS);
+  assert.equal(model.frequentSlideDuration(0, 0, width, 1), model.FREQUENT_SLIDE_MAX_MS);
+  assert.equal(model.frequentSlideDuration(390, 0, width, 1), model.FREQUENT_SLIDE_MIN_MS);
+  assert.equal(model.frequentSlideDuration(160, 2400, width, 1), model.FREQUENT_SLIDE_MIN_MS);
+  const brisk = model.frequentSlideDuration(160, 1500, width, 1);
+  assert.ok(brisk >= model.FREQUENT_SLIDE_MIN_MS && brisk < model.FREQUENT_SLIDE_MS);
+  assert.equal(model.frequentSlideDuration(160, -1500, width, 1), model.FREQUENT_SLIDE_MS);
+  assert.equal(model.frequentSlideDuration(0, 0, 0, 1), model.FREQUENT_SLIDE_MS);
+});
+
+test('swipe release chooses slide+collapse, springBack, or instant under reduced motion', () => {
+  const width = 400;
+  const all = model.frequentSwipeActions(true, 'idle');
+  assert.deepEqual(model.frequentSwipeRelease(160, 0, width, all, false), {
+    kind: 'leave',
+    outcome: 'add',
+    direction: 1,
+    slideMs: model.FREQUENT_SLIDE_MS,
+    collapseMs: model.FREQUENT_COLLAPSE_MS,
+  });
+  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, false), {
+    kind: 'leave',
+    outcome: 'remove',
+    direction: -1,
+    slideMs: model.FREQUENT_SLIDE_MS,
+    collapseMs: model.FREQUENT_COLLAPSE_MS,
+  });
+  assert.deepEqual(model.frequentSwipeRelease(160, 0, width, all, true), {
+    kind: 'leave',
+    outcome: 'add',
+    direction: 1,
+    slideMs: 0,
+    collapseMs: 0,
+  });
+  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, true), {
+    kind: 'leave',
+    outcome: 'remove',
+    direction: -1,
+    slideMs: 0,
+    collapseMs: 0,
+  });
+  assert.deepEqual(model.frequentSwipeRelease(80, 0, width, all, false), {kind: 'springBack'});
+  assert.deepEqual(model.frequentSwipeRelease(80, 0, width, all, true), {kind: 'snapBack'});
+  const inAnki = model.frequentSwipeActions(true, 'done');
+  assert.deepEqual(model.frequentSwipeRelease(100, 2000, width, inAnki, false), {kind: 'springBack'});
+  const noAnki = model.frequentSwipeActions(false, 'idle');
+  assert.deepEqual(model.frequentSwipeRelease(300, 0, width, noAnki, false), {kind: 'springBack'});
+});
+
+test('row enter motion picks instant, newcomer fadeSlideUp, or rollback/undo expandSlideIn', () => {
+  assert.deepEqual(model.frequentEnterMotion({kind: 'none'}, false), {kind: 'instant'});
+  assert.deepEqual(model.frequentEnterMotion({kind: 'newcomer'}, false), {
+    kind: 'fadeSlideUp',
+    durationMs: model.FREQUENT_ENTER_MS,
+  });
+  assert.deepEqual(model.frequentEnterMotion({kind: 'rollback'}, false), {
+    kind: 'expandSlideIn',
+    direction: 1,
+    expandMs: model.FREQUENT_COLLAPSE_MS,
+    slideDelayMs: model.FREQUENT_REENTRY_DELAY_MS,
+    slideMs: model.FREQUENT_REENTRY_SLIDE_MS,
+  });
+  assert.deepEqual(model.frequentEnterMotion({kind: 'undo', direction: -1}, false), {
+    kind: 'expandSlideIn',
+    direction: -1,
+    expandMs: model.FREQUENT_COLLAPSE_MS,
+    slideDelayMs: model.FREQUENT_REENTRY_DELAY_MS,
+    slideMs: model.FREQUENT_REENTRY_SLIDE_MS,
+  });
+  assert.deepEqual(model.frequentEnterMotion({kind: 'undo', direction: 1}, false), {
+    kind: 'expandSlideIn',
+    direction: 1,
+    expandMs: model.FREQUENT_COLLAPSE_MS,
+    slideDelayMs: model.FREQUENT_REENTRY_DELAY_MS,
+    slideMs: model.FREQUENT_REENTRY_SLIDE_MS,
+  });
+  assert.deepEqual(model.frequentEnterMotion({kind: 'newcomer'}, true), {kind: 'instant'});
+  assert.deepEqual(model.frequentEnterMotion({kind: 'rollback'}, true), {kind: 'instant'});
+  assert.deepEqual(model.frequentEnterMotion({kind: 'undo', direction: -1}, true), {kind: 'instant'});
+});
+
+test('optimistic removal, rollback restore, newcomer detection, and reload reconciliation', () => {
+  const row = (id) => ({entry: {id}, count: 2});
+  const initial = [1, 2, 3, 4, 5].map(row);
+  const afterRemove = model.withoutFrequent(initial, 2);
+  assert.deepEqual(afterRemove.map((r) => r.entry.id), [1, 3, 4, 5]);
+
+  const afterRollback = model.restoreFrequent(afterRemove, row(2), 1);
+  assert.deepEqual(afterRollback.map((r) => r.entry.id), [1, 2, 3, 4, 5]);
+
+  const withReplacement = [1, 3, 4, 5, 6].map(row);
+  assert.deepEqual(model.newcomerFrequentIds(afterRemove, withReplacement), [6]);
+
+  const afterUndoTrimmed = model.restoreFrequent(withReplacement, row(2), 1, 5);
+  assert.deepEqual(afterUndoTrimmed.map((r) => r.entry.id), [1, 2, 3, 4, 5]);
+
+  const clamped = model.restoreFrequent([row(1)], row(9), 99, 5);
+  assert.deepEqual(clamped.map((r) => r.entry.id), [1, 9]);
+
+  const deduped = model.restoreFrequent([row(1), row(2), row(3)], row(2), 0, 5);
+  assert.deepEqual(deduped.map((r) => r.entry.id), [2, 1, 3]);
+
+  const staleReload = model.reconcileFrequentReload(initial, new Set([2]), []);
+  assert.deepEqual(staleReload.map((r) => r.entry.id), [1, 3, 4, 5]);
+
+  const staleBeforeUnhide = model.reconcileFrequentReload(withReplacement, new Set(), [{row: row(2), index: 1}]);
+  assert.deepEqual(staleBeforeUnhide.map((r) => r.entry.id), [1, 2, 3, 4, 5]);
 });

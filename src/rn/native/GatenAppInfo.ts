@@ -16,15 +16,10 @@ interface GatenAppInfoNative {
   getOnboardingStep(): Promise<number>;
   setOnboardingStep(step: number): Promise<void>;
   getFrequentSwipeTips?(): Promise<FrequentSwipeTips>;
-  markFrequentSwipePeekShown?(): Promise<void>;
   markFrequentSwipeUsed?(): Promise<void>;
 }
 
-/** What Home's "Looked up often" remembers about teaching its swipes. */
 export interface FrequentSwipeTips {
-  /** True once the one-time peek has played on the first row. */
-  peekShown: boolean;
-  /** True once the reader has completed a swipe; the hint line is then gone for good. */
   swiped: boolean;
 }
 
@@ -128,23 +123,12 @@ export function setOnboardingStep(step: number): Promise<void> {
   return GatenAppInfo.setOnboardingStep(step);
 }
 
-/**
- * What "Looked up often" remembers about teaching its swipes. A build without the native methods
- * answers as if both had happened, so nothing is taught over and over.
- */
 export function getFrequentSwipeTips(): Promise<FrequentSwipeTips> {
   const fn = nativeAppInfo?.getFrequentSwipeTips;
-  if (typeof fn !== "function") return Promise.resolve({peekShown: true, swiped: true});
+  if (typeof fn !== "function") return Promise.resolve({swiped: true});
   return fn.call(nativeAppInfo);
 }
 
-/** Records that the one-time swipe peek has played. */
-export function markFrequentSwipePeekShown(): Promise<void> {
-  const fn = nativeAppInfo?.markFrequentSwipePeekShown;
-  return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve();
-}
-
-/** Records the reader's first completed swipe, which retires the hint line. */
 export function markFrequentSwipeUsed(): Promise<void> {
   const fn = nativeAppInfo?.markFrequentSwipeUsed;
   return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve();

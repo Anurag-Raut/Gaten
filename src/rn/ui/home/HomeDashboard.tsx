@@ -4,14 +4,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import React, {useMemo} from "react";
+import React, {useCallback, useMemo, useRef, useState} from "react";
 import {
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
-import {useReducedMotion} from "react-native-reanimated";
 import {useTheme} from "../theme";
 import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
@@ -24,7 +23,8 @@ import {
   REMOVE_FREQUENT_LABEL,
   frequentSwipeActions,
   frequentSwipeHint,
-  frequentSwipeTips,
+  showFrequentSwipeHint,
+  type FrequentRowEnter,
 } from "../search/frequentLookups";
 import {useAnkiExport} from "../search/useAnkiExport";
 import type {WordOrigin} from "../navigation";
@@ -39,7 +39,11 @@ import {
   StreakFlameMark,
   ToriiServiceMark,
 } from "./HomeArtwork";
-import {FrequentSwipeRow, useFrequentSwipeTips} from "./FrequentSwipeRow";
+import {
+  FrequentSwipeRow,
+  useFrequentSwipeTips,
+  type FrequentSwipeRowHandle,
+} from "./FrequentSwipeRow";
 
 type HomeDashboardProps = {
   home: HomeDashboardData;
@@ -488,13 +492,6 @@ function ServiceCard({
   );
 }
 
-/**
- * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
- * worth a card. Each row opens the word and shows how often it was looked up in 30 days. A swipe right
- * adds it to the configured deck, the way Word details does (only when AnkiDroid is connected); a swipe
- * left takes it off this list; either way the row then leaves the list. A muted line under the heading
- * says so until the reader's first swipe, and the first row peeks both panels once.
- */
 function FrequentLookups({
   home,
   onOpenWord,
@@ -506,9 +503,8 @@ function FrequentLookups({
 }) {
   const {colors} = useTheme();
   const {frequentLookups, frequentLookupsError, frequentLookupsStatus, frequentAnkiReady} = home;
-  const reducedMotion = useReducedMotion();
-  const {tips, markPeekPlayed, markSwiped} = useFrequentSwipeTips();
-  const teach = frequentSwipeTips(tips, frequentLookups.length, reducedMotion);
+  const {tips, markSwiped} = useFrequentSwipeTips();
+  const showHint = showFrequentSwipeHint(tips, frequentLookups.length);
 
   return (
     <View style={styles.recentSection}>
@@ -517,8 +513,7 @@ function FrequentLookups({
           Looked up often
         </Text>
       </View>
-      {/* Above the rows: under them it sat behind the floating tab bar until the page was scrolled. */}
-      {teach.hint ? (
+      {showHint ? (
         <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
           {frequentSwipeHint(frequentAnkiReady)}
         </Text>
@@ -531,11 +526,12 @@ function FrequentLookups({
               row={row}
               last={index === frequentLookups.length - 1}
               canAdd={frequentAnkiReady}
-              peek={index === 0 && teach.peek}
-              onPeekPlayed={markPeekPlayed}
+              enter={home.frequentRowEnter(row.entry.id)}
+              rollbackVersion={home.frequentRollbackVersion(row.entry.id)}
               onSwiped={markSwiped}
               onOpen={() => onOpenWord(row.entry.id, "home")}
-              onAdd={() => void home.addFrequent(row)}
+              onBeginAdd={() => home.beginAddFrequent(row)}
+              onCompleteAddLeave={() => home.completeAddFrequentLeave(row)}
               onRemove={() => home.hideFrequent(row)}
             />
           ))}
@@ -587,92 +583,126 @@ function FrequentLookups({
   );
 }
 
-/**
- * One word looked up often: the shared lookup row and its count, swiped for its two actions — right
- * adds the word to Anki (the same export store Word details uses), left takes it off this list; either
- * way the row leaves the list once that is done. While an add runs, a spinner stands where the count
- * is and the row takes no swipe. A long press is a shortcut for removing, and both actions are the
- * row's accessibility actions too, so neither needs a swipe.
- */
 function FrequentLookupRow({
   row,
   last,
   canAdd,
-  peek,
-  onPeekPlayed,
+  enter,
+  rollbackVersion,
   onSwiped,
   onOpen,
-  onAdd,
+  onBeginAdd,
+  onCompleteAddLeave,
   onRemove,
 }: {
   row: FrequentLookup;
   last: boolean;
   canAdd: boolean;
-  peek: boolean;
-  onPeekPlayed: () => void;
+  enter: FrequentRowEnter;
+  rollbackVersion: number;
   onSwiped: () => void;
   onOpen: () => void;
-  onAdd: () => void;
+  onBeginAdd: () => void;
+  onCompleteAddLeave: () => void;
   onRemove: () => void;
 }) {
   const {colors} = useTheme();
   const anki = useAnkiExport();
   const exportState = anki.exportFor(row.entry.id);
+  const swipeRef = useRef<FrequentSwipeRowHandle>(null);
+  const [leaving, setLeaving] = useState(false);
   const failure = exportState.kind === "failed" ? exportState.message : null;
+  const frozenFailureRef = useRef<string | null>(failure);
+  if (!leaving) {
+    frozenFailureRef.current = failure;
+  }
+  const shownFailure = leaving ? frozenFailureRef.current : failure;
   const swipe = frequentSwipeActions(canAdd, exportState.kind);
-  // One object per state, so the row's pan is only rebuilt when what it does changes.
-  const actions = useMemo(() => swipe, [swipe.right, swipe.left, swipe.busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const actions = useMemo(() => swipe, [swipe.right, swipe.left, swipe.busy]);
+  const frozenActionsRef = useRef(actions);
+  if (!leaving) {
+    frozenActionsRef.current = actions;
+  }
+  const activeActions = leaving ? frozenActionsRef.current : actions;
   const headword = displayHeadword(row.entry);
+
+  const triggerAdd = useCallback(() => {
+    swipeRef.current?.leave("add");
+  }, []);
+
+  const triggerRemove = useCallback(() => {
+    swipeRef.current?.leave("remove");
+  }, []);
+
+  const handleLeaveStart = useCallback(
+    (outcome: "add" | "remove") => {
+      if (outcome === "add") onBeginAdd();
+    },
+    [onBeginAdd],
+  );
+
+  const handleLeaveComplete = useCallback(
+    (outcome: "add" | "remove", fromSwipe: boolean) => {
+      if (fromSwipe) onSwiped();
+      if (outcome === "add") onCompleteAddLeave();
+      else onRemove();
+    },
+    [onCompleteAddLeave, onRemove, onSwiped],
+  );
+
   const a11yActions: LookupRowAction[] = [];
-  if (actions.right === "add") a11yActions.push({label: ADD_FREQUENT_LABEL, run: onAdd});
-  if (actions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: onRemove});
-  const rule = !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant};
-  return (
-    <View style={rule || undefined}>
-      <FrequentSwipeRow
-        actions={actions}
-        peek={peek}
-        onPeekPlayed={onPeekPlayed}
-        onAdd={onAdd}
-        onRemove={onRemove}
-        onSwiped={onSwiped}
+  if (activeActions.right === "add") a11yActions.push({label: ADD_FREQUENT_LABEL, run: triggerAdd});
+  if (activeActions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: triggerRemove});
+  const dividerStyle = !last ? {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant} : undefined;
+  const footer =
+    shownFailure != null ? (
+      <Text
+        accessibilityLiveRegion="polite"
+        style={[typeScale.bodySmall, styles.frequentFailure, {color: colors.error}]}
       >
-        <LookupWordRow
-          hit={row.entry}
-          last
-          onPress={onOpen}
-          actions={a11yActions}
-          onLongPress={actions.left ? onRemove : undefined}
-          trailing={
-            actions.busy ? (
-              <View
-                accessible
-                accessibilityLabel={`Adding ${headword} to Anki`}
-                accessibilityState={{busy: true}}
-                style={styles.frequentBusy}
-              >
-                <BusySpinner size={18} color={colors.accent} />
-              </View>
-            ) : (
-              <Text
-                accessibilityLabel={`Looked up ${row.count} times`}
-                style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
-              >
-                {row.count}×
-              </Text>
-            )
-          }
-        />
-      </FrequentSwipeRow>
-      {failure != null ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[typeScale.bodySmall, styles.frequentFailure, {color: colors.error}]}
-        >
-          Could not add {headword} to Anki. {failure}
-        </Text>
-      ) : null}
-    </View>
+        Could not add {headword} to Anki. {shownFailure}
+      </Text>
+    ) : null;
+
+  return (
+    <FrequentSwipeRow
+      ref={swipeRef}
+      actions={activeActions}
+      enter={enter}
+      rollbackVersion={rollbackVersion}
+      dividerStyle={dividerStyle}
+      footer={footer}
+      onLeaveStart={handleLeaveStart}
+      onLeaveComplete={handleLeaveComplete}
+      onLeavingChange={setLeaving}
+    >
+      <LookupWordRow
+        hit={row.entry}
+        last
+        onPress={onOpen}
+        actions={a11yActions}
+        onLongPress={activeActions.left ? triggerRemove : undefined}
+        trailing={
+          !leaving && activeActions.busy ? (
+            <View
+              accessible
+              accessibilityLabel={`Adding ${headword} to Anki`}
+              accessibilityState={{busy: true}}
+              style={styles.frequentBusy}
+            >
+              <BusySpinner size={18} color={colors.accent} />
+            </View>
+          ) : (
+            <Text
+              accessibilityLabel={`Looked up ${row.count} times`}
+              style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
+            >
+              {row.count}×
+            </Text>
+          )
+        }
+      />
+    </FrequentSwipeRow>
   );
 }
 

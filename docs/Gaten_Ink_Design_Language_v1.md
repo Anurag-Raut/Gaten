@@ -366,23 +366,34 @@ left** takes the word off the list for good (it is still counted): an error-colo
 **Remove** opens on the right. A release past 40 % of the row's width (or a fast flick past 20 %)
 acts, and the phone ticks as the row crosses that point; anything less springs back. The pan takes a
 sideways drag after 12 dp and gives way after 10 dp of vertical travel, so the page still scrolls, and
-it holds the tab pager still while it owns the finger. Once an add lands the row leaves the list and
-the snackbar says **Added {word} to Anki** with Undo, which deletes only the note that add wrote and
-brings the row back; while it runs a spinner stands where the count was and the row takes no swipe. A
-failure keeps the row with one error line under it, and a swipe right tries again. A removed row
-slides away, the next word fills the gap, and the snackbar says **{word} removed from this list** with
-Undo. A word already in Anki opens a quiet **In Anki** panel (`accentSubtle`) that never acts and
-springs back. Without AnkiDroid the list is unfiltered and a right swipe does nothing; left still
-removes. Long-press is a shortcut for removing, and both actions are also the row's accessibility
-actions, so neither needs a swipe.
+it holds the tab pager still while it owns the finger.
 
-The swipes are taught twice. A muted `bodySmall` line in `onSurfaceVariant` under the heading, above
-the rows so the floating tab bar does not cover it before the page is scrolled, **Swipe right to add
-to Anki · left to remove**, shows until the reader completes a first swipe, then is
-gone for good; without AnkiDroid it reads **Swipe left to remove**. The first time the list shows
-with a row, the first row peeks once — a little right, then left, showing both panels, then home —
-unless the system asks for reduced motion. Both are stored flags. One snackbar at a time: a new one
-replaces the last, and what the last reported stands.
+When either swipe acts, the row continues sliding fully off-screen in the swipe direction using the
+release velocity (120–220 ms, 200 ms from the 40 % threshold at rest, cubic ease-out, no spring back).
+Its slot then collapses to zero height over 220 ms on the shared emphasized curve `(0.2, 0, 0, 1)` so
+the rows below move up smoothly to fill the gap, and the row leaves local state once its height
+reaches zero. On a **left swipe**, the hide persists and the snackbar says **{word} removed from this
+list** with Undo. On a **right swipe**, the slide-out and collapse run immediately and optimistically
+while the Anki export is in flight: on success the hide persists and the snackbar says **Added {word}
+to Anki** with Undo (deleting only notes created after the action); on failure the row animates back
+into its original slot (height expands over 220 ms on the emphasized curve, then the row slides in
+from the right over 200 ms after a 160 ms stagger) with one error line under it, and a swipe right
+tries again. When the list reloads with its next candidate, the newcomer at the bottom enters over
+220 ms on the emphasized curve (height expand, fade and 12 dp upward glide) while existing rows keep
+their identity by entry id without jumping. On **Undo** (either action), the row re-enters at its
+original position with the same height expand (220 ms) and slide/fade-in (200 ms after 160 ms), moving
+the rows below down smoothly. Under reduced motion (`useReducedMotion`), rows skip slide, collapse and
+re-entry transitions and update instantly. A word already in Anki opens a quiet **In Anki** panel
+(`accentSubtle`) that never acts and springs back. Without AnkiDroid the list is unfiltered and a
+right swipe does nothing; left still removes. Long-press is a shortcut for removing, and both actions
+are also the row's accessibility actions (using the same 220 ms slide-out and 220 ms collapse, or
+instant under reduced motion), so neither needs a swipe.
+
+The swipes are taught by a muted `bodySmall` line in `onSurfaceVariant` under the heading, above the
+rows so the floating tab bar does not cover it before the page is scrolled: **Swipe right to add to
+Anki · left to remove**, shown until the reader completes a first swipe (`frequent_swipe_used`), then
+gone for good; without AnkiDroid it reads **Swipe left to remove**. There is no initial peek
+animation. One snackbar at a time: a new one replaces the last, and what the last reported stands.
 
 The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
 up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five
