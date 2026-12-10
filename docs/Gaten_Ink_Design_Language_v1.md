@@ -654,9 +654,9 @@ underline beneath it stays the accent.
   on'yomi` / `kun'yomi` (the other reading of a kanji), `Type the reading in kana.` (the kanji typed back),
   `Type “nn” for ん before a vowel or y.` (こにゃ where こんや is wanted), and `That's the meaning. Type the
   reading.` (English on a reading prompt). Reviews and lesson quizzes share these checks.
-- **Wrap up** is a quiet accent text control under the progress line. On, no new subject starts: subjects with a
-  part answered plus up to ten already queued are finished, then the normal summary; **Resume all** restores the
-  queue in order. Reviews per session (Settings, WaniKani: All or 10-100 in tens, per account) takes the first N
+- **Wrap up** is a quiet accent text control under the progress line. On, at most ten subjects are left to
+  finish: the one on screen and every half-done one (all of them, even past ten), then the next in the queue,
+  then the normal summary; **Resume all** restores the queue in order. Reviews per session (Settings, WaniKani: All or 10-100 in tens, per account) takes the first N
   due subjects.
 - **Saving** is stated above the scrolling card, directly under the progress line, while
   `phase === submitting`: a `BusyRow` reading **`Saving to WaniKani`** stays on screen at any scroll

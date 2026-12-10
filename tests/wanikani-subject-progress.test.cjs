@@ -47,8 +47,8 @@ test('wrap-up-trimmed order shrinks total to the kept subjects', () => {
   const full = twoPart(30);
   const trimmed = wrapUpOrder(full, 3);
   assert.deepEqual(subjectProgress(full, 3), {done: 0, total: 30});
-  assert.deepEqual(subjectProgress(trimmed, 3), {done: 0, total: 13});
-  assert.deepEqual(subjectProgress(trimmed, trimmed.length), {done: 13, total: 13});
+  assert.deepEqual(subjectProgress(trimmed, 3), {done: 0, total: 10});
+  assert.deepEqual(subjectProgress(trimmed, trimmed.length), {done: 10, total: 10});
 });
 
 test('cursor at or past the end reports done equal to total, and empty order reports zeros', () => {

@@ -1,29 +1,59 @@
 /**
- * Wrap up: no new subjects start; subjects with a part answered are finished plus up to ten already
- * queued; tapping again restores the queue in order. Pure helpers, then the real store.
+ * Wrap up: at most ten subjects are left to finish, the one on screen and the half-done ones first;
+ * tapping again restores the queue in order. Pure helpers, then the real store.
  */
 const test = require('node:test');
 const {assert, loadTypeScript, item, until, openReviews, session} = require('./wanikani-session-harness.cjs');
 
-const {wrapUpOrder, restoreOrder, WRAP_UP_EXTRA_SUBJECTS} = loadTypeScript('src/rn/ui/review/review-session.ts');
+const {wrapUpOrder, restoreOrder, WRAP_UP_SUBJECTS} = loadTypeScript('src/rn/ui/review/review-session.ts');
 
 const subjectsOf = (order) => [...new Set(order.map((p) => p.index))];
+/** The subjects with a prompt at or after the cursor. */
+const owedAt = (order, cursor) => subjectsOf(order.slice(cursor)).sort((a, b) => a - b);
+const range = (n) => Array.from({length: n}, (_, index) => index);
 /** Meanings 0..n-1, then readings 0..n-1: every subject has two parts, far apart. */
 const twoPart = (n) => [
   ...Array.from({length: n}, (_, index) => ({index, part: 'meaning'})),
   ...Array.from({length: n}, (_, index) => ({index, part: 'reading'})),
 ];
 
-test('wrap-up keeps the started subjects whole and ten queued ones', () => {
+test('three half-done subjects and plenty waiting leave ten to finish', () => {
   const order = twoPart(30);
   const trimmed = wrapUpOrder(order, 3); // meanings of 0,1,2 answered; 3 on screen
-  assert.equal(WRAP_UP_EXTRA_SUBJECTS, 10);
-  // started: 0,1,2; waiting: 3..12 (10 of them, the on-screen one first).
-  assert.deepEqual(subjectsOf(trimmed), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  assert.equal(trimmed.length, 26, 'every kept subject keeps both parts');
+  assert.equal(WRAP_UP_SUBJECTS, 10);
+  // half-done: 0,1,2; on screen: 3; the queue fills the other six places.
+  assert.deepEqual(owedAt(trimmed, 3), range(10));
+  assert.equal(trimmed.length, 20, 'every kept subject keeps both parts');
   const positions = trimmed.map((p) => order.indexOf(p));
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b), 'relative order is untouched');
   assert.deepEqual(trimmed.slice(0, 4), order.slice(0, 4), 'the prompt on screen and behind it stay');
+});
+
+test('the untouched subject on screen counts toward the ten', () => {
+  const trimmed = wrapUpOrder(twoPart(30), 0);
+  assert.deepEqual(owedAt(trimmed, 0), range(10));
+  // On screen from the back of the queue, so queue order alone would not have reached it.
+  const order = [{index: 20, part: 'meaning'}, ...twoPart(20), {index: 20, part: 'reading'}];
+  assert.deepEqual(owedAt(wrapUpOrder(order, 0), 0), [...range(9), 20]);
+});
+
+test('ten or more half-done subjects are all kept and nothing new starts', () => {
+  const order = twoPart(30);
+  // meanings of 0..11 answered; 12, untouched, on screen.
+  const trimmed = wrapUpOrder(order, 12);
+  assert.deepEqual(owedAt(trimmed, 12), range(13), 'the half-done ones and the one on screen');
+  assert.deepEqual(trimmed.slice(0, 13), order.slice(0, 13));
+  assert.equal(trimmed.length, 26);
+  assert.deepEqual(restoreOrder(order, trimmed, 12), order, 'toggling back restores the full queue');
+  // Exactly ten half-done: only the one on screen joins them.
+  assert.deepEqual(owedAt(wrapUpOrder(order, 10), 10), range(11));
+});
+
+test('finished subjects behind the reader stay and take none of the ten places', () => {
+  const order = [{index: 30, part: 'meaning'}, {index: 30, part: 'reading'}, ...twoPart(30)];
+  const trimmed = wrapUpOrder(order, 2);
+  assert.deepEqual(trimmed.slice(0, 2), order.slice(0, 2));
+  assert.deepEqual(owedAt(trimmed, 2), range(10));
 });
 
 test('a short queue and a started-only tail are kept as they are', () => {
@@ -32,7 +62,7 @@ test('a short queue and a started-only tail are kept as they are', () => {
   const late = wrapUpOrder(twoPart(20), 20); // every meaning answered, readings left
   assert.equal(late.length, 40, 'nothing new to start, so nothing is dropped');
   const none = wrapUpOrder(twoPart(30), 0, 0);
-  assert.deepEqual(subjectsOf(none), [0], 'with no extra allowance only the screen subject stays');
+  assert.deepEqual(subjectsOf(none), [0], 'with no allowance only the screen subject stays');
 });
 
 test('restoring brings every dropped prompt back after the reader, in order, none twice', () => {
@@ -77,7 +107,7 @@ test('the store trims on wrap-up, restores on the second tap, and ends with the 
   assert.equal(wrapped.wrapUp, true);
   assert.equal(wrapped.fullOrder, full);
   assert.equal(wrapped.order.length, wrapped.totalParts);
-  assert.ok(wrapped.totalParts < 60);
+  assert.equal(subjectsOf(wrapped.order.slice(wrapped.cursor)).length, 10, 'ten subjects left to finish');
   assert.equal(wrapped.cursor, 3, 'the reader stays on the same prompt');
   assert.deepEqual(wrapped.order.slice(0, 4), full.slice(0, 4));
 

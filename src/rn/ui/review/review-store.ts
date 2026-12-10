@@ -130,8 +130,8 @@ export interface WaniKaniSession {
    */
   refusalText: string | null;
   /**
-   * True once the reader has asked to wrap up: no new subject starts, the subjects already begun and
-   * a handful already queued are finished, and the session ends with its normal summary.
+   * True once the reader has asked to wrap up: only a few subjects are left to finish
+   * (`WRAP_UP_SUBJECTS`), and the session ends with its normal summary.
    */
   wrapUp: boolean;
   /** The queue as it stood before a wrap-up trimmed it, so tapping Wrap up again can restore it. */
@@ -2097,10 +2097,11 @@ class ReviewStore {
   }
 
   /**
-   * Wrap up, or take it back. On, no new subject starts: the subjects with a part already answered
-   * are finished, together with the next few already queued (`WRAP_UP_EXTRA_SUBJECTS`), and the
-   * session ends with its normal summary. Off, the queue is whole again, in its own order, from the
-   * prompt on screen. Not offered while an answer is being sent, so it never reshapes a write.
+   * Wrap up, or take it back. On, at most `WRAP_UP_SUBJECTS` subjects are left to finish: the one on
+   * screen and the half-done ones first (more than that many are all kept), then the next in the
+   * queue, and the session ends with its normal summary. Off, the queue is whole again, in its own
+   * order, from the prompt on screen. Not offered while an answer is being sent, so it never
+   * reshapes a write.
    */
   wkToggleWrapUp() {
     const step = this.state.step;
