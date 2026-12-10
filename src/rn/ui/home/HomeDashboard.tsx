@@ -16,10 +16,16 @@ import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
 import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
-import {displayHeadword, type FrequentLookup, type SearchResult} from "../../native/GatenDict";
-import {LookupWordRow} from "../search/LookupRows";
-import {HIDE_FREQUENT_LABEL} from "../search/frequentLookups";
-import {useAnkiExport, type AnkiExport, type ExportState} from "../search/useAnkiExport";
+import {displayHeadword, type FrequentLookup} from "../../native/GatenDict";
+import {LookupWordRow, type LookupRowAction} from "../search/LookupRows";
+import {
+  ADD_FREQUENT_LABEL,
+  REMOVE_FREQUENT_LABEL,
+  frequentRowControls,
+  type FrequentAddSlot,
+} from "../search/frequentLookups";
+import {useAnkiExport} from "../search/useAnkiExport";
+import type {IconName} from "../icons";
 import type {WordOrigin} from "../navigation";
 import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
@@ -482,8 +488,9 @@ function ServiceCard({
 
 /**
  * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
- * worth a card. Each row opens the word, shows how often it was looked up in 30 days, and — when
- * AnkiDroid is connected — adds it to the configured deck in one tap, the way Word details does.
+ * worth a card. Each row opens the word, shows how often it was looked up in 30 days, and ends in
+ * `+` (add to the configured deck, the way Word details does — only when AnkiDroid is connected) and
+ * `−` (take it off this list); either way the row then leaves the list.
  */
 function FrequentLookups({
   home,
@@ -513,7 +520,8 @@ function FrequentLookups({
               last={index === frequentLookups.length - 1}
               canAdd={frequentAnkiReady}
               onOpen={() => onOpenWord(row.entry.id, "home")}
-              onHide={() => home.hideFrequent(row)}
+              onAdd={() => void home.addFrequent(row)}
+              onRemove={() => home.hideFrequent(row)}
             />
           ))}
         </View>
@@ -565,33 +573,44 @@ function FrequentLookups({
 }
 
 /**
- * One word looked up often: the shared lookup row, its count, and the one-tap add. A long press (or
- * the row's "Hide from this list" accessibility action) hides the word from this list for good.
+ * One word looked up often: the shared lookup row, its count, then two buttons in fixed columns on
+ * every row — `+` adds the word to Anki (the same export store Word details uses) and `−` takes it off
+ * this list; either way the row leaves the list once that is done. Without AnkiDroid the `+` column is
+ * left empty, so `−` stays where it is on every row. While an add runs, neither button can be pressed.
+ * A long press is a shortcut for `−`, and both are the row's accessibility actions too.
  */
 function FrequentLookupRow({
   row,
   last,
   canAdd,
   onOpen,
-  onHide,
+  onAdd,
+  onRemove,
 }: {
   row: FrequentLookup;
   last: boolean;
   canAdd: boolean;
   onOpen: () => void;
-  onHide: () => void;
+  onAdd: () => void;
+  onRemove: () => void;
 }) {
   const {colors} = useTheme();
   const anki = useAnkiExport();
   const exportState = anki.exportFor(row.entry.id);
   const failure = exportState.kind === "failed" ? exportState.message : null;
+  const controls = frequentRowControls(canAdd, exportState.kind);
+  const headword = displayHeadword(row.entry);
+  const actions: LookupRowAction[] = [];
+  if (controls.canPressAdd) actions.push({label: ADD_FREQUENT_LABEL, run: onAdd});
+  if (controls.canPressRemove) actions.push({label: REMOVE_FREQUENT_LABEL, run: onRemove});
   return (
     <View>
       <LookupWordRow
         hit={row.entry}
         last={last && failure == null}
         onPress={onOpen}
-        secondaryAction={{label: HIDE_FREQUENT_LABEL, run: onHide}}
+        actions={actions}
+        onLongPress={controls.canPressRemove ? onRemove : undefined}
         trailing={
           <>
             <Text
@@ -600,7 +619,25 @@ function FrequentLookupRow({
             >
               {row.count}×
             </Text>
-            {canAdd ? <QuickAddButton entry={row.entry} anki={anki} exportState={exportState} /> : null}
+            <View style={styles.frequentButtons}>
+              {controls.add === "unavailable" ? (
+                // The `+` column, kept empty so `−` lines up with the rows that have both.
+                <View style={styles.frequentButtonTarget} />
+              ) : (
+                <FrequentRowButton
+                  {...addButtonLook(controls.add, headword)}
+                  disabled={!controls.canPressAdd}
+                  onPress={onAdd}
+                />
+              )}
+              <FrequentRowButton
+                icon="remove"
+                label={`Remove ${headword} from this list`}
+                disabled={!controls.canPressRemove}
+                dimmed={!controls.canPressRemove}
+                onPress={onRemove}
+              />
+            </View>
           </>
         }
       />
@@ -614,7 +651,7 @@ function FrequentLookupRow({
             !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant},
           ]}
         >
-          Could not add {displayHeadword(row.entry)} to Anki. {failure}
+          Could not add {headword} to Anki. {failure}
         </Text>
       ) : null}
     </View>
@@ -622,49 +659,68 @@ function FrequentLookupRow({
 }
 
 /**
- * The row's `+`: the same add Word details' button runs (the shared export store), so a word added
- * here reads as added there. A spinner while it runs, a check once it is in, the error glyph — which
- * tries again — when it failed. The row goes on the next read of the list.
+ * How the `+` reads in each state: the plus, a spinner while a write runs, the check once the word is
+ * in Anki, the error glyph (which tries again) after a failure.
  */
-function QuickAddButton({
-  entry,
-  anki,
-  exportState,
+function addButtonLook(
+  slot: Exclude<FrequentAddSlot, "unavailable">,
+  headword: string,
+): {icon: IconName | "busy"; label: string; tone: "accent" | "error"} {
+  switch (slot) {
+    case "busy":
+      return {icon: "busy", label: `Adding ${headword} to Anki`, tone: "accent"};
+    case "added":
+      return {icon: "check", label: `${headword} is in Anki`, tone: "accent"};
+    case "failed":
+      return {icon: "error", label: `Could not add ${headword} to Anki. Try again`, tone: "error"};
+    default:
+      return {icon: "add", label: `Add ${headword} to Anki`, tone: "accent"};
+  }
+}
+
+/**
+ * One of a row's two buttons — `+` and `−` are the same element: a 32 dp filled disc with a 20 dp
+ * accent glyph, centred in a 48 dp target.
+ */
+function FrequentRowButton({
+  icon,
+  label,
+  tone = "accent",
+  disabled,
+  dimmed = false,
+  onPress,
 }: {
-  entry: SearchResult;
-  anki: AnkiExport;
-  exportState: ExportState;
+  icon: IconName | "busy";
+  label: string;
+  tone?: "accent" | "error";
+  disabled: boolean;
+  /** Drawn faded: the button is held back while something else runs, not done. */
+  dimmed?: boolean;
+  onPress: () => void;
 }) {
   const {colors} = useTheme();
-  const headword = displayHeadword(entry);
-  const busy = exportState.kind === "busy" || exportState.kind === "checking" || exportState.kind === "removing";
-  const done = exportState.kind === "done";
-  const failed = exportState.kind === "failed";
-  const label = done
-    ? `${headword} is in Anki`
-    : failed
-      ? `Could not add ${headword} to Anki. Try again`
-      : busy
-        ? `Adding ${headword} to Anki`
-        : `Add ${headword} to Anki`;
+  const busy = icon === "busy";
+  const error = tone === "error";
   return (
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{disabled: busy || done, busy}}
-      disabled={busy || done}
-      onPress={() => void anki.addToAnki(entry)}
-      style={styles.quickAddTarget}
+      accessibilityState={{disabled, busy}}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.frequentButtonTarget}
     >
-      <View style={[styles.quickAdd, {backgroundColor: failed ? colors.errorContainer : colors.accentSubtle}]}>
+      <View
+        style={[
+          styles.frequentButtonDisc,
+          {backgroundColor: error ? colors.errorContainer : colors.accentSubtle},
+          dimmed && styles.frequentButtonDimmed,
+        ]}
+      >
         {busy ? (
           <BusySpinner size={18} color={colors.accent} />
         ) : (
-          <Icon
-            name={done ? "check" : failed ? "error" : "add"}
-            size={20}
-            color={failed ? colors.error : colors.accent}
-          />
+          <Icon name={icon} size={20} color={error ? colors.error : colors.accent} />
         )}
       </View>
     </PressableScale>
@@ -757,7 +813,10 @@ const styles = StyleSheet.create({
   recentError: {minHeight: 48, justifyContent: "center", alignItems: "center"},
   frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right"},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
-  // 44 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
-  quickAddTarget: {minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center"},
-  quickAdd: {width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center"},
+  // `+` then `−`, each a fixed 48 dp column, so both sit in the same place on every row.
+  frequentButtons: {flexDirection: "row", alignItems: "center"},
+  // 48 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
+  frequentButtonTarget: {width: 48, height: 48, alignItems: "center", justifyContent: "center"},
+  frequentButtonDisc: {width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center"},
+  frequentButtonDimmed: {opacity: 0.38},
 });

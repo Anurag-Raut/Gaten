@@ -5,9 +5,10 @@
  */
 
 /**
- * The app's one snackbar: one line, one action and a close button, floating just above the bottom
+ * The app's one snackbar: one line, an optional action and a close button, floating just above the bottom
  * bar and wearing the bar's own surface. It blocks nothing; the screen that raises it decides when it
- * shows. The in-app update prompt and Home's "Hidden … Undo" both use it.
+ * shows. The in-app update prompt and Home's "Looked up often" (removed / added, with Undo) both use
+ * it.
  */
 import React from "react";
 import {StyleSheet, Text, View} from "react-native";
@@ -32,8 +33,9 @@ export function Snackbar({
   animationKey,
 }: {
   message: string;
-  action: string;
-  onAction: () => void;
+  /** The one action, such as Undo; a snackbar that only reports leaves it out. */
+  action?: string;
+  onAction?: () => void;
   onDismiss: () => void;
   /** A new key replays the entrance, for a snackbar that now says something else. */
   animationKey?: string;
@@ -53,7 +55,9 @@ export function Snackbar({
         style={[styles.bar, {backgroundColor: colors.bottom, borderColor: colors.outlineVariant}]}
       >
         <Text style={[typeScale.titleSmall, styles.message, {color: colors.onSurface}]}>{message}</Text>
-        <Button label={action} variant="text" onPress={onAction} />
+        {action != null && onAction != null ? (
+          <Button label={action} variant="text" onPress={onAction} />
+        ) : null}
         <IconButton name="close" size={20} accessibilityLabel="Dismiss" onPress={onDismiss} />
       </Animated.View>
     </View>

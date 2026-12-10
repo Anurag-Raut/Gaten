@@ -15,10 +15,17 @@ import type {WaniKaniFailure} from "../../native/GatenWaniKani";
 import {loadAnkiDecks, useAnkiDecks, type AnkiDecksState} from "../anki/useAnkiDecks";
 import {useWaniKaniStats} from "../analytics/useWaniKaniStats";
 import {primeRecentLookupHits} from "../search/searchStore";
-import {buildAnkiCard} from "../search/useAnkiExport";
+import {
+  addToAnki,
+  buildAnkiCard,
+  exportStateFor,
+  undoAdd,
+  type ExportOutcome,
+} from "../search/useAnkiExport";
 import {
   FREQUENT_CANDIDATES,
   HIDDEN_SNACKBAR_MS,
+  leavesAfterAdd,
   selectFrequent,
   withoutFrequent,
 } from "../search/frequentLookups";
@@ -26,6 +33,23 @@ import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
 import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
 
 export type {HomeStreakState, HomeWeekday} from "./streak";
+
+/**
+ * The one snackbar "Looked up often" raises: a word taken off the list with `−`, a word that left it
+ * because `+` put it in Anki (both offer Undo), or an Undo that could not take the note back out of
+ * Anki. A new one replaces the last; whatever the last one reported stays done.
+ */
+export type FrequentNotice =
+  | {kind: "removed"; row: FrequentLookup}
+  | {
+      kind: "added";
+      row: FrequentLookup;
+      /** "duplicate": the word was in Anki already, so Undo only brings the row back. */
+      outcome: ExportOutcome;
+      /** When the add began (epoch ms): Undo deletes only notes created since. */
+      since: number;
+    }
+  | {kind: "undoFailed"; row: FrequentLookup; message: string};
 
 export type HomeAnkiStatus =
   | "loading"
@@ -84,14 +108,16 @@ export interface HomeDashboardData {
   refreshAnki: () => void;
   refreshWaniKani: () => void;
   refreshFrequentLookups: () => void;
-  /** The word just hidden from the frequent list, while its Undo is still offered. */
-  hiddenFrequent: FrequentLookup | null;
-  /** Hides a word from the frequent list for good; it keeps being counted. */
+  /** What the snackbar over "Looked up often" says, while it shows. */
+  frequentNotice: FrequentNotice | null;
+  /** The row's `−`: hides a word from the frequent list for good; it keeps being counted. */
   hideFrequent: (row: FrequentLookup) => void;
-  /** Brings the word just hidden back. */
-  undoHideFrequent: () => void;
-  /** Closes the Undo offer; the word stays hidden. */
-  dismissHiddenFrequent: () => void;
+  /** The row's `+`: adds the word to Anki and, once it is in, hides it from the list for good. */
+  addFrequent: (row: FrequentLookup) => Promise<void>;
+  /** The snackbar's Undo: brings the word back, and takes back the note an add just wrote. */
+  undoFrequentNotice: () => void;
+  /** Closes the snackbar; what it reported stands. */
+  dismissFrequentNotice: () => void;
 }
 
 /** How many study days Home's week and its streak are drawn from, today first. */
@@ -221,9 +247,13 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const [frequentLookupsStatus, setFrequentLookupsStatus] = useState<FrequentLookupsStatus>("loading");
   const [frequentLookupsError, setFrequentLookupsError] = useState<string | null>(null);
   const [frequentAnkiReady, setFrequentAnkiReady] = useState(false);
-  const [hiddenFrequent, setHiddenFrequent] = useState<FrequentLookup | null>(null);
-  // The last hide still being saved: an Undo waits for it, so the two writes can never land reversed.
+  const [frequentNotice, setFrequentNotice] = useState<FrequentNotice | null>(null);
+  // The last hide or Undo still being saved: each waits for the one before, so the writes can never
+  // land reversed.
   const hiding = useRef<Promise<void>>(Promise.resolve());
+  // An add finishes whenever AnkiDroid answers; its snackbar only shows if Home is still in front.
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
   const daysGeneration = useRef(0);
   const historyGeneration = useRef(0);
 
@@ -313,50 +343,85 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   }, [focused, loadFrequentLookups]);
 
   /**
-   * Takes the word off the list at once and offers Undo, then saves the hide and reads the list again
-   * so the next word below fills the gap.
+   * Takes the word off the list at once, then saves the hide and reads the list again so the next
+   * word below fills the gap. A hide that does not stick drops its own snackbar, and the reread shows
+   * the word again.
    */
-  const hideFrequent = useCallback((row: FrequentLookup) => {
+  const persistHide = useCallback((row: FrequentLookup) => {
     const entryId = row.entry.id;
     setFrequentLookups((rows) => withoutFrequent(rows, entryId));
-    setHiddenFrequent(row);
     const saved = hiding.current
       .catch(() => {})
       .then(() => GatenDict.hideFromFrequent(entryId));
     hiding.current = saved;
     saved.then(loadFrequentLookups, (error: unknown) => {
-      // The hide did not stick: drop the Undo it no longer needs, and the reread shows the word again.
       console.warn("Could not hide the word from the frequent list", error);
-      setHiddenFrequent((current) => (current?.entry.id === entryId ? null : current));
+      setFrequentNotice((current) =>
+        current != null && current.kind !== "undoFailed" && current.row.entry.id === entryId ? null : current,
+      );
       loadFrequentLookups();
     });
   }, [loadFrequentLookups]);
 
-  const undoHideFrequent = useCallback(() => {
-    if (hiddenFrequent == null) return;
-    const entryId = hiddenFrequent.entry.id;
-    setHiddenFrequent(null);
-    hiding.current = hiding.current
+  const hideFrequent = useCallback((row: FrequentLookup) => {
+    persistHide(row);
+    setFrequentNotice({kind: "removed", row});
+  }, [persistHide]);
+
+  const addFrequent = useCallback(async (row: FrequentLookup) => {
+    const before = exportStateFor(row.entry.id).kind;
+    const since = Date.now();
+    await addToAnki(row.entry);
+    const after = exportStateFor(row.entry.id);
+    // A failure keeps the row, with the error the row already shows.
+    if (after.kind !== "done" || !leavesAfterAdd(before, after.kind)) return;
+    persistHide(row);
+    if (focusedRef.current) {
+      setFrequentNotice({kind: "added", row, outcome: after.outcome, since});
+    }
+  }, [persistHide]);
+
+  /**
+   * Undo, in the order that keeps every write safe: first the hide still being saved, then — for an
+   * add — the note it wrote comes out of Anki (only a note created since the add began), and only
+   * then is the word shown on the list again. A note Anki would not give back still unhides the word,
+   * and the snackbar says why the note stayed.
+   */
+  const undoFrequentNotice = useCallback(() => {
+    const notice = frequentNotice;
+    setFrequentNotice(null);
+    if (notice == null || notice.kind === "undoFailed") return;
+    const {row} = notice;
+    const undone = hiding.current
       .catch(() => {})
-      .then(() => GatenDict.unhideFromFrequent(entryId));
-    hiding.current.then(loadFrequentLookups, (error: unknown) => {
+      .then(async () => {
+        if (notice.kind === "added" && notice.outcome === "added") {
+          const result = await undoAdd(row.entry, notice.since);
+          if (result.error != null && focusedRef.current) {
+            setFrequentNotice({kind: "undoFailed", row, message: result.error});
+          }
+        }
+        await GatenDict.unhideFromFrequent(row.entry.id);
+      });
+    hiding.current = undone;
+    undone.then(loadFrequentLookups, (error: unknown) => {
       console.warn("Could not show the hidden word again", error);
       loadFrequentLookups();
     });
-  }, [hiddenFrequent, loadFrequentLookups]);
+  }, [frequentNotice, loadFrequentLookups]);
 
-  const dismissHiddenFrequent = useCallback(() => setHiddenFrequent(null), []);
+  const dismissFrequentNotice = useCallback(() => setFrequentNotice(null), []);
 
-  // The Undo is offered for a few seconds, then the hide simply stands.
+  // Undo is offered for a few seconds, then what the snackbar reported simply stands.
   useEffect(() => {
-    if (hiddenFrequent == null) return;
-    const timer = setTimeout(() => setHiddenFrequent(null), HIDDEN_SNACKBAR_MS);
+    if (frequentNotice == null) return;
+    const timer = setTimeout(() => setFrequentNotice(null), HIDDEN_SNACKBAR_MS);
     return () => clearTimeout(timer);
-  }, [hiddenFrequent]);
+  }, [frequentNotice]);
 
   // Leaving Home ends the offer: the snackbar belongs to the list the reader was looking at.
   useEffect(() => {
-    if (!focused) setHiddenFrequent(null);
+    if (!focused) setFrequentNotice(null);
   }, [focused]);
 
   const waniKaniConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
@@ -420,9 +485,10 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     refreshAnki: loadServices,
     refreshWaniKani: waniKaniStats.refresh,
     refreshFrequentLookups: loadFrequentLookups,
-    hiddenFrequent,
+    frequentNotice,
     hideFrequent,
-    undoHideFrequent,
-    dismissHiddenFrequent,
+    addFrequent,
+    undoFrequentNotice,
+    dismissFrequentNotice,
   };
 }

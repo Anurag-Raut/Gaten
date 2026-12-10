@@ -56,6 +56,7 @@ function load() {
   };
   const store = loadTypeScript('src/rn/ui/search/useAnkiExport.ts', (name) => {
     if (name === 'react') return {useSyncExternalStore: () => undefined};
+    if (name === './frequentLookups') return loadTypeScript('src/rn/ui/search/frequentLookups.ts');
     if (name === '../../native/GatenAnki') return bridge;
     if (name === '../../native/GatenDict') {
       return {displayHeadword: (item) => item.headword || item.primary};
@@ -209,4 +210,64 @@ test('with nothing safe to delete there is no confirm action', () => {
   const copy = removalCopy(planOf([], {keptMatches: 1}));
   assert.equal(copy.body, "Anki's match is a different word, so Gaten won't delete it.");
   assert.equal(copy.confirmLabel, null);
+});
+
+test('Undo of an add deletes only the note the add wrote', async () => {
+  const {store, anki, kind} = load();
+  const since = 1000;
+  anki.plan = () => planOf([{noteId: 1500, cardCount: 1}]);
+  await store.addToAnki(entry);
+  finishCelebration();
+  const result = await store.undoAdd(entry, since);
+  assert.deepEqual(result, {removed: true});
+  assert.deepEqual(anki.calls, [[1500]]);
+  assert.equal(kind(), 'idle');
+});
+
+test('Undo of an add never deletes a note older than the add', async () => {
+  const {store, anki, kind} = load();
+  anki.plan = () => planOf([{noteId: 500, cardCount: 1}, {noteId: 1500, cardCount: 1}]);
+  await store.addToAnki(entry);
+  const result = await store.undoAdd(entry, 1000);
+  assert.equal(result.removed, false);
+  assert.match(result.error, /already in Anki/);
+  assert.deepEqual(anki.calls, []);
+  assert.equal(kind(), 'done');
+});
+
+test('Undo of an add that wrote nothing, or of a duplicate, deletes nothing', async () => {
+  const {store, anki} = load();
+  assert.deepEqual(await store.undoAdd(entry, 0), {removed: false});
+  anki.notes = [note];
+  await store.prepareExport(entry);
+  assert.deepEqual(await store.undoAdd(entry, 0), {removed: false}, 'a duplicate was never written by the add');
+  assert.deepEqual(anki.calls, []);
+});
+
+test('a failed Undo of an add reports why and keeps the word in Anki', async () => {
+  const {store, anki, kind} = load();
+  anki.plan = () => planOf([{noteId: 1500, cardCount: 1}]);
+  await store.addToAnki(entry);
+  anki.remove = async () => { throw new Error('AnkiDroid refused'); };
+  const result = await store.undoAdd(entry, 1000);
+  assert.deepEqual(result, {removed: false, error: 'AnkiDroid refused'});
+  assert.equal(kind(), 'done');
+});
+
+test('Undo of an add refuses while a write for the word is under way', async () => {
+  const {store, anki, kind} = load();
+  await store.addToAnki(entry);
+  finishCelebration();
+  const gate = deferred();
+  anki.plan = () => planOf([{noteId: 1500, cardCount: 1}]);
+  anki.remove = () => gate.promise;
+  const first = store.undoAdd(entry, 1000);
+  await flush();
+  assert.equal(kind(), 'removing');
+  const second = await store.undoAdd(entry, 1000);
+  assert.equal(second.removed, false);
+  assert.ok(second.error);
+  gate.resolve();
+  assert.deepEqual(await first, {removed: true});
+  assert.deepEqual(anki.calls, [[1500]]);
 });

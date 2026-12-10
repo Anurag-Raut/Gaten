@@ -76,6 +76,44 @@ test('hiding a word drops only that row and keeps the order', () => {
   assert.deepEqual(model.withoutFrequent(rows, 9).map((row) => row.entry.id), [1, 2, 3]);
 });
 
-test('the hidden snackbar names the word', () => {
-  assert.equal(model.hiddenFrequentMessage('食べる'), '食べる hidden from this list');
+test('the snackbars name the word', () => {
+  assert.equal(model.hiddenFrequentMessage('食べる'), '食べる removed from this list');
+  assert.equal(model.addedFrequentMessage('食べる'), 'Added 食べる to Anki');
+  assert.equal(
+    model.undoAddFailedMessage('食べる', 'AnkiDroid refused.'),
+    'Could not remove 食べる from Anki. AnkiDroid refused.',
+  );
+});
+
+test('a row offers + and − in each export state', () => {
+  const at = (canAdd, kind) => model.frequentRowControls(canAdd, kind);
+  assert.deepEqual(at(true, 'idle'), {add: 'add', canPressAdd: true, canPressRemove: true});
+  assert.deepEqual(at(true, 'failed'), {add: 'failed', canPressAdd: true, canPressRemove: true});
+  assert.deepEqual(at(true, 'done'), {add: 'added', canPressAdd: false, canPressRemove: true});
+  for (const kind of ['busy', 'checking', 'removing']) {
+    assert.deepEqual(at(true, kind), {add: 'busy', canPressAdd: false, canPressRemove: false}, kind);
+  }
+});
+
+test('without AnkiDroid only − can be pressed, and the + column stays reserved', () => {
+  assert.deepEqual(model.frequentRowControls(false, 'idle'), {
+    add: 'unavailable',
+    canPressAdd: false,
+    canPressRemove: true,
+  });
+  assert.equal(model.frequentRowControls(false, 'busy').canPressRemove, false);
+});
+
+test('a row leaves after + only when this press put the word in Anki', () => {
+  assert.equal(model.leavesAfterAdd('idle', 'done'), true);
+  assert.equal(model.leavesAfterAdd('failed', 'done'), true);
+  assert.equal(model.leavesAfterAdd('idle', 'failed'), false);
+  assert.equal(model.leavesAfterAdd('idle', 'busy'), false);
+  assert.equal(model.leavesAfterAdd('done', 'done'), false);
+});
+
+test('Undo of + deletes only notes created since the press', () => {
+  assert.deepEqual(model.notesAddedSince([{noteId: 2000}, {noteId: 2500}], 2000), [2000, 2500]);
+  assert.equal(model.notesAddedSince([{noteId: 1999}, {noteId: 2500}], 2000), null);
+  assert.deepEqual(model.notesAddedSince([], 2000), []);
 });

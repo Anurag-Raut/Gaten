@@ -359,11 +359,18 @@ the word, left-aligned at full width, and still clamps to two lines. A clamped g
 ellipsis as three baseline periods — swapped in from the platform's `…` once layout reports the cut —
 and keeps the full gloss as its accessibility label.
 
-Home's rows end in the count in the accent (`4×`, tabular figures) and, when AnkiDroid is connected, a
-32 dp `+` disc in `accentSubtle` with an accent glyph inside a 44 dp target. It adds the word to the
-configured deck through the same export store as Word details, shows a spinner, then a check; a
-failure shows the error glyph (tap to retry) and one error line under the row. Without AnkiDroid the
-list is unfiltered and has no add buttons.
+Home's rows end in the count in the accent (`4×`, tabular figures), then two buttons in fixed 48 dp
+columns: `+` and `−`, the same element — a 32 dp disc in `accentSubtle` with a 20 dp accent glyph
+(`−` is exactly the horizontal bar of `+`). `+` adds the word to the configured deck through the same
+export store as Word details and shows a spinner while it runs; once the word is in, the row leaves the
+list for good and the snackbar says **Added {word} to Anki** with Undo, which deletes only the note
+that add wrote and brings the row back. A failure keeps the row, shows the error glyph (tap to retry)
+and one error line under it. `−` takes the word off the list for good (it is still counted), the next
+word fills the gap, and the snackbar says **{word} removed from this list** with Undo. While an add
+runs, neither button can be pressed (`−` fades to 0.38). A word already in Anki shows the check, not
+pressable. Without AnkiDroid the list is unfiltered, the `+` column stays empty and only `−` shows, in
+the same place. Long-press is a shortcut for `−`; both are also the row's accessibility actions. One
+snackbar at a time: a new one replaces the last, and what the last reported stands.
 
 The empty state is a centred, theme-aware **open tray under a 正 tally** SVG (`EmptyFrequentArtwork`),
 up to 340 × 148 dp, followed by **Words you look up more than once will appear here.** The five
