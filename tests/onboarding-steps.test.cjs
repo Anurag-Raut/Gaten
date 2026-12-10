@@ -22,26 +22,31 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
 
 const steps = loadTypeScript('src/rn/ui/onboarding/onboarding-steps.ts');
 
+/** Notification access already allowed, so these facts exercise lookup mode and the reader. */
+const ALLOWED = {mediaPause: 'allowed', mediaPauseDeclined: false};
+
 const LOOKUP_FACTS = {
-  checking: {lookup: 'checking', medium: 'checking', mediumSelected: false},
-  onWithMedium: {lookup: 'on', medium: 'installed', mediumSelected: true},
-  onWithMlKit: {lookup: 'on', medium: 'absent', mediumSelected: false},
-  onWithMediumInstalledNotSelected: {lookup: 'on', medium: 'installed', mediumSelected: false},
-  off: {lookup: 'off', medium: 'absent', mediumSelected: false},
-  failed: {lookup: 'failed', medium: 'absent', mediumSelected: false},
+  checking: {lookup: 'checking', medium: 'checking', mediumSelected: false, mediaPause: 'checking', mediaPauseDeclined: false},
+  onWithMedium: {lookup: 'on', medium: 'installed', mediumSelected: true, ...ALLOWED},
+  onWithMlKit: {lookup: 'on', medium: 'absent', mediumSelected: false, ...ALLOWED},
+  onWithMediumInstalledNotSelected: {lookup: 'on', medium: 'installed', mediumSelected: false, ...ALLOWED},
+  off: {lookup: 'off', medium: 'absent', mediumSelected: false, mediaPause: 'notAllowed', mediaPauseDeclined: false},
+  failed: {lookup: 'failed', medium: 'absent', mediumSelected: false, mediaPause: 'notAllowed', mediaPauseDeclined: false},
 };
 
 test('resuming with lookup already on verifies only when the better reader is installed and selected', () => {
   const resumed = steps.lookupSteps(LOOKUP_FACTS.onWithMedium);
   assert.equal(resumed.step1, 'done');
   assert.equal(resumed.step2, 'done');
+  assert.equal(resumed.step3, 'done');
   assert.equal(resumed.verified, true);
 });
 
 test('the bundled Standard default alone never auto-advances the lookup page', () => {
   const onMlKit = steps.lookupSteps(LOOKUP_FACTS.onWithMlKit);
   assert.equal(onMlKit.step1, 'done');
-  assert.equal(onMlKit.step2, 'current');
+  assert.equal(onMlKit.step2, 'done');
+  assert.equal(onMlKit.step3, 'current');
   assert.equal(onMlKit.verified, false);
 
   // An install that is not the selected mode is not the step either: the reader must choose it.
@@ -54,8 +59,65 @@ test('an off or failed lookup read leaves the first step current and the page un
     const derived = steps.lookupSteps(fact);
     assert.equal(derived.step1, 'current');
     assert.equal(derived.step2, 'todo');
+    assert.equal(derived.step3, 'todo');
     assert.equal(derived.verified, false);
   }
+});
+
+test('notification access is the current step once lookup mode is on, and holds the reader row', () => {
+  for (const mediaPause of ['checking', 'notAllowed']) {
+    const derived = steps.lookupSteps({
+      lookup: 'on',
+      mediaPause,
+      mediaPauseDeclined: false,
+      medium: 'absent',
+      mediumSelected: false,
+    });
+    assert.equal(derived.step1, 'done');
+    assert.equal(derived.step2, 'current');
+    assert.equal(derived.step3, 'todo');
+    assert.equal(derived.verified, false);
+  }
+});
+
+test('access already allowed marks the notification row done without asking', () => {
+  const derived = steps.lookupSteps({
+    lookup: 'on',
+    mediaPause: 'allowed',
+    mediaPauseDeclined: false,
+    medium: 'absent',
+    mediumSelected: false,
+  });
+  assert.equal(derived.step2, 'done');
+  assert.equal(derived.step3, 'current');
+  // Allowed before lookup mode is on: the row is already done, lookup mode is still the step.
+  const early = steps.lookupSteps({...LOOKUP_FACTS.off, mediaPause: 'allowed'});
+  assert.equal(early.step1, 'current');
+  assert.equal(early.step2, 'done');
+});
+
+test('"Not now" moves past notification access without ever drawing it done or verifying the page', () => {
+  const declined = steps.lookupSteps({
+    lookup: 'on',
+    mediaPause: 'notAllowed',
+    mediaPauseDeclined: true,
+    medium: 'installed',
+    mediumSelected: true,
+  });
+  assert.equal(declined.step2, 'available');
+  assert.equal(declined.step3, 'done');
+  assert.equal(declined.verified, false);
+
+  // A grant that lands later -- the reader allowed it from Settings after all -- wins over "Not now".
+  const grantedLater = steps.lookupSteps({
+    lookup: 'on',
+    mediaPause: 'allowed',
+    mediaPauseDeclined: true,
+    medium: 'installed',
+    mediumSelected: true,
+  });
+  assert.equal(grantedLater.step2, 'done');
+  assert.equal(grantedLater.verified, true);
 });
 
 test('the Anki page verifies only when the collection is really read', () => {
@@ -320,8 +382,8 @@ test('the action-area key carries the page\'s verified flag, so a done flip is n
     skipLabel: 'Skip',
     skipAccessibilityLabel: 'Skip lookup mode setup',
   };
-  const beforeInstall = steps.lookupSteps({lookup: 'on', medium: 'absent', mediumSelected: false});
-  const afterInstall = steps.lookupSteps({lookup: 'on', medium: 'installed', mediumSelected: true});
+  const beforeInstall = steps.lookupSteps({lookup: 'on', medium: 'absent', mediumSelected: false, ...ALLOWED});
+  const afterInstall = steps.lookupSteps({lookup: 'on', medium: 'installed', mediumSelected: true, ...ALLOWED});
   assert.equal(beforeInstall.verified, false);
   assert.equal(afterInstall.verified, true);
   assert.notEqual(

@@ -6,7 +6,7 @@
 
 /**
  * The first-run setup flow: three pages, one per thing a reader sets up before the app is theirs —
- * lookup mode, AnkiDroid, WaniKani — and two steps inside each page.
+ * lookup mode, AnkiDroid, WaniKani — and two or three steps inside each page.
  *
  * The shell shows it in place of the tabs while the stored onboarding step is below 3, and it is
  * shown on the first launch only. Each page does, or hands off to, the real setup for its item and
@@ -106,6 +106,7 @@ import {
   wanikaniPrimary,
   wanikaniSteps,
   type AdvanceGate,
+  type MediaPauseFact,
 } from "./onboarding-steps";
 import {
   cancelDownload,
@@ -144,6 +145,13 @@ const PAGES = [
       "Connect your WaniKani account to review kanji and vocabulary alongside your other study.",
   },
 ] as const;
+
+/**
+ * Why the lookup page asks for notification access, in the settings row's own words: without it the
+ * pause falls back to media keys, which cannot tell a paused video from a playing one.
+ */
+const MEDIA_PAUSE_DETAIL =
+  "Gaten pauses what's playing while you look a word up, then resumes it. Notification access lets it see whether a video is playing or paused, so a paused video stays paused.";
 
 /** The scene clock's three stops, one per page. */
 const STOPS: number[] = [0, 1, 2];
@@ -1911,6 +1919,15 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   // Whether the app has come back to the foreground while this page was up: only then does an "off"
   // read mean "you returned without enabling it", rather than the first look at the page.
   const [returned, setReturned] = useState(false);
+  // Notification access: what lets the media pause read each player's own state, so a video the
+  // reader had paused is never played when the lookup closes. Granted in system Settings, so it is
+  // re-read on every return exactly like the lookup grant; "Not now" only moves past the row.
+  const [mediaPause, setMediaPause] = useState<MediaPauseFact>("checking");
+  const [mediaPauseDeclined, setMediaPauseDeclined] = useState(false);
+  // Where the reader is in a trip to Notification access: only a "not allowed" read after coming back
+  // from that trip means "you came back without allowing it", never a return from somewhere else.
+  const [mediaPauseTrip, setMediaPauseTrip] = useState<"none" | "away" | "returned">("none");
+  const [mediaPauseRevalidating, setMediaPauseRevalidating] = useState(false);
   const [medium, setMedium] = useState<OcrState>("checking");
   const [mediumBytes, setMediumBytes] = useState(0);
   const [mediumSelected, setMediumSelected] = useState(false);
@@ -1924,6 +1941,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   // True while the installed reader's own mode selection is being written: the advance waits for it.
   const [modeSettling, setModeSettling] = useState(false);
   const readSeq = useRef(0);
+  const mediaPauseSeq = useRef(0);
   const ocrSeq = useRef(0);
   // The mode switch fires once per observation of an installed reader, never once per re-read.
   const mediumApplied = useRef(false);
@@ -1966,6 +1984,35 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         if (!mounted.current || seq !== readSeq.current) return;
         setLookup("failed");
         setRevalidating(false);
+      });
+  }, []);
+
+  const readMediaPause = useCallback((showChecking: boolean) => {
+    mediaPauseSeq.current += 1;
+    const seq = mediaPauseSeq.current;
+    if (showChecking) setMediaPause("checking");
+    else setMediaPauseRevalidating(true);
+    void GatenPlatform.isNotificationAccessEnabled()
+      .then(
+        (enabled) => (enabled ? "allowed" : "notAllowed") as MediaPauseFact,
+        // A failed read is not a grant: the row stays open and the reader can still allow it.
+        () => "notAllowed" as MediaPauseFact,
+      )
+      .then((fact) => {
+        if (!mounted.current || seq !== mediaPauseSeq.current) return;
+        setMediaPause(fact);
+        setMediaPauseRevalidating(false);
+      });
+  }, []);
+
+  const openMediaPauseSettings = useCallback(() => {
+    setMediaPauseTrip("away");
+    void GatenPlatform.openNotificationListenerSettings()
+      .then((opened) => {
+        if (!opened) void GatenPlatform.toast("Could not open Notification Access settings");
+      })
+      .catch(() => {
+        void GatenPlatform.toast("Could not open Notification Access settings");
       });
   }, []);
 
@@ -2025,16 +2072,19 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   // ride the same reads, so a download that finishes elsewhere resolves while the page is up.
   useEffect(() => {
     read(true);
+    readMediaPause(true);
     readOcr(true);
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") {
         setReturned(true);
+        setMediaPauseTrip((trip) => (trip === "away" ? "returned" : trip));
         read(false);
+        readMediaPause(false);
         readOcr(false);
       }
     });
     return () => subscription.remove();
-  }, [read, readOcr]);
+  }, [read, readMediaPause, readOcr]);
 
   // A download is native module state that outlives this page, so while one runs it is observed at a
   // low rate until it lands or the page goes — the settings screen's own pattern.
@@ -2096,35 +2146,51 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       .catch(() => {});
   }, [mediumSelected]);
 
-  const steps = lookupSteps({lookup, medium, mediumSelected});
-  const active = steps.step1 === "current" ? 1 : 2;
+  const steps = lookupSteps({lookup, mediaPause, mediaPauseDeclined, medium, mediumSelected});
+  const active = steps.step1 === "current" ? 1 : steps.step2 === "current" ? 2 : 3;
 
   const primary: Action =
     active === 2
-      ? // Done stays available while a download runs: the transfer is native state, so leaving the
-        // flow neither waits for it nor cancels it — only this row's explicit Cancel does.
-        {label: "Done", onPress: () => onAdvance(nextStep(step))}
-      : lookup === "checking"
+      ? mediaPause === "checking"
         ? {label: "Checking", onPress: () => {}, disabled: true}
-        : lookup === "failed"
-          ? {label: "Try again", onPress: () => read(true)}
-          : {label: "Turn on lookup mode", onPress: () => request()};
+        : {label: "Allow notification access", onPress: openMediaPauseSettings}
+      : active === 3
+        ? // Done stays available while a download runs: the transfer is native state, so leaving the
+          // flow neither waits for it nor cancels it — only this row's explicit Cancel does.
+          {label: "Done", onPress: () => onAdvance(nextStep(step))}
+        : lookup === "checking"
+          ? {label: "Checking", onPress: () => {}, disabled: true}
+          : lookup === "failed"
+            ? {label: "Try again", onPress: () => read(true)}
+            : {label: "Turn on lookup mode", onPress: () => request()};
 
   const visual: StepVisual = {
     primary,
-    // The page verifies only when the grant is on *and* the better reader is installed and selected;
-    // the disclosure dialog and every read or write in flight hold the beat.
+    // The page verifies only when the grant is on, notification access is allowed, *and* the better
+    // reader is installed and selected; the disclosure dialog and every read or write in flight hold
+    // the beat.
     done:
       steps.verified &&
       !dialogOpen &&
       !confirmingDownload &&
       !revalidating &&
+      !mediaPauseRevalidating &&
       !modeSettling &&
       medium !== "checking" &&
       medium !== "downloading",
-    skipLabel: "Skip",
-    skipAccessibilityLabel: "Skip lookup mode setup",
-    onSkip: () => onAdvance(nextStep(step)),
+    // On the notification row the secondary action moves past that row alone; anywhere else it skips
+    // the page.
+    ...(active === 2
+      ? {
+          skipLabel: "Not now",
+          skipAccessibilityLabel: "Skip notification access for now",
+          onSkip: () => setMediaPauseDeclined(true),
+        }
+      : {
+          skipLabel: "Skip",
+          skipAccessibilityLabel: "Skip lookup mode setup",
+          onSkip: () => onAdvance(nextStep(step)),
+        }),
     saveError,
     onRetry,
   };
@@ -2163,7 +2229,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       <StepList style={{marginTop: spacing.l}}>
         <StepRow
           index={1}
-          total={2}
+          total={3}
           status={steps.step1}
           title={steps.step1 === "done" ? "Lookup mode is on" : "Turn on lookup mode"}
           detail="Android needs Gaten as an accessibility service."
@@ -2176,9 +2242,24 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         </StepRow>
         <StepRow
           index={2}
-          total={2}
+          total={3}
           status={steps.step2}
           previousStatus={steps.step1}
+          title={steps.step2 === "done" ? "Videos pause correctly" : "Pause videos correctly"}
+          detail={MEDIA_PAUSE_DETAIL}
+          summary="Keep a paused video paused"
+        >
+          <Text style={[typeScale.description, {color: colors.onSurfaceVariant}]}>
+            {mediaPauseTrip === "returned" && mediaPause === "notAllowed"
+              ? "Still off. Turn on Gaten in Notification access."
+              : "Gaten doesn't read your notifications."}
+          </Text>
+        </StepRow>
+        <StepRow
+          index={3}
+          total={3}
+          status={steps.step3}
+          previousStatus={steps.step2}
           title="Choose text recognition"
           summary="Standard or Enhanced"
         >
