@@ -143,7 +143,8 @@ export function cardDocument(
   canvas: string,
   divider: string,
   front: boolean,
-  contentWidth = DEFAULT_CONTENT_WIDTH
+  contentWidth = DEFAULT_CONTENT_WIDTH,
+  accent = onSurface
 ): string {
   const typography = front ? frontTypography(html, contentWidth) : null;
   const sideRule = cardRule(front, divider, html, contentWidth);
@@ -165,6 +166,7 @@ export function cardDocument(
     "img,video{max-width:100%}</style>" +
     `<style>${css}</style>` +
     `<style>#content,#content *{color:${onSurface} !important}` +
+    `#content .sentence b,#content .sentence strong,#content .sentence b *,#content .sentence strong *{color:${accent} !important;text-decoration-color:${accent} !important}` +
     weightRule +
     `${cardFontCss()}</style></head>` +
     `<body class="card card${ord + 1}"><div id="content" dir="auto">${stripMediaTags(html)}</div></body></html>`
