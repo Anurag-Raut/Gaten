@@ -51,6 +51,10 @@ export const reviewActions = {
     ease: number
   ) => reviewStore.grade(session, ease),
   undo: () => reviewStore.undo(),
+  cardAction: (
+    session: Extract<ReviewStep, { kind: "session" }>,
+    action: Parameters<typeof reviewStore.cardAction>[1]
+  ) => reviewStore.cardAction(session, action),
   toggleKanji: (character: string) => reviewStore.toggleKanji(character),
   toggleRadical: (id: number) => reviewStore.toggleRadical(id),
   closeDetails: () => reviewStore.closeDetails(),

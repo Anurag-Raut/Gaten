@@ -316,3 +316,124 @@ test('answerFieldsFor handles 6-field Gaten cards cleanly', () => {
     {expression: '猫', reading: 'ねこ', meaning: 'cat'},
   );
 });
+
+function loadCardDocument() {
+  return loadTypeScript('src/rn/ui/review/card-document.ts', (name) => {
+    if (name === '../tokens') {
+      return loadTypeScript('src/rn/ui/tokens.ts', (inner) => {
+        if (inner === 'react-native-reanimated') return {Easing: {bezier: () => ({})}};
+        throw new Error(`Unexpected tokens import: ${inner}`);
+      }).exports;
+    }
+    throw new Error(`Unexpected import: ${name}`);
+  }).exports;
+}
+
+test('frontTypography keeps word cards at display size and scales sentence fronts dynamically', () => {
+  const {frontTypography} = loadCardDocument();
+
+  const shortWord = frontTypography('食べる', 336);
+  assert.equal(shortWord.size, 40);
+  assert.equal(shortWord.sentence, false);
+
+  const longWord = frontTypography('ありがとうございます', 336);
+  assert.equal(longWord.sentence, false);
+  assert.ok(longWord.size < 40 && longWord.size >= 28);
+
+  const shortSentence = frontTypography('<div class="sentence">毎日<b>食べる</b></div>', 336);
+  assert.equal(shortSentence.size, 28);
+  assert.equal(shortSentence.sentence, true);
+
+  const mediumSentence = frontTypography(
+    '<div class="sentence">昨日友達と一緒に駅前の新しいレストランで晩ご飯を<b>食べた</b>。</div>',
+    336,
+  );
+  const longSentence = frontTypography(
+    '<div class="sentence">雨が降っていたけれど、どうしてもあの本が読みたかったので傘をさして駅前の大きな本屋まで<b>歩いた</b>。</div>',
+    336,
+  );
+  const veryLongSentence = frontTypography(
+    '<div class="sentence">' + 'あ'.repeat(120) + '<b>食べる</b></div>',
+    336,
+  );
+
+  assert.ok(mediumSentence.size < shortSentence.size);
+  assert.ok(longSentence.size < mediumSentence.size);
+  assert.equal(veryLongSentence.size, 15);
+  assert.equal(mediumSentence.sentence, true);
+  assert.equal(longSentence.sentence, true);
+
+  const widerMedium = frontTypography(
+    '<div class="sentence">昨日友達と一緒に駅前の新しいレストランで晩ご飯を<b>食べた</b>。</div>',
+    520,
+  );
+  assert.ok(widerMedium.size >= mediumSentence.size);
+
+  const multiLine = frontTypography(
+    '<div class="sentence">おはよう。<br>今日はいい天気だね。<br>散歩に<b>行こう</b>。</div>',
+    336,
+  );
+  assert.ok(multiLine.size < shortSentence.size);
+});
+
+test('measureVisibleText ignores ruby readings, media tags, and HTML markup', () => {
+  const {measureVisibleText} = loadCardDocument();
+  const withRubyAndMedia = measureVisibleText(
+    '<div class="sentence"><ruby>毎日<rt>まいにち</rt></ruby><b><ruby>食<rt>た</rt></ruby>べる</b>[sound:a.mp3]</div>',
+  );
+  const plain = measureVisibleText('<div class="sentence">毎日<b>食べる</b></div>');
+  assert.deepEqual(withRubyAndMedia, plain);
+});
+
+test('cardDocument underlines and bolds target words in sentence cards without breaking word cards', () => {
+  const {cardDocument} = loadCardDocument();
+
+  const sentenceDoc = cardDocument(
+    '',
+    '<div class="sentence">昨日友達と一緒に駅前の新しいレストランで晩ご飯を<b>食べた</b>。</div>',
+    0,
+    '#111111',
+    '#ffffff',
+    '#cccccc',
+    true,
+    336,
+    '#4f46e5',
+  );
+  assert.match(sentenceDoc, /\.sentence b,\.sentence strong\{[^}]*text-decoration:underline/);
+  assert.match(
+    sentenceDoc,
+    /#content \.sentence b,#content \.sentence strong,#content \.sentence b \*,#content \.sentence strong \*\{color:#4f46e5 !important;text-decoration-color:#4f46e5 !important\}/,
+  );
+  assert.match(sentenceDoc, /#content b,#content strong\{font-weight:700 !important\}/);
+  assert.match(sentenceDoc, /#content,#content \*\{font-weight:400 !important\}/);
+  assert.doesNotMatch(sentenceDoc, /font-size:40px/);
+
+  const wordDoc = cardDocument(
+    '',
+    '食べる',
+    0,
+    '#111111',
+    '#ffffff',
+    '#cccccc',
+    true,
+    336,
+    '#4f46e5',
+  );
+  assert.match(wordDoc, /#content\{text-align:center;font-size:40px;/);
+  assert.match(wordDoc, /#content,#content \*\{font-weight:500 !important\}/);
+
+  const answerDoc = cardDocument(
+    '',
+    '<div class="meaning">to eat</div><div class="sentence">毎日<b>食べる</b></div>',
+    0,
+    '#111111',
+    '#ffffff',
+    '#cccccc',
+    false,
+    336,
+    '#4f46e5',
+  );
+  assert.match(answerDoc, /font-size:14px;/);
+  assert.match(answerDoc, /\.sentence b,\.sentence strong\{[^}]*text-decoration:underline/);
+  assert.match(answerDoc, /color:#4f46e5 !important/);
+});

@@ -29,7 +29,9 @@ import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
+import com.gaten.app.anki.AnkiActed
 import com.gaten.app.anki.AnkiCard
+import com.gaten.app.anki.AnkiCardAction
 import com.gaten.app.anki.AnkiDeck
 import com.gaten.app.anki.AnkiDecks
 import com.gaten.app.anki.AnkiExporter
@@ -369,6 +371,45 @@ class GatenAnkiModule(
                     )
 
                     is AnkiUndo.Failed -> rejectFailure(promise, result.failure, result.detail)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_PROVIDER, e.message ?: "Anki failed", e)
+            }
+        }
+    }
+
+    /**
+     * Buries, suspends or deletes the card [token] was issued for: [action] is `bury`, `suspend` or
+     * `delete`. Resolves `{ result: "done", flushedThrough }`, or `{ result: "ignored",
+     * flushedThrough }` for a stale screen.
+     */
+    @ReactMethod
+    fun cardAction(token: Double, action: String, promise: Promise) {
+        val chosen = AnkiCardAction.entries.firstOrNull { it.name.equals(action, ignoreCase = true) }
+        if (chosen == null) {
+            promise.reject(CODE_PROVIDER, "Unknown card action: $action")
+            return
+        }
+        scope.launch {
+            try {
+                when (val result = AnkiReview.act(reactApplicationContext, token.toLong(), chosen)) {
+                    is AnkiActed.Done -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("result", "done")
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiActed.Ignored -> promise.resolve(
+                        Arguments.createMap().apply {
+                            putString("result", "ignored")
+                            putDouble("flushedThrough", result.flushedThrough.toDouble())
+                        }
+                    )
+
+                    is AnkiActed.Failed -> rejectFailure(promise, result.failure, result.detail)
                 }
             } catch (e: CancellationException) {
                 throw e

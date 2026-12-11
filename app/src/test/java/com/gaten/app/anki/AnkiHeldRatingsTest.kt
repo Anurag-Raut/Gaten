@@ -56,6 +56,19 @@ class AnkiHeldRatingsTest {
     )
 
     @Test
+    fun aDeletedNotesRatingsAreNeverSentAndStayGoneAfterARestart() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        (1L..3L).forEach { held.rate(it) }
+
+        held.removeNote(2)
+
+        assertEquals(listOf(1L, 3L), held.entries.map { it.noteId })
+        assertEquals(listOf(1L, 3L), HeldRatings(storage).entries.map { it.noteId })
+        assertEquals(3L, held.popNewest()?.seq)
+    }
+
+    @Test
     fun heldRatingsAreSentOldestFirstWithTheirOwnEaseAndTime() {
         val held = HeldRatings(MemoryStorage())
         held.rate(1, ease = 1)

@@ -48,9 +48,9 @@ import {downloadAnkiDroid} from "./anki/anki-actions";
 import * as GatenWaniKani from "../native/GatenWaniKani";
 import * as GatenHaptics from "../native/GatenHaptics";
 import {GatenCardWebView} from "../native/GatenCardWebView";
-import {distinctIdeographs, Icon} from "./components";
+import {Button, distinctIdeographs, Icon} from "./components";
 import {PressableScale} from "./PressableScale";
-import {CONTENT_COLUMN, APP_FONT, contentInsetFor, spacing, typeScale} from "./tokens";
+import {CONTENT_COLUMN, MAX_CONTENT_WIDTH, contentInsetFor, spacing, typeScale} from "./tokens";
 import {useTheme, type Theme} from "./theme";
 import {OutlinedButton} from "./settings/settings-components";
 import {DialogShell} from "./DialogShell";
@@ -80,6 +80,7 @@ import {
 } from "./review/review-store";
 import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
+import {cardDocument} from "./review/card-document";
 import {atTeachStart} from "./review/wanikani-lesson-steps";
 import {DetailsReveal} from "./review/DetailsReveal";
 import {AnkiDeckPicker} from "./review/AnkiDeckPicker";
@@ -96,8 +97,8 @@ import {
   StateBlock,
   StepEnter,
   SubHeader,
-  UndoButton,
 } from "./review/review-ui";
+import {OverflowMenu} from "./OverflowMenu";
 import type {WaniKaniFailure} from "../native/GatenWaniKani";
 
 /** How long a rating's answer flash lasts: half fading in, half fading out. */
@@ -393,6 +394,7 @@ export function ReviewScreen({
             canUndo={review.canUndo}
             undoing={review.undoing}
             onUndo={() => reviewActions.undo()}
+            onCardAction={(action) => reviewActions.cardAction(step, action)}
             onBack={leave}
             onReveal={() => reviewActions.reveal()}
             onGrade={(ease) => reviewActions.grade(step, ease)}
@@ -631,6 +633,7 @@ function AnkiSession({
   canUndo,
   undoing,
   onUndo,
+  onCardAction,
   onBack,
   onReveal,
   onGrade,
@@ -650,6 +653,8 @@ function AnkiSession({
   /** An undo is in flight, so busy is not a rating being saved. */
   undoing: boolean;
   onUndo: () => void;
+  /** Bury, suspend or delete the card on screen. */
+  onCardAction: (action: Anki.CardAction) => void;
   onBack: () => void;
   onReveal: () => void;
   onGrade: (ease: number) => void;
@@ -666,6 +671,7 @@ function AnkiSession({
   const [footerHeight, setFooterHeight] = useState(0);
   const {width} = useWindowDimensions();
   const contentInset = contentInsetFor(width);
+  const cardWidth = Math.min(width, MAX_CONTENT_WIDTH) - spacing.m * 2;
   const card = session.card;
   // The same choice the reference pages read: a kanji tapped during review opens whichever
   // reference the reader selected, with no account needed for Remembering the Kanji.
@@ -778,6 +784,9 @@ function AnkiSession({
     return () => clearTimeout(timer);
   }, [detailsOpen]);
 
+  // The card the delete question was asked about, so the next card never inherits it.
+  const [deleteToken, setDeleteToken] = useState<number | null>(null);
+
   const total = Math.max(1, session.total);
   const place = Math.min(session.answered + 1, total);
 
@@ -786,7 +795,35 @@ function AnkiSession({
       <SubHeader
         title={session.revealed ? "Answer" : card.deckName}
         right={`${place} of ${total}`}
-        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
+        action={
+          <OverflowMenu
+            accessibilityLabel="Card options"
+            items={[
+              {icon: "undo", label: "Undo last rating", disabled: !canUndo || busy, onPress: onUndo},
+              {
+                icon: "schedule",
+                label: "Bury card",
+                detail: "Hide until tomorrow",
+                disabled: busy,
+                onPress: () => onCardAction("bury"),
+              },
+              {
+                icon: "pause_circle",
+                label: "Suspend card",
+                detail: "Hide until unsuspended in Anki",
+                disabled: busy,
+                onPress: () => onCardAction("suspend"),
+              },
+              {
+                icon: "delete",
+                label: "Delete note",
+                destructive: true,
+                disabled: busy,
+                onPress: () => setDeleteToken(session.token),
+              },
+            ]}
+          />
+        }
         onBack={onBack}
       />
       <View style={{paddingHorizontal: contentInset}}>
@@ -819,7 +856,12 @@ function AnkiSession({
             // Keyed per card so the next one starts with its meanings collapsed.
             <StructuredAnkiAnswer key={session.token} theme={theme} fields={card.answerFields} />
           ) : (
-            <CardHtml theme={theme} card={card} revealed={session.revealed} />
+            <CardHtml
+              theme={theme}
+              card={card}
+              revealed={session.revealed}
+              contentWidth={cardWidth}
+            />
           )}
           {/* The answer flash is drawn over the rendered card, never through it. */}
           {flashColor != null && (
@@ -971,6 +1013,31 @@ function AnkiSession({
           </View>
         )}
       </ActionFooter>
+
+      {deleteToken === session.token && (
+        <DialogShell
+          title="Delete this note?"
+          onDismiss={() => setDeleteToken(null)}
+          actions={
+            <>
+              <Button variant="text" label="Cancel" onPress={() => setDeleteToken(null)} />
+              <Button
+                variant="destructive"
+                label="Delete"
+                onPress={() => {
+                  setDeleteToken(null);
+                  onCardAction("delete");
+                }}
+              />
+            </>
+          }
+        >
+          <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>
+            The note, all of its cards and their review history are deleted from Anki. This can't
+            be undone.
+          </Text>
+        </DialogShell>
+      )}
     </View>
   );
 }
@@ -982,10 +1049,12 @@ function CardHtml({
   theme,
   card,
   revealed,
+  contentWidth,
 }: {
   theme: Theme;
   card: {css: string; question: string; answer: string; ord: number};
   revealed: boolean;
+  contentWidth: number;
 }) {
   const {colors} = theme;
   const [height, setHeight] = useState<number | null>(null);
@@ -997,8 +1066,10 @@ function CardHtml({
         card.ord,
         colors.onSurface,
         colors.background,
-        cardRule(!revealed, colors.outlineVariant),
-        !revealed
+        colors.outlineVariant,
+        !revealed,
+        contentWidth,
+        colors.accent
       ),
     [
       card.css,
@@ -1008,7 +1079,9 @@ function CardHtml({
       colors.onSurface,
       colors.background,
       colors.outlineVariant,
+      colors.accent,
       revealed,
+      contentWidth,
     ]
   );
   return (
@@ -1022,120 +1095,6 @@ function CardHtml({
       />
     </View>
   );
-}
-
-/** The reserved host the card's fonts are served over; `GatenCardWebView.kt` answers it and nothing
- * else does — the WebView's network loads are off, so the name can never be resolved for real. */
-const CARD_FONT_HOST = "https://fonts.gaten.invalid";
-
-/** The bundled face per weight, matching `GatenCardWebView.FONT_RESOURCES` path for path. */
-const CARD_FONT_FILES: Array<[weight: number, file: string]> = [
-  [400, "plex-400.ttf"],
-  [500, "plex-500.ttf"],
-  [600, "plex-600.ttf"],
-  [700, "plex-700.ttf"],
-];
-
-/**
- * The card is drawn in the app's own face, the same one every other string in the app uses. The
- * WebView cannot see the family React Native registered, so each weight is declared here over
- * [CARD_FONT_HOST] and served from the bundled resources; the family is then stated on the card's
- * elements with `!important`, beside the ink, so a note type's own `font-family` cannot win. Sizes,
- * line heights, layout, ruby and the note's own markup are still untouched.
- */
-let cardFontCssCache: string | null = null;
-function cardFontCss(): string {
-  if (cardFontCssCache != null) return cardFontCssCache;
-  const faces = CARD_FONT_FILES.map(
-    ([weight, file]) =>
-      `@font-face{font-family:"${APP_FONT}";font-style:normal;font-weight:${weight};` +
-      `src:url("${CARD_FONT_HOST}/${file}") format("truetype")}`
-  ).join("");
-  cardFontCssCache = faces + `#content,#content *{font-family:"${APP_FONT}" !important}`;
-  return cardFontCssCache;
-}
-
-/**
- * The card as a document: AnkiDroid's own shell (`<body class="card cardN">` around `#content`)
- * without its scripts and `file://` stylesheets. The app's own defaults come first, the note type's
- * CSS after them, and one strong ink-and-family rule after that.
- *
- * The card's canvas **and the ink of every element in it** are the theme's, never the note type's.
- * Every Anki template is written for a light page — the shipped default CSS is literally
- * `.card { … color: black; background-color: white; }` — and templates routinely colour their own
- * fields: this deck paints its expression nearly black and its sentence grey. A colour stated on a
- * descendant beats anything inherited, so stating the ink on the page's roots alone leaves the card
- * unreadable the moment the canvas follows the theme. The canvas is therefore [canvas] (the screen's
- * own `background`, so the card reads as text on the page it is already on rather than as a panel
- * floating over it) and the ink is stated on `#content` **and every element inside it**, after the
- * note type's CSS and with `!important`.
- *
- * Replacing a note type's own foreground colours is deliberate: readable text on the app's
- * background is worth more than a template's arbitrary palette. The ink, the face (see
- * [cardFontCss]) — and, on the question side only, the weight — are what is stated; sizes, line
- * heights, layout, ruby and the note's own markup are untouched, so a card's *structure* is
- * preserved exactly.
- *
- * The question's weight is stated for the same reason the answer's is drawn at
- * `typeScale.displayMedium`: the question and the revealed answer must read as the same word, and a
- * template is free to set its own weight (this deck's is lighter than the answer's headword). A
- * weight stated on the root alone would lose to a template's own rule on a descendant, so it is
- * stated on `#content` and every element inside it, after the note type's CSS and with `!important`.
- * The answer side states none: there the note type's own lettering stays its own, as it always has.
- * Backgrounds keep the narrower boundary
- * they had: the content root and its first wrapper are forced transparent, because that is where a
- * note type paints the page-like background meant to cover the card, while anything deeper keeps its
- * colour — a box drawn inside a card is the note type's own formatting, and the app cannot tell a
- * highlight from a page background it should have overridden.
- *
- * This is the move AnkiDroid's own night mode makes (`body.night_mode { color: white;
- * background-color: black }`), with the app's own ink and paper instead of black and applied to the
- * whole card rather than to its body element.
- */
-function cardDocument(
-  css: string,
-  html: string,
-  ord: number,
-  onSurface: string,
-  canvas: string,
-  frontRule: string,
-  frontWord: boolean
-): string {
-  return (
-    '<!doctype html><html><head><meta charset="utf-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<style>html,body,.card{background-color:${canvas} !important;margin:0;padding:0}` +
-    "#content,#content>*{background-color:transparent !important}" +
-    "body{overflow-wrap:break-word}" +
-    // The card's own gutter is the screen's (`deckSpace`): a padding here as well would be a second
-    // one inside it, so the document's content root carries none.
-    `#content{padding:0}${frontRule}` +
-    "img,video{max-width:100%}</style>" +
-    `<style>${css}</style>` +
-    // Appended *after* the note type's own CSS and `!important`, so it wins on every element of the
-    // card, not just its root. A template written for a light page colours its fields itself — this
-    // deck paints its expression nearly black and its sentence grey — and a colour stated on a
-    // descendant beats anything inherited, which is why stating the ink on the roots alone left the
-    // card unreadable once the canvas followed the theme. The ink, the family, and — on the
-    // question side only — the weight are stated; sizes, line heights, layout, ruby, backgrounds
-    // and the note's own markup are left alone.
-    `<style>#content,#content *{color:${onSurface} !important}` +
-    (frontWord
-      ? `#content,#content *{font-weight:${typeScale.displayMedium.fontWeight} !important}`
-      : "") +
-    `${cardFontCss()}</style></head>` +
-    `<body class="card card${ord + 1}"><div id="content" dir="auto">${stripMediaTags(html)}</div></body></html>`
-  );
-}
-
-/**
- * AnkiDroid renders `[sound:…]` and the modern `[anki:play:…]` tags as players; without its
- * media handling they would otherwise show up as their own source text in the middle of the card.
- * The app cannot play the files either (AnkiDroid shares no media), so the tag goes away and the
- * note under the card already says why.
- */
-function stripMediaTags(html: string): string {
-  return html.replace(/\[(?:sound|anki:play):[^\]]*\]/g, "");
 }
 
 /**
@@ -1255,25 +1214,6 @@ function displayAnkiField(value: string): string {
     .trim();
 }
 
-/**
- * The question keeps its existing display treatment. The answer uses the app's body size and
- * natural document height so imported templates that set a page-sized card do not push the
- * WaniKani supplement away from the answer. Descendant sizing and media layout remain template-owned.
- *
- * The question's *weight* is not stated here: a rule this early loses to the note type's own CSS, so
- * it is stated later with `!important` (see [cardDocument]), where the ink and the face already win.
- */
-function cardRule(frontWord: boolean, divider: string): string {
-  if (!frontWord) {
-    return `html,body,.card{height:auto !important;min-height:0 !important}` +
-      `#content{height:auto !important;min-height:0 !important;font-size:${typeScale.bodyMedium.fontSize}px;` +
-      `line-height:${typeScale.bodyMedium.lineHeight / typeScale.bodyMedium.fontSize};font-weight:400}` +
-      `#content hr#answer{border:0;border-top:1px solid ${divider};margin:${spacing.s}px 0}`;
-  }
-  const face = typeScale.displayMedium;
-  return `#content{text-align:center;font-size:${face.fontSize}px;line-height:${face.lineHeight / face.fontSize}}`;
-}
-
 /** Nothing is due: the deck is finished for now, which is not the same as a failure. */
 function DoneView({
   theme,
@@ -1299,7 +1239,14 @@ function DoneView({
     <View style={[styles.screen, {backgroundColor: colors.background, paddingTop: insets.top}]}>
       <SubHeader
         title={deckName}
-        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
+        action={
+          <OverflowMenu
+            accessibilityLabel="Review options"
+            items={[
+              {icon: "undo", label: "Undo last rating", disabled: !canUndo || busy, onPress: onUndo},
+            ]}
+          />
+        }
         onBack={onFinish}
       />
       <ScrollView

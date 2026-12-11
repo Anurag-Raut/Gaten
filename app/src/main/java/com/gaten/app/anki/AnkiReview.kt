@@ -163,6 +163,28 @@ sealed interface AnkiUndo {
     data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiUndo
 }
 
+/** What can be done to the card on screen besides rating it. */
+enum class AnkiCardAction {
+    /** Hides the card until AnkiDroid's next day. */
+    BURY,
+
+    /** Hides the card until it is unsuspended in AnkiDroid. */
+    SUSPEND,
+
+    /** Deletes the card's note, with all of its cards. */
+    DELETE
+}
+
+/** What a [AnkiCardAction] did. */
+sealed interface AnkiActed {
+    data class Done(val flushedThrough: Long) : AnkiActed
+
+    /** Nothing was done: the token is not the card on screen. */
+    data class Ignored(val flushedThrough: Long) : AnkiActed
+
+    data class Failed(val failure: AnkiReviewFailure, val detail: String?) : AnkiActed
+}
+
 /** What sending the held ratings did. */
 sealed interface AnkiFlush {
     data class Flushed(val flushedThrough: Long) : AnkiFlush
@@ -190,6 +212,9 @@ sealed interface AnkiFlush {
  * The provider cannot undo an answer, so [grade] sends nothing: it holds the rating ([HeldRatings]),
  * [undo] can discard it, and [flush] sends what is held, oldest first. A rating is only ever accepted
  * for the card [nextCard] or [undo] handed out, and only once: see [ReviewGate].
+ *
+ * [act] is not held: burying, suspending and deleting reach AnkiDroid at once, and [undo] does not
+ * cover them.
  */
 object AnkiReview {
 
@@ -475,6 +500,64 @@ object AnkiReview {
                 Log.w(TAG, "Undoing the last rating failed", e)
                 AnkiUndo.Failed(reviewFailureOf(e), detailOf(e))
             }
+        }
+    }
+
+    /**
+     * Buries, suspends or deletes the card [token] was issued for, right away. The token is spent
+     * the way [grade] spends it, so a stale screen cannot act on the card that replaced its own.
+     * Deleting also discards the held ratings of the note's other cards.
+     */
+    suspend fun act(context: Context, token: Long, action: AnkiCardAction): AnkiActed =
+        withContext(Dispatchers.IO) {
+            reviewLock.withLock {
+                try {
+                    preflight(context)?.let { return@withLock AnkiActed.Failed(it, null) }
+                    val held = held(context)
+                    val card = gate.take(token)
+                        ?: return@withLock AnkiActed.Ignored(held.flushedThrough)
+                    val resolver = context.contentResolver
+                    when (action) {
+                        AnkiCardAction.DELETE -> {
+                            if (resolver.delete(noteUri(card.noteId), null, null) <= 0) {
+                                return@withLock AnkiActed.Failed(
+                                    AnkiReviewFailure.NOT_FOUND,
+                                    "no note ${card.noteId}"
+                                )
+                            }
+                            // The note is gone whether or not this can be written down, and a
+                            // rating left behind is dropped when its turn to be sent comes.
+                            runCatching { held.removeNote(card.noteId) }
+                                .onFailure { Log.w(TAG, "Discarding a deleted note's ratings failed", it) }
+                        }
+
+                        AnkiCardAction.BURY -> setAside(resolver, card, BURY_COLUMN)
+                        AnkiCardAction.SUSPEND -> setAside(resolver, card, SUSPEND_COLUMN)
+                    }
+                    AnkiActed.Done(held.flushedThrough)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "$action for token $token failed", e)
+                    AnkiActed.Failed(reviewFailureOf(e), detailOf(e))
+                }
+            }
+        }
+
+    /**
+     * Takes [card] out of the queue through [column]. AnkiDroid reports a row as updated even when
+     * its scheduler failed, so the queue is read again to see that the card has left it.
+     */
+    private fun setAside(resolver: ContentResolver, card: ReviewGate.Card, column: String) {
+        val values = ContentValues().apply {
+            put(FlashCardsContract.ReviewInfo.NOTE_ID, card.noteId)
+            put(FlashCardsContract.ReviewInfo.CARD_ORD, card.ord)
+            put(column, 1)
+        }
+        check(resolver.update(SCHEDULE_URI, values, null, null) > 0) { "AnkiDroid changed no card" }
+        val key = CardKey(card.noteId, card.ord)
+        check(readQueue(resolver, card.deckId, SCHEDULE_LIMIT).none { it.key == key }) {
+            "AnkiDroid left the card in the queue"
         }
     }
 
@@ -770,6 +853,11 @@ private val DUE_PROJECTION = arrayOf(CARD_TYPE_COLUMN, CARD_DUE_COLUMN)
 private const val CARD_TYPE_COLUMN = "type"
 
 private const val CARD_DUE_COLUMN = "due"
+
+/** The schedule URI's own columns for setting a card aside, also newer than the API library. */
+private const val BURY_COLUMN = "buried"
+
+private const val SUSPEND_COLUMN = "suspended"
 
 /** What the due check is handed when AnkiDroid cannot say what a card is or when it is due. */
 private val UNREADABLE_CARD = QueuedCard(type = null, dueEpochSeconds = null)
