@@ -181,9 +181,10 @@ export function sentenceImageDocument(
   const src = `https://media.gaten.invalid/${encodeURIComponent(filename)}`;
   return (
     '<!doctype html><html><head><meta charset="utf-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<style>html,body{background-color:${canvas} !important;margin:0;padding:0;overflow:hidden}` +
-    `img{display:block;margin:0 auto;max-width:100%;max-height:280px;width:auto;height:auto;border-radius:${borderRadius}px}</style></head>` +
+    '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">' +
+    `<style>html,body{background-color:${canvas} !important;margin:0;padding:0;width:100%;max-width:100%;overflow:hidden;box-sizing:border-box}` +
+    "body{padding:0 2px 1px}" +
+    `img{display:block;margin:0 auto;max-width:100%;max-height:280px;width:auto;height:auto;border-radius:${borderRadius}px;box-sizing:border-box}</style></head>` +
     `<body><img src="${src}" alt=""></body></html>`
   );
 }

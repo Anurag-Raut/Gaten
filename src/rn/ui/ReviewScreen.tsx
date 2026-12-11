@@ -35,6 +35,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -85,8 +86,8 @@ import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
 import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
 import {
+  layoutSentenceLines,
   sentenceTypographyHtml,
-  splitKanjiRuns,
   type SentenceCard,
 } from "./review/sentence-card";
 import {atTeachStart} from "./review/wanikani-lesson-steps";
@@ -1083,7 +1084,22 @@ function SentenceCardView({
     () => frontTypography(sentenceTypographyHtml(card.segments), contentWidth),
     [card.segments, contentWidth]
   );
+  const lines = useMemo(() => layoutSentenceLines(card.segments), [card.segments]);
+  const plainSentence = useMemo(
+    () => card.segments.map((segment) => segment.text).join(""),
+    [card.segments]
+  );
   const sentenceLineHeight = Math.max(Math.round(typography.size * 1.65), 36);
+  const baseTextStyle = useMemo(
+    () => ({
+      fontFamily: typeScale.bodyMedium.fontFamily,
+      fontWeight: typeScale.bodyMedium.fontWeight,
+      fontSize: typography.size,
+      lineHeight: sentenceLineHeight,
+      color: colors.onSurface,
+    }),
+    [typography.size, sentenceLineHeight, colors.onSurface]
+  );
   const targetStyle = useMemo(
     () => ({
       fontWeight: typeScale.titleLarge.fontWeight,
@@ -1093,67 +1109,84 @@ function SentenceCardView({
     }),
     [colors.accent]
   );
+  const selectedStyle = useMemo(
+    () => ({
+      backgroundColor: colors.primaryContainer,
+      color: colors.onPrimaryContainer,
+    }),
+    [colors.primaryContainer, colors.onPrimaryContainer]
+  );
+  const selectedTargetStyle = useMemo(
+    () => ({
+      backgroundColor: colors.primaryContainer,
+      color: colors.onPrimaryContainer,
+      textDecorationColor: colors.onPrimaryContainer,
+    }),
+    [colors.primaryContainer, colors.onPrimaryContainer]
+  );
 
   return (
     <View>
-      <Text
-        style={[
-          styles.sentenceText,
-          {
-            fontFamily: typeScale.bodyMedium.fontFamily,
-            fontWeight: typeScale.bodyMedium.fontWeight,
-            fontSize: typography.size,
-            lineHeight: sentenceLineHeight,
-            color: colors.onSurface,
-          },
-        ]}
+      <View
+        accessible={!kanjiInteractive}
+        accessibilityLabel={plainSentence}
+        importantForAccessibility="yes"
+        style={styles.sentenceLines}
       >
-        {card.segments.map((segment, segmentIndex) => {
-          if (!kanjiInteractive) {
-            if (!segment.target) return segment.text;
-            return (
-              <Text key={segmentIndex} style={targetStyle}>
-                {segment.text}
-              </Text>
-            );
-          }
-          return splitKanjiRuns(segment.text).map((run, runIndex) => {
-            const key = `${segmentIndex}-${runIndex}`;
-            if (!run.kanji) {
-              if (!segment.target) return run.text;
-              return (
-                <Text key={key} style={targetStyle}>
-                  {run.text}
-                </Text>
-              );
-            }
-            const isSelected = selectedKanji === run.text;
-            return (
-              <Text
-                key={key}
-                accessibilityRole="button"
-                accessibilityLabel={`${run.text}, open kanji details`}
-                accessibilityState={{selected: isSelected}}
-                onPress={() => onKanji(run.text)}
-                style={[
-                  segment.target ? targetStyle : null,
-                  isSelected
-                    ? {
-                        backgroundColor: colors.primaryContainer,
-                        color: colors.onPrimaryContainer,
-                        textDecorationColor: segment.target
-                          ? colors.onPrimaryContainer
-                          : undefined,
-                      }
-                    : null,
-                ]}
-              >
-                {run.text}
-              </Text>
-            );
-          });
-        })}
-      </Text>
+        {lines.map((line, lineIndex) => (
+          <View
+            key={lineIndex}
+            style={[
+              styles.sentenceLine,
+              line.length === 0 ? {minHeight: sentenceLineHeight} : null,
+            ]}
+          >
+            {line.map((unit, unitIndex) => (
+              <View key={unitIndex} style={styles.sentenceUnit}>
+                {unit.map((piece, pieceIndex) => {
+                  const pieceKey = `${lineIndex}-${unitIndex}-${pieceIndex}`;
+                  if (kanjiInteractive && piece.kanji) {
+                    const isSelected = selectedKanji === piece.text;
+                    return (
+                      <Pressable
+                        key={pieceKey}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${piece.text}, open kanji details`}
+                        accessibilityState={{selected: isSelected}}
+                        onPress={() => onKanji(piece.text)}
+                      >
+                        <Text
+                          style={[
+                            baseTextStyle,
+                            piece.target ? targetStyle : null,
+                            isSelected
+                              ? piece.target
+                                ? selectedTargetStyle
+                                : selectedStyle
+                              : null,
+                          ]}
+                        >
+                          {piece.text}
+                        </Text>
+                      </Pressable>
+                    );
+                  }
+                  return (
+                    <Text
+                      key={pieceKey}
+                      importantForAccessibility={kanjiInteractive ? "no" : "auto"}
+                      accessibilityElementsHidden={kanjiInteractive}
+                      style={[baseTextStyle, piece.target ? targetStyle : null]}
+                    >
+                      {piece.text}
+                    </Text>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
       {showImage && card.image != null && (
         <View style={styles.sentenceImage}>
           <SentenceCardImage filename={card.image} theme={theme} />
@@ -1554,7 +1587,19 @@ const styles = StyleSheet.create({
   answerHeadword: {textAlign: "center"},
   answerReading: {marginTop: spacing.s},
   answerMeanings: {marginTop: spacing.l},
-  sentenceText: {textAlign: "center"},
+  sentenceLines: {width: "100%"},
+  sentenceLine: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  sentenceUnit: {
+    flexDirection: "row",
+    flexWrap: "nowrap",
+    alignItems: "center",
+    maxWidth: "100%",
+  },
   sentenceImage: {marginTop: spacing.l, width: "100%"},
   sentenceAnswer: {
     marginTop: spacing.xl,

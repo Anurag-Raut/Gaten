@@ -13,10 +13,14 @@ export interface SentenceCard {
   meaning: string;
 }
 
-export interface SentenceRun {
+export interface SentencePiece {
   text: string;
+  target: boolean;
   kanji: boolean;
 }
+
+export type SentenceUnit = SentencePiece[];
+export type SentenceLine = SentenceUnit[];
 
 export const GATEN_SIX_FIELDS = [
   "Expression",
@@ -30,6 +34,118 @@ export const GATEN_SIX_FIELDS = [
 const GATEN_LEGACY_THREE = ["Expression", "Reading", "Meaning"] as const;
 const GATEN_LEGACY_FOUR = ["Expression", "Reading", "Meaning", "Sentence"] as const;
 const HAN_CODE_POINT = /\p{Script=Han}/u;
+const LATIN_OR_DIGIT = /[\p{Script=Latin}\p{Number}]/u;
+
+const NO_LINE_START = new Set([
+  "。",
+  "、",
+  "，",
+  "．",
+  "！",
+  "？",
+  "：",
+  "；",
+  "・",
+  "…",
+  "‥",
+  "」",
+  "』",
+  "）",
+  "】",
+  "〕",
+  "〉",
+  "》",
+  "｝",
+  "］",
+  ")",
+  "]",
+  "}",
+  "”",
+  "’",
+  "»",
+  "›",
+  ".",
+  ",",
+  "!",
+  "?",
+  ":",
+  ";",
+  "%",
+  "％",
+  "ー",
+  "ｰ",
+  "〜",
+  "～",
+  "—",
+  "–",
+  "―",
+  "々",
+  "ゝ",
+  "ゞ",
+  "ヽ",
+  "ヾ",
+  "〻",
+  "ぁ",
+  "ぃ",
+  "ぅ",
+  "ぇ",
+  "ぉ",
+  "っ",
+  "ゃ",
+  "ゅ",
+  "ょ",
+  "ゎ",
+  "ゕ",
+  "ゖ",
+  "ァ",
+  "ィ",
+  "ゥ",
+  "ェ",
+  "ォ",
+  "ッ",
+  "ャ",
+  "ュ",
+  "ョ",
+  "ヮ",
+  "ヵ",
+  "ヶ",
+  "ｧ",
+  "ｨ",
+  "ｩ",
+  "ｪ",
+  "ｫ",
+  "ｯ",
+  "ｬ",
+  "ｭ",
+  "ｮ",
+  "゛",
+  "゜",
+  "ﾞ",
+  "ﾟ",
+  "\u3099",
+  "\u309A",
+]);
+
+const NO_LINE_END = new Set([
+  "「",
+  "『",
+  "（",
+  "【",
+  "〔",
+  "〈",
+  "《",
+  "｛",
+  "［",
+  "(",
+  "[",
+  "{",
+  "“",
+  "‘",
+  "«",
+  "‹",
+  "￥",
+  "¥",
+]);
 
 export function sameFieldNames(
   actual: readonly string[],
@@ -252,22 +368,97 @@ export function sentenceTypographyHtml(segments: readonly SentenceSegment[]): st
   return `<div class="sentence">${body}</div>`;
 }
 
-export function splitKanjiRuns(text: string): SentenceRun[] {
-  const runs: SentenceRun[] = [];
-  let plain = "";
-  for (const ch of text) {
-    if (HAN_CODE_POINT.test(ch)) {
-      if (plain.length > 0) {
-        runs.push({text: plain, kanji: false});
-        plain = "";
+function appendSentencePiece(unit: SentenceUnit, piece: SentencePiece): void {
+  const previous = unit[unit.length - 1];
+  if (
+    previous != null &&
+    !previous.kanji &&
+    !piece.kanji &&
+    previous.target === piece.target
+  ) {
+    previous.text += piece.text;
+    return;
+  }
+  unit.push({text: piece.text, target: piece.target, kanji: piece.kanji});
+}
+
+function isHorizontalSpace(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\u3000";
+}
+
+export function layoutSentenceLines(segments: readonly SentenceSegment[]): SentenceLine[] {
+  const rawLines: SentencePiece[][] = [[]];
+
+  for (const segment of segments) {
+    const normalized = segment.text.replace(/\r\n?/g, "\n");
+    let latinRun = "";
+    const flushLatin = () => {
+      if (latinRun.length === 0) return;
+      rawLines[rawLines.length - 1].push({
+        text: latinRun,
+        target: segment.target,
+        kanji: false,
+      });
+      latinRun = "";
+    };
+
+    for (const ch of normalized) {
+      if (ch === "\n") {
+        flushLatin();
+        rawLines.push([]);
+      } else if (LATIN_OR_DIGIT.test(ch)) {
+        latinRun += ch;
+      } else {
+        flushLatin();
+        rawLines[rawLines.length - 1].push({
+          text: ch,
+          target: segment.target,
+          kanji: HAN_CODE_POINT.test(ch),
+        });
       }
-      runs.push({text: ch, kanji: true});
-    } else {
-      plain += ch;
     }
+    flushLatin();
   }
-  if (plain.length > 0) {
-    runs.push({text: plain, kanji: false});
-  }
-  return runs;
+
+  return rawLines.map((atoms) => {
+    const units: SentenceUnit[] = [];
+    let pending: SentencePiece[] = [];
+
+    for (const atom of atoms) {
+      const singleChar = atom.text.length === 1;
+      const isNoStart =
+        singleChar && (NO_LINE_START.has(atom.text) || (!atom.kanji && isHorizontalSpace(atom.text)));
+      const isNoEnd = !atom.kanji && singleChar && NO_LINE_END.has(atom.text);
+
+      if (isNoStart) {
+        if (pending.length > 0) {
+          const unit: SentenceUnit = [];
+          for (const piece of pending) appendSentencePiece(unit, piece);
+          appendSentencePiece(unit, atom);
+          units.push(unit);
+          pending = [];
+        } else if (units.length > 0) {
+          appendSentencePiece(units[units.length - 1], atom);
+        } else {
+          units.push([{...atom}]);
+        }
+      } else if (isNoEnd) {
+        pending.push(atom);
+      } else {
+        const unit: SentenceUnit = [];
+        for (const piece of pending) appendSentencePiece(unit, piece);
+        appendSentencePiece(unit, atom);
+        units.push(unit);
+        pending = [];
+      }
+    }
+
+    if (pending.length > 0) {
+      const unit: SentenceUnit = [];
+      for (const piece of pending) appendSentencePiece(unit, piece);
+      units.push(unit);
+    }
+
+    return units;
+  });
 }
