@@ -45,6 +45,15 @@ object AnkiMediaCache {
     private val maintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val maintenanceMutex = Mutex()
 
+    /**
+     * Starts the once-per-process maintenance pass in the background, without waiting for the first
+     * card that needs an image. Called at app start so an older build's `anki_media_cache` (which the
+     * backup rules do not list) is moved into the backed-up store even if no card is opened.
+     */
+    fun startMaintenance(context: Context) {
+        ensureStartupMaintenance(engineFor(context))
+    }
+
     fun writeShareTempFile(context: Context, bytes: ByteArray, prefix: String = "gaten_card"): File {
         val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
         val safePrefix = prefix

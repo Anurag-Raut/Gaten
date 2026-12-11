@@ -16,6 +16,7 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.common.assets.ReactFontManager
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.runtime.ReactHostImpl
+import com.gaten.app.anki.AnkiMediaCache
 import com.gaten.app.rn.GatenBridgePackage
 import com.gaten.app.rn.GatenScrollPackage
 import com.gaten.app.ui.theme.LauncherIcon
@@ -70,5 +71,8 @@ class MainApplication : Application(), ReactApplication {
         // alias entries, and LauncherIcon puts the app on the right one.
         LauncherIcon.install(this)
         loadReactNative(this)
+        // Moves an older build's card image copies into the compact, backed-up store and keeps the
+        // store inside its backup budget; off the main thread, once per process.
+        AnkiMediaCache.startMaintenance(this)
     }
 }
