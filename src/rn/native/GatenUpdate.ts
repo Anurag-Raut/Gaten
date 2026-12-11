@@ -4,7 +4,7 @@
  */
 import {DeviceEventEmitter, NativeModules, type EmitterSubscription} from "react-native";
 
-export type UpdatePrompt = "available" | "ready";
+export type UpdatePrompt = "available" | "ready" | "restarting" | "restart_failed";
 
 interface GatenUpdateNative {
   getPrompt(): Promise<UpdatePrompt | null>;
@@ -18,7 +18,6 @@ export function getPrompt(): Promise<UpdatePrompt | null> {
   return GatenUpdate.getPrompt();
 }
 
-/** Starts the download for "available", restarts into the update for "ready". */
 export function accept(): void {
   GatenUpdate.accept();
 }

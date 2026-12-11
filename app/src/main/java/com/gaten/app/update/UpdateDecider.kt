@@ -48,6 +48,9 @@ data class UpdateInputs(
     val flexibleStartedVersionCode: Int? = null,
     /** How often "Update ready" has been dismissed since the process started. */
     val restartDismissals: Int = 0,
+    val flexibleStartedAt: Long = 0L,
+    val restartCompleting: Boolean = false,
+    val restartAttempted: Boolean = false,
 )
 
 enum class UpdateAction {
@@ -56,6 +59,7 @@ enum class UpdateAction {
     StartImmediate,
     ResumeImmediate,
     PromptRestart,
+    PromptRestartFallback,
 }
 
 object UpdateDecider {
@@ -68,26 +72,35 @@ object UpdateDecider {
     /** "Update ready" is offered once more after a first dismissal, then not again this process. */
     const val MAX_RESTART_DISMISSALS = 2
 
+    const val FLEXIBLE_IN_FLIGHT_QUIET_MS = 6L * 60 * 60 * 1000
+
     fun decide(inputs: UpdateInputs): UpdateAction = with(inputs) {
         when {
             !isPlayInstall -> UpdateAction.None
-            installStatus == UpdateInstallState.DOWNLOADED ->
-                if (restartDismissals < MAX_RESTART_DISMISSALS) UpdateAction.PromptRestart else UpdateAction.None
-            availability == UpdateAvailabilityState.IN_PROGRESS -> {
-                // Play reports a running flexible download as in progress too. That one carries on
-                // in the background and must not be turned into a full-screen update.
-                val flexibleDownload = installStatus == UpdateInstallState.BUSY &&
-                    flexibleStartedVersionCode == availableVersionCode
-                if (immediateAllowed && !flexibleDownload) UpdateAction.ResumeImmediate else UpdateAction.None
+            restartCompleting -> UpdateAction.None
+            installStatus == UpdateInstallState.DOWNLOADED -> when {
+                restartDismissals >= MAX_RESTART_DISMISSALS -> UpdateAction.None
+                restartAttempted -> UpdateAction.PromptRestartFallback
+                else -> UpdateAction.PromptRestart
+            }
+            availability == UpdateAvailabilityState.IN_PROGRESS -> when {
+                flexibleStartedVersionCode == availableVersionCode -> UpdateAction.None
+                immediateAllowed -> UpdateAction.ResumeImmediate
+                else -> UpdateAction.None
             }
             availability != UpdateAvailabilityState.AVAILABLE -> UpdateAction.None
             installStatus == UpdateInstallState.BUSY -> UpdateAction.None
+            flexibleRecentlyStarted(inputs) -> UpdateAction.None
             recentlyDismissed(inputs) -> UpdateAction.None
             priority >= IMMEDIATE_PRIORITY && immediateAllowed -> UpdateAction.StartImmediate
             flexibleAllowed -> UpdateAction.PromptFlexible
             else -> UpdateAction.None
         }
     }
+
+    private fun flexibleRecentlyStarted(inputs: UpdateInputs): Boolean =
+        inputs.flexibleStartedVersionCode == inputs.availableVersionCode &&
+            inputs.now - inputs.flexibleStartedAt in 0 until FLEXIBLE_IN_FLIGHT_QUIET_MS
 
     private fun recentlyDismissed(inputs: UpdateInputs): Boolean =
         inputs.lastDismissedVersionCode == inputs.availableVersionCode &&

@@ -27,7 +27,6 @@ class GatenUpdateModule(reactContext: ReactApplicationContext) :
 
     override fun getName(): String = NAME
 
-    /** "available", "ready", or null for no banner. */
     @ReactMethod
     fun getPrompt(promise: Promise) {
         onUpdates(

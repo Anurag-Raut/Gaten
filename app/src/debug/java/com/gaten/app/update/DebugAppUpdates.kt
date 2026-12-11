@@ -7,35 +7,64 @@
 package com.gaten.app.update
 
 import android.app.Activity
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateOptions
 import com.google.android.play.core.appupdate.testing.FakeAppUpdateManager
+import com.google.android.play.core.install.InstallException
 import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallErrorCode
 
-/**
- * Debug builds only: Play cannot offer an update to a locally built APK, so this extra swaps in
- * Play's own [FakeAppUpdateManager] to put the prompts on screen.
- *
- * `adb shell am start -S -n com.gaten/com.gaten.app.MainActivity --es gaten.debug.fake_update flexible`
- *
- * `flexible` offers an update and, once "Update" is tapped, accepts and downloads it at once, which
- * brings up "Update ready". `immediate` publishes it at priority 5; the fake draws no Play screen,
- * so that one is only visible to a debugger.
- */
 private const val EXTRA_FAKE_UPDATE = "gaten.debug.fake_update"
 
+private const val DOWNLOAD_START_DELAY_MS = 500L
+private const val DOWNLOAD_COMPLETE_DELAY_MS = 2_500L
+private const val INSTALL_DELAY_MS = 1_500L
+
+private enum class FakeUpdateMode(val extra: String) {
+    FLEXIBLE("flexible"),
+    FLEXIBLE_BACKGROUND("flexible_background"),
+    RESTART_FAIL("restart_fail"),
+    RESTART_HANG("restart_hang"),
+    IMMEDIATE("immediate"),
+}
+
 private var fake: AppUpdateManager? = null
+private var fakeMode: FakeUpdateMode? = null
 
 internal fun debugAppUpdateManager(activity: Activity): AppUpdateManager? {
-    fake?.let { return it }
-    val mode = activity.intent?.getStringExtra(EXTRA_FAKE_UPDATE) ?: return null
+    val extra = activity.intent?.getStringExtra(EXTRA_FAKE_UPDATE) ?: return fake
+    val mode = FakeUpdateMode.entries.firstOrNull { it.extra == extra } ?: return fake
+    if (mode == fakeMode) return fake
+    if (fakeMode != null) processUpdateSession = UpdateSession()
+    fakeMode = mode
+    return createFake(activity, mode).also { fake = it }
+}
+
+private fun createFake(activity: Activity, mode: FakeUpdateMode): AppUpdateManager {
     val play = FakeAppUpdateManager(activity.applicationContext)
-    val immediate = mode == "immediate"
-    play.setUpdateAvailable(Int.MAX_VALUE, if (immediate) AppUpdateType.IMMEDIATE else AppUpdateType.FLEXIBLE)
+    val handler = Handler(Looper.getMainLooper())
+    val immediate = mode == FakeUpdateMode.IMMEDIATE
+    val type = if (immediate) AppUpdateType.IMMEDIATE else AppUpdateType.FLEXIBLE
+    play.setUpdateAvailable(Int.MAX_VALUE - mode.ordinal, type)
     play.setUpdatePriority(if (immediate) 5 else 1)
+    if (mode == FakeUpdateMode.RESTART_FAIL || mode == FakeUpdateMode.RESTART_HANG) {
+        play.startUpdateFlowForResult(
+            play.appUpdateInfo.result,
+            activity,
+            AppUpdateOptions.defaultOptions(type),
+            0,
+        )
+        play.userAcceptsUpdate()
+        play.downloadStarts()
+        play.downloadCompletes()
+    }
     return object : AppUpdateManager by play {
         override fun startUpdateFlowForResult(
             info: AppUpdateInfo,
@@ -44,11 +73,24 @@ internal fun debugAppUpdateManager(activity: Activity): AppUpdateManager? {
         ): Boolean {
             val started = play.startUpdateFlowForResult(info, launcher, options)
             if (started && options.appUpdateType() == AppUpdateType.FLEXIBLE) {
-                play.userAcceptsUpdate()
-                play.downloadStarts()
-                play.downloadCompletes()
+                handler.post {
+                    play.userAcceptsUpdate()
+                    handler.postDelayed({ play.downloadStarts() }, DOWNLOAD_START_DELAY_MS)
+                    if (mode == FakeUpdateMode.FLEXIBLE) {
+                        handler.postDelayed({ play.downloadCompletes() }, DOWNLOAD_COMPLETE_DELAY_MS)
+                    }
+                }
             }
             return started
         }
-    }.also { fake = it }
+
+        override fun completeUpdate(): Task<Void> = when (mode) {
+            FakeUpdateMode.RESTART_FAIL ->
+                Tasks.forException(InstallException(InstallErrorCode.ERROR_INSTALL_NOT_ALLOWED))
+            FakeUpdateMode.RESTART_HANG -> Tasks.forResult<Void>(null)
+            else -> play.completeUpdate().also {
+                handler.postDelayed({ play.installCompletes() }, INSTALL_DELAY_MS)
+            }
+        }
+    }
 }
