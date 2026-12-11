@@ -65,9 +65,13 @@
         android:name="android.hardware.screen.portrait"
         android:required="false" />
 
+    <!-- Backup: allowBackup with whitelist rules (res/xml/backup_rules.xml, data_extraction_rules.xml)
+         restores the user's own state after a reinstall. hasFragileUserData makes Android 10+ offer
+         "Keep app data" in the uninstall dialog, so the data can survive the uninstall altogether. -->
     <application
         android:name=".MainApplication"
         android:allowBackup="true"
+        android:hasFragileUserData="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
