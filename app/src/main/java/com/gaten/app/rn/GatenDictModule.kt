@@ -18,6 +18,7 @@ import com.gaten.app.data.LookupTally
 import com.gaten.app.data.SearchHistory
 import com.gaten.app.dict.DictionarySearch
 import com.gaten.app.dict.SearchHit
+import com.gaten.app.dict.SentenceFurigana
 import com.gaten.app.dict.searchHeadwordFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -117,6 +118,31 @@ class GatenDictModule(
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_EXAMPLES, "Could not read examples: ${e.message}", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun furigana(sentence: String, promise: Promise) {
+        scope.launch {
+            try {
+                val repository = GatenDictStore.repository(reactApplicationContext)
+                val spans = withContext(Dispatchers.Default) {
+                    SentenceFurigana.annotate(sentence, repository::lookup)
+                }
+                promise.resolve(Arguments.createArray().apply {
+                    for (span in spans) {
+                        pushMap(Arguments.createMap().apply {
+                            putInt("start", span.start)
+                            putInt("end", span.end)
+                            putString("reading", span.reading)
+                        })
+                    }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_OPEN_FAILED, "Could not compute furigana: ${e.message}", e)
             }
         }
     }

@@ -19,8 +19,26 @@ export interface SentencePiece {
   kanji: boolean;
 }
 
+export interface FuriganaSpan {
+  start: number;
+  end: number;
+  reading: string;
+}
+
+export interface SentenceRuby {
+  reading: string;
+  pieces: SentencePiece[];
+}
+
+export type SentenceNode = SentencePiece | SentenceRuby;
 export type SentenceUnit = SentencePiece[];
 export type SentenceLine = SentenceUnit[];
+export type SentenceFuriganaUnit = SentenceNode[];
+export type SentenceFuriganaLine = SentenceFuriganaUnit[];
+
+export function isRubyNode(node: SentenceNode): node is SentenceRuby {
+  return "reading" in node;
+}
 
 export const GATEN_SIX_FIELDS = [
   "Expression",
@@ -458,6 +476,355 @@ export function layoutSentenceLines(segments: readonly SentenceSegment[]): Sente
     if (pending.length > 0) {
       const unit: SentenceUnit = [];
       for (const piece of pending) appendSentencePiece(unit, piece);
+      units.push(unit);
+    }
+
+    return units;
+  });
+}
+
+function foldKatakanaToHiragana(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x30a1 && code <= 0x30f6) {
+      out += String.fromCharCode(code - 0x60);
+    } else {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
+function isKanjiOrIter(ch: string): boolean {
+  return HAN_CODE_POINT.test(ch) || ch === "々" || ch === "〆";
+}
+
+function hasKanjiOrIter(text: string): boolean {
+  for (const ch of text) {
+    if (isKanjiOrIter(ch)) return true;
+  }
+  return false;
+}
+
+function splitMixedFuriganaStem(
+  stem: string,
+  reading: string,
+  baseOffset: number
+): FuriganaSpan[] {
+  const blocks: Array<{start: number; end: number; kanji: boolean}> = [];
+  let i = 0;
+  while (i < stem.length) {
+    const kanji = isKanjiOrIter(stem[i]);
+    let j = i + 1;
+    while (j < stem.length && isKanjiOrIter(stem[j]) === kanji) j++;
+    blocks.push({start: i, end: j, kanji});
+    i = j;
+  }
+  if (blocks.length === 1) {
+    return [{start: baseOffset, end: baseOffset + stem.length, reading}];
+  }
+
+  const matchBlocks = (
+    blockIndex: number,
+    readingIndex: number,
+    acc: FuriganaSpan[]
+  ): FuriganaSpan[] | null => {
+    if (blockIndex === blocks.length) {
+      return readingIndex === reading.length ? acc.slice() : null;
+    }
+    const block = blocks[blockIndex];
+    if (!block.kanji) {
+      const literal = foldKatakanaToHiragana(stem.slice(block.start, block.end));
+      if (!reading.startsWith(literal, readingIndex)) return null;
+      return matchBlocks(blockIndex + 1, readingIndex + literal.length, acc);
+    }
+    if (blockIndex === blocks.length - 1) {
+      if (readingIndex >= reading.length) return null;
+      acc.push({
+        start: baseOffset + block.start,
+        end: baseOffset + block.end,
+        reading: reading.slice(readingIndex),
+      });
+      const done = acc.slice();
+      acc.pop();
+      return done;
+    }
+    const next = blocks[blockIndex + 1];
+    const nextLiteral = foldKatakanaToHiragana(stem.slice(next.start, next.end));
+    let searchFrom = readingIndex + 1;
+    while (searchFrom < reading.length) {
+      const hit = reading.indexOf(nextLiteral, searchFrom);
+      if (hit < 0) break;
+      acc.push({
+        start: baseOffset + block.start,
+        end: baseOffset + block.end,
+        reading: reading.slice(readingIndex, hit),
+      });
+      const found = matchBlocks(blockIndex + 1, hit, acc);
+      if (found != null) return found;
+      acc.pop();
+      searchFrom = hit + 1;
+    }
+    return null;
+  };
+
+  return (
+    matchBlocks(0, 0, []) ?? [{start: baseOffset, end: baseOffset + stem.length, reading}]
+  );
+}
+
+export function alignWordFurigana(
+  surface: string,
+  baseForm: string,
+  rawReading: string,
+  offset: number
+): FuriganaSpan[] {
+  const reading = foldKatakanaToHiragana(rawReading.trim());
+  if (reading.length === 0 || !hasKanjiOrIter(surface)) return [];
+
+  if (baseForm === "来る" && reading === "くる" && surface.startsWith("来")) {
+    const stemReading =
+      surface === "来る"
+        ? "く"
+        : surface.startsWith("来な") ||
+            surface.startsWith("来ら") ||
+            surface.startsWith("来さ") ||
+            surface.startsWith("来い") ||
+            surface.startsWith("来よ")
+          ? "こ"
+          : "き";
+    return [{start: offset, end: offset + 1, reading: stemReading}];
+  }
+
+  const base = hasKanjiOrIter(baseForm) ? baseForm : surface;
+  const baseFolded = foldKatakanaToHiragana(base);
+
+  let bStart = 0;
+  let bEnd = base.length;
+  let rStart = 0;
+  let rEnd = reading.length;
+
+  while (
+    bEnd > bStart &&
+    rEnd > rStart &&
+    !isKanjiOrIter(base[bEnd - 1]) &&
+    baseFolded[bEnd - 1] === reading[rEnd - 1]
+  ) {
+    bEnd -= 1;
+    rEnd -= 1;
+  }
+  while (
+    bStart < bEnd &&
+    rStart < rEnd &&
+    !isKanjiOrIter(base[bStart]) &&
+    baseFolded[bStart] === reading[rStart]
+  ) {
+    bStart += 1;
+    rStart += 1;
+  }
+
+  if (bStart >= bEnd || rStart >= rEnd) return [];
+  if (surface.length < bEnd) return [];
+  if (foldKatakanaToHiragana(surface.slice(0, bEnd)) !== baseFolded.slice(0, bEnd)) {
+    return [];
+  }
+
+  const baseStem = base.slice(bStart, bEnd);
+  const readingStem = reading.slice(rStart, rEnd);
+  if (!hasKanjiOrIter(baseStem) || readingStem.length === 0) return [];
+
+  return splitMixedFuriganaStem(baseStem, readingStem, offset + bStart);
+}
+
+export function mergeSentenceFurigana(
+  segments: readonly SentenceSegment[],
+  expression: string,
+  reading: string,
+  dictSpans: readonly FuriganaSpan[]
+): FuriganaSpan[] {
+  const plain = segments.map((s) => s.text).join("");
+  const targetSpans: FuriganaSpan[] = [];
+  let offset = 0;
+  for (const segment of segments) {
+    if (segment.target && reading.trim().length > 0) {
+      const aligned = alignWordFurigana(segment.text, expression.trim(), reading, offset);
+      for (const span of aligned) targetSpans.push(span);
+    }
+    offset += segment.text.length;
+  }
+
+  const overlaps = (a: FuriganaSpan, b: FuriganaSpan) => a.start < b.end && b.start < a.end;
+  const validDict = dictSpans.filter((span) => {
+    if (
+      span.start < 0 ||
+      span.end > plain.length ||
+      span.start >= span.end ||
+      span.reading.trim().length === 0
+    ) {
+      return false;
+    }
+    if (plain.slice(span.start, span.end).includes("\n")) return false;
+    return !targetSpans.some((target) => overlaps(target, span));
+  });
+
+  const combined = [...targetSpans, ...validDict].sort((a, b) => a.start - b.start || a.end - b.end);
+  const result: FuriganaSpan[] = [];
+  let cursor = 0;
+  for (const span of combined) {
+    if (span.start < cursor) continue;
+    result.push({start: span.start, end: span.end, reading: span.reading.trim()});
+    cursor = span.end;
+  }
+  return result;
+}
+
+function appendSentenceNode(unit: SentenceFuriganaUnit, node: SentenceNode): void {
+  if (!isRubyNode(node)) {
+    const previous = unit[unit.length - 1];
+    if (
+      previous != null &&
+      !isRubyNode(previous) &&
+      !previous.kanji &&
+      !node.kanji &&
+      previous.target === node.target &&
+      COMBINING_MARK.test(node.text)
+    ) {
+      previous.text += node.text;
+      return;
+    }
+  }
+  unit.push(node);
+}
+
+export function layoutSentenceLinesWithFurigana(
+  segments: readonly SentenceSegment[],
+  furigana: readonly FuriganaSpan[]
+): SentenceFuriganaLine[] {
+  if (furigana.length === 0) {
+    return layoutSentenceLines(segments);
+  }
+
+  const chars: Array<{ch: string; target: boolean; offset: number}> = [];
+  let offset = 0;
+  for (const segment of segments) {
+    const normalized = segment.text.replace(/\r\n?/g, "\n");
+    for (let i = 0; i < normalized.length; ) {
+      const cp = normalized.codePointAt(i)!;
+      const ch = String.fromCodePoint(cp);
+      chars.push({ch, target: segment.target, offset});
+      i += ch.length;
+      offset += ch.length;
+    }
+  }
+
+  const rawLines: SentenceNode[][] = [[]];
+  let spanIndex = 0;
+  let idx = 0;
+
+  while (idx < chars.length) {
+    const current = chars[idx];
+    while (spanIndex < furigana.length && furigana[spanIndex].end <= current.offset) {
+      spanIndex += 1;
+    }
+    const span = spanIndex < furigana.length ? furigana[spanIndex] : null;
+    if (span != null && span.start === current.offset) {
+      const pieces: SentencePiece[] = [];
+      let valid = true;
+      let scan = idx;
+      while (scan < chars.length && chars[scan].offset < span.end) {
+        if (chars[scan].ch === "\n") {
+          valid = false;
+          break;
+        }
+        pieces.push({
+          text: chars[scan].ch,
+          target: chars[scan].target,
+          kanji: HAN_CODE_POINT.test(chars[scan].ch),
+        });
+        scan += 1;
+      }
+      if (valid && pieces.length > 0 && (scan === chars.length || chars[scan].offset >= span.end)) {
+        rawLines[rawLines.length - 1].push({reading: span.reading, pieces});
+        idx = scan;
+        spanIndex += 1;
+        continue;
+      }
+    }
+
+    if (current.ch === "\n") {
+      rawLines.push([]);
+      idx += 1;
+      continue;
+    }
+
+    if (LATIN_OR_DIGIT.test(current.ch)) {
+      let run = current.ch;
+      const target = current.target;
+      idx += 1;
+      while (idx < chars.length) {
+        const next = chars[idx];
+        const nextSpan = spanIndex < furigana.length ? furigana[spanIndex] : null;
+        if (
+          next.target !== target ||
+          !LATIN_OR_DIGIT.test(next.ch) ||
+          (nextSpan != null && nextSpan.start === next.offset)
+        ) {
+          break;
+        }
+        run += next.ch;
+        idx += 1;
+      }
+      rawLines[rawLines.length - 1].push({text: run, target, kanji: false});
+      continue;
+    }
+
+    rawLines[rawLines.length - 1].push({
+      text: current.ch,
+      target: current.target,
+      kanji: HAN_CODE_POINT.test(current.ch),
+    });
+    idx += 1;
+  }
+
+  return rawLines.map((atoms) => {
+    const units: SentenceFuriganaUnit[] = [];
+    let pending: SentenceNode[] = [];
+
+    for (const atom of atoms) {
+      const isNoStart =
+        !isRubyNode(atom) &&
+        atom.text.length === 1 &&
+        (NO_LINE_START.has(atom.text) || (!atom.kanji && isHorizontalSpace(atom.text)));
+      const isNoEnd =
+        !isRubyNode(atom) && !atom.kanji && atom.text.length === 1 && NO_LINE_END.has(atom.text);
+
+      if (isNoStart) {
+        if (pending.length > 0) {
+          const unit: SentenceFuriganaUnit = [];
+          for (const node of pending) appendSentenceNode(unit, node);
+          appendSentenceNode(unit, atom);
+          units.push(unit);
+          pending = [];
+        } else if (units.length > 0) {
+          appendSentenceNode(units[units.length - 1], atom);
+        } else {
+          units.push([atom]);
+        }
+      } else if (isNoEnd) {
+        pending.push(atom);
+      } else {
+        const unit: SentenceFuriganaUnit = [];
+        for (const node of pending) appendSentenceNode(unit, node);
+        appendSentenceNode(unit, atom);
+        units.push(unit);
+        pending = [];
+      }
+    }
+
+    if (pending.length > 0) {
+      const unit: SentenceFuriganaUnit = [];
+      for (const node of pending) appendSentenceNode(unit, node);
       units.push(unit);
     }
 

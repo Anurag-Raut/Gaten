@@ -34,6 +34,12 @@ export interface SentenceExample {
   english: string;
 }
 
+export interface FuriganaSpan {
+  start: number;
+  end: number;
+  reading: string;
+}
+
 /** Where a counted lookup came from: the lookup sheet, or a word opened from a search result. */
 export type LookupSource = "sheet" | "search";
 
@@ -49,6 +55,7 @@ export interface FrequentLookup {
 interface GatenDictNative {
   search(query: string): Promise<SearchResult[]>;
   examples(term: string): Promise<SentenceExample[]>;
+  furigana?(sentence: string): Promise<FuriganaSpan[]>;
   isSearchable(query: string): Promise<boolean>;
   recentLookups(): Promise<SearchResult[]>;
   rememberLookup(entry: SearchResult): Promise<void>;
@@ -79,6 +86,13 @@ export function search(query: string): Promise<SearchResult[]> {
  */
 export function lookupExamples(term: string): Promise<SentenceExample[]> {
   return GatenDict.examples(term);
+}
+
+export function lookupFurigana(sentence: string): Promise<FuriganaSpan[]> {
+  if (typeof GatenDict?.furigana !== "function") {
+    return Promise.resolve([]);
+  }
+  return GatenDict.furigana(sentence);
 }
 
 /** True when `query` is something the dictionary can be asked about: Japanese, or full romaji. */
