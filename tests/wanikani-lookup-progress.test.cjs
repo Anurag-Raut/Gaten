@@ -184,11 +184,13 @@ test('lookup progress sync is triggered on connect, review/lesson finish, and to
     const lessonSteps = load('src/rn/ui/review/wanikani-lesson-steps.ts', () => ({}));
     const reviewSession = load('src/rn/ui/review/review-session.ts', () => ({}));
     const meaningMatch = load('src/rn/ui/review/meaning-match.ts', () => ({}));
+    const sentenceCard = load('src/rn/ui/review/sentence-card.ts', () => ({}));
     return load('src/rn/ui/review/review-store.ts', (name) => {
       if (name === './wanikani-romaji') return romaji;
       if (name === './wanikani-lesson-steps') return lessonSteps;
       if (name === './review-session') return reviewSession;
       if (name === './meaning-match') return meaningMatch;
+      if (name === './sentence-card') return sentenceCard;
       if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
       if (name === '../../native/GatenAnki') return {};
       if (name === '../../native/GatenWaniKani') return wk;

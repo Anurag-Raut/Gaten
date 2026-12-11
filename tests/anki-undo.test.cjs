@@ -101,7 +101,7 @@ function load(count) {
   const local = (file) => loadTypeScript(`src/rn/ui/review/${file}.ts`, () => ({}));
   const {reviewStore: store} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji' || name === './wanikani-lesson-steps' ||
-        name === './review-session' || name === './meaning-match') {
+        name === './review-session' || name === './meaning-match' || name === './sentence-card') {
       return loadTypeScript(`src/rn/ui/review/${name.slice(2)}.ts`, (inner) => local(inner.slice(2)));
     }
     if (name === '../../native/GatenAnki') return anki.bridge;

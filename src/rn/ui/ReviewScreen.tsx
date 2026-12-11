@@ -26,6 +26,9 @@
  * header, its thin progress line and its pinned actions. The prototype's centred question is a
  * mockup of a five-word card, and the card's own template decides where its text goes — what the
  * chrome fixes is where the deck's name, the reader's place and the one action they have live.
+ *
+ * Gaten's own sentence cards are the exception: they are drawn from the note's fields, because
+ * AnkiDroid's answer-only HTML leaves out the question side, which is where the sentence lives.
  */
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {
@@ -50,7 +53,7 @@ import * as GatenHaptics from "../native/GatenHaptics";
 import {GatenCardWebView} from "../native/GatenCardWebView";
 import {Button, distinctIdeographs, Icon} from "./components";
 import {PressableScale} from "./PressableScale";
-import {CONTENT_COLUMN, MAX_CONTENT_WIDTH, contentInsetFor, spacing, typeScale} from "./tokens";
+import {CONTENT_COLUMN, MAX_CONTENT_WIDTH, contentInsetFor, shape, spacing, typeScale} from "./tokens";
 import {useTheme, type Theme} from "./theme";
 import {OutlinedButton} from "./settings/settings-components";
 import {DialogShell} from "./DialogShell";
@@ -80,7 +83,12 @@ import {
 } from "./review/review-store";
 import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
-import {cardDocument} from "./review/card-document";
+import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
+import {
+  sentenceTypographyHtml,
+  splitKanjiRuns,
+  type SentenceCard,
+} from "./review/sentence-card";
 import {atTeachStart} from "./review/wanikani-lesson-steps";
 import {DetailsReveal} from "./review/DetailsReveal";
 import {AnkiDeckPicker} from "./review/AnkiDeckPicker";
@@ -621,9 +629,9 @@ function BlockedView({
   );
 }
 
-/** One card: its own rendered HTML, the kanji of the note's fields under it, and the actions
- *  pinned at the bottom. WaniKani opens in place: a kanji expands its details under the strip
- *  as a page of its own, and a radical inside opens one level deeper. */
+/** One card: its rendered HTML (or, for a Gaten sentence card, its sentence and image), the kanji
+ *  section under it, and the actions pinned at the bottom. WaniKani opens in place: a kanji expands
+ *  its details as a page of its own, and a radical inside opens one level deeper. */
 function AnkiSession({
   theme,
   session,
@@ -672,11 +680,14 @@ function AnkiSession({
   const {width} = useWindowDimensions();
   const contentInset = contentInsetFor(width);
   const cardWidth = Math.min(width, MAX_CONTENT_WIDTH) - spacing.m * 2;
+  const sentenceCardWidth = Math.min(width, MAX_CONTENT_WIDTH) - contentInset * 2;
   const card = session.card;
-  // The same choice the reference pages read: a kanji tapped during review opens whichever
-  // reference the reader selected, with no account needed for Remembering the Kanji.
+  const sentenceCard = card.sentenceCard;
+  const isSentenceCard = sentenceCard != null;
+  const sentenceImage = sentenceCard?.image ?? null;
   const kanjiReference = useKanjiReferenceSource();
   const [cachedMediaToken, setCachedMediaToken] = useState<number | null>(null);
+  const [sentenceImageState, setSentenceImageState] = useState<{token: number; cached: boolean} | null>(null);
   useEffect(() => {
     if (session.mediaFiles.length === 0) return;
     let cancelled = false;
@@ -689,27 +700,57 @@ function AnkiSession({
       cancelled = true;
     };
   }, [session.token, session.mediaFiles]);
-  const drawsOwnMedia = !(session.revealed && card.answerFields != null);
-  const showMediaNote =
-    session.mediaFiles.length > 0 && !(drawsOwnMedia && cachedMediaToken === session.token);
-  // The note's own sentence is the example source: it is already on the device, so the answer never
-  // waits on a network and stays readable with no connection at all.
+  useEffect(() => {
+    if (sentenceImage == null) return;
+    let cancelled = false;
+    void Anki.hasAllCachedMedia([sentenceImage])
+      .then((cached) => {
+        if (!cancelled) setSentenceImageState({token: session.token, cached});
+      })
+      .catch(() => {
+        if (!cancelled) setSentenceImageState({token: session.token, cached: false});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.token, sentenceImage]);
+  const sentenceImageCached =
+    sentenceImage != null &&
+    sentenceImageState?.token === session.token &&
+    sentenceImageState.cached;
+  const drawsOwnMedia = isSentenceCard
+    ? sentenceImage != null && session.mediaFiles.every((file) => file === sentenceImage)
+    : !(session.revealed && card.answerFields != null);
+  const showMediaNote = isSentenceCard
+    ? session.mediaFiles.length > 0
+      ? !(drawsOwnMedia && sentenceImageCached)
+      : sentenceImage != null &&
+        sentenceImageState?.token === session.token &&
+        !sentenceImageState.cached
+    : session.mediaFiles.length > 0 && !(drawsOwnMedia && cachedMediaToken === session.token);
+
   // The corpus is the example source; the note's own sentence is the fallback for a word the
-  // corpus does not carry. Both are on the device, so the answer never waits on a network.
-  const storedSentence = session.revealed ? card.exampleSentence : null;
-  const exampleTerm = session.revealed && card.answerFields != null
-    ? card.answerFields.expression.trim()
+  // corpus does not carry. A sentence card already shows its sentence, so it has no fallback. Both
+  // are on the device, so the answer never waits on a network.
+  const storedSentence = session.revealed && !isSentenceCard ? card.exampleSentence : null;
+  const exampleTerm = session.revealed
+    ? sentenceCard != null
+      ? displayAnkiField(sentenceCard.expression)
+      : card.answerFields != null
+        ? card.answerFields.expression.trim()
+        : null
     : null;
   const [expandedExamples, setExpandedExamples] = useState<{token: number; expanded: boolean} | null>(null);
   const examplesExpanded = expandedExamples?.token === session.token && expandedExamples.expanded;
-  const showExamples = session.revealed && (exampleTerm != null || storedSentence != null);
+  const showExamples =
+    session.revealed && ((exampleTerm != null && exampleTerm !== "") || storedSentence != null);
 
-  // The kanji of the word, in first-occurrence order: from the expression when the card's fields are
+  // The kanji of the word, in first-occurrence order: from the expression when the note's schema is
   // known, and from every field of an arbitrary template. The pills are drawn after the reveal only,
   // so a tap can never reveal part of the answer.
   const kanji = useMemo(
-    () => distinctIdeographs(card.answerFields?.expression ?? card.fields.join("\n")),
-    [card.answerFields, card.fields]
+    () => distinctIdeographs(card.kanjiSource),
+    [card.kanjiSource]
   );
   // WaniKani's pills only have somewhere to go while a token is stored; read again on each card and
   // when the reader comes back to this page, which covers connecting in Settings.
@@ -723,6 +764,15 @@ function AnkiSession({
       cancelled = true;
     };
   }, [session.token, referenceReload]);
+
+  const kanjiAllowed = showKanjiStrip(kanjiReference, wanikaniConfigured);
+  // A sentence holds more kanji than the reader asked about, so only the tapped one is listed.
+  const kanjiCharacters = isSentenceCard
+    ? expandedKanji != null
+      ? [expandedKanji]
+      : []
+    : kanji;
+  const showKanjiSection = session.revealed && kanjiAllowed && kanjiCharacters.length > 0;
 
   // The rating just sent, from the card it was sent for on: a new card starts with nothing
   // flashing, and the sweep is half FLASH_MS fading in and half fading out.
@@ -762,27 +812,42 @@ function AnkiSession({
   const scrollY = useRef(0);
   const stripY = useRef(0);
   const wasDetailsOpen = useRef<boolean | null>(null);
+  const lastScrolledKanji = useRef<string | null>(null);
 
-  // Opening brings the details into view; closing simply settles. Keyed on *whether* a kanji is
-  // open, not which one, so switching between two kanji leaves the surface exactly where it is
-  // while the skeleton holds the layout.
+  useEffect(() => {
+    stripY.current = 0;
+    wasDetailsOpen.current = null;
+    lastScrolledKanji.current = null;
+  }, [session.token]);
+
+  // Opening brings the details into view; closing simply settles. On a word card this is keyed on
+  // *whether* a kanji is open, so switching pills leaves the surface where it is. A sentence card's
+  // kanji are tapped up in the sentence, away from the details, so every new one scrolls to them.
   const detailsOpen = expandedKanji != null;
   useEffect(() => {
-    if (wasDetailsOpen.current === detailsOpen) return;
-    wasDetailsOpen.current = detailsOpen;
-    if (!detailsOpen) return;
-    // The strip lands 8dp below the deck space's top, so the panel below it gets the room.
-    // Already at or above that line scrolls nothing.
-    const delta = stripY.current - scrollY.current - spacing.s;
-    if (delta <= 0) return;
+    if (isSentenceCard) {
+      if (expandedKanji == null || !showKanjiSection) {
+        lastScrolledKanji.current = null;
+        return;
+      }
+      if (lastScrolledKanji.current === expandedKanji) return;
+      lastScrolledKanji.current = expandedKanji;
+    } else {
+      if (wasDetailsOpen.current === detailsOpen) return;
+      wasDetailsOpen.current = detailsOpen;
+      if (!detailsOpen) return;
+    }
     // After the reveal (Collapsible's 220 ms), never during it: the page is still growing, and a
     // scroll clamped to the height it has right now would stop short of the details it was asked
-    // to bring into view.
+    // to bring into view. The section lands 8dp below the deck space's top.
     const timer = setTimeout(() => {
-      scrollRef.current?.scrollTo({y: scrollY.current + delta, animated: true});
+      const targetY = Math.max(0, stripY.current - spacing.s);
+      if (stripY.current > 0 && targetY > scrollY.current) {
+        scrollRef.current?.scrollTo({y: targetY, animated: true});
+      }
     }, 240);
     return () => clearTimeout(timer);
-  }, [detailsOpen]);
+  }, [isSentenceCard, expandedKanji, detailsOpen, showKanjiSection]);
 
   // The card the delete question was asked about, so the next card never inherits it.
   const [deleteToken, setDeleteToken] = useState<number | null>(null);
@@ -845,14 +910,26 @@ function AnkiSession({
         <View
           style={[
             styles.deckContent,
-            {paddingHorizontal: session.revealed ? contentInset : spacing.m},
+            {paddingHorizontal: isSentenceCard || session.revealed ? contentInset : spacing.m},
           ]}
         >
-        {/* The card's own rendered HTML, straight on the screen's background: the note type's text
-            is the content, and a surface of its own around it is a panel the reader has to read
-            through. The box is only there for the flash to sit over. */}
+        {/* The card, straight on the screen's background: the note's text is the content, and a
+            surface of its own around it is a panel the reader has to read through. The box is only
+            there for the flash to sit over. */}
         <View style={styles.cardBox}>
-          {session.revealed && card.answerFields != null ? (
+          {sentenceCard != null ? (
+            <SentenceCardView
+              key={session.token}
+              theme={theme}
+              card={sentenceCard}
+              revealed={session.revealed}
+              contentWidth={sentenceCardWidth}
+              showImage={sentenceImageCached}
+              kanjiInteractive={session.revealed && kanjiAllowed}
+              selectedKanji={expandedKanji}
+              onKanji={onKanji}
+            />
+          ) : session.revealed && card.answerFields != null ? (
             // Keyed per card so the next one starts with its meanings collapsed.
             <StructuredAnkiAnswer key={session.token} theme={theme} fields={card.answerFields} />
           ) : (
@@ -886,9 +963,9 @@ function AnkiSession({
           />
         )}
 
-        {/* Answer side only: before the reveal there is no strip to tap. A word with no kanji has
-            no section, and neither does WaniKani without an account to answer it. */}
-        {session.revealed && kanji.length > 0 && showKanjiStrip(kanjiReference, wanikaniConfigured) && (
+        {/* Answer side only. A word with no kanji has no section, a sentence card has none until a
+            kanji is tapped, and neither does WaniKani without an account to answer it. */}
+        {showKanjiSection && (
           <View
             style={styles.waniKaniSection}
             onLayout={(e) => {
@@ -901,7 +978,7 @@ function AnkiSession({
             >
               {kanjiReferenceLabel(kanjiReference)}
             </Text>
-            <KanjiPillList characters={kanji} selected={expandedKanji} onSelect={onKanji} />
+            <KanjiPillList characters={kanjiCharacters} selected={expandedKanji} onSelect={onKanji} />
             {/* The details open by growing to their own height and closing by collapsing it, with
                 the page inside fading in: the strip above is what was tapped, so nothing here
                 moves sideways under it. */}
@@ -1038,6 +1115,141 @@ function AnkiSession({
           </Text>
         </DialogShell>
       )}
+    </View>
+  );
+}
+
+function SentenceCardView({
+  theme,
+  card,
+  revealed,
+  contentWidth,
+  showImage,
+  kanjiInteractive,
+  selectedKanji,
+  onKanji,
+}: {
+  theme: Theme;
+  card: SentenceCard;
+  revealed: boolean;
+  contentWidth: number;
+  showImage: boolean;
+  kanjiInteractive: boolean;
+  selectedKanji: string | null;
+  onKanji: (character: string) => void;
+}) {
+  const {colors} = theme;
+  const typography = useMemo(
+    () => frontTypography(sentenceTypographyHtml(card.segments), contentWidth),
+    [card.segments, contentWidth]
+  );
+  const sentenceLineHeight = Math.max(Math.round(typography.size * 1.65), 36);
+  const targetStyle = useMemo(
+    () => ({
+      fontWeight: typeScale.titleLarge.fontWeight,
+      color: colors.accent,
+      textDecorationLine: "underline" as const,
+      textDecorationColor: colors.accent,
+    }),
+    [colors.accent]
+  );
+
+  return (
+    <View>
+      <Text
+        style={[
+          styles.sentenceText,
+          {
+            fontFamily: typeScale.bodyMedium.fontFamily,
+            fontWeight: typeScale.bodyMedium.fontWeight,
+            fontSize: typography.size,
+            lineHeight: sentenceLineHeight,
+            color: colors.onSurface,
+          },
+        ]}
+      >
+        {card.segments.map((segment, segmentIndex) => {
+          if (!kanjiInteractive) {
+            if (!segment.target) return segment.text;
+            return (
+              <Text key={segmentIndex} style={targetStyle}>
+                {segment.text}
+              </Text>
+            );
+          }
+          return splitKanjiRuns(segment.text).map((run, runIndex) => {
+            const key = `${segmentIndex}-${runIndex}`;
+            if (!run.kanji) {
+              if (!segment.target) return run.text;
+              return (
+                <Text key={key} style={targetStyle}>
+                  {run.text}
+                </Text>
+              );
+            }
+            const isSelected = selectedKanji === run.text;
+            return (
+              <Text
+                key={key}
+                accessibilityRole="button"
+                accessibilityLabel={`${run.text}, open kanji details`}
+                accessibilityState={{selected: isSelected}}
+                onPress={() => onKanji(run.text)}
+                style={[
+                  segment.target ? targetStyle : null,
+                  isSelected
+                    ? {
+                        backgroundColor: colors.primaryContainer,
+                        color: colors.onPrimaryContainer,
+                        textDecorationColor: segment.target
+                          ? colors.onPrimaryContainer
+                          : undefined,
+                      }
+                    : null,
+                ]}
+              >
+                {run.text}
+              </Text>
+            );
+          });
+        })}
+      </Text>
+      {showImage && card.image != null && (
+        <View style={styles.sentenceImage}>
+          <SentenceCardImage filename={card.image} theme={theme} />
+        </View>
+      )}
+      {revealed && (
+        <View style={[styles.sentenceAnswer, {borderTopColor: colors.outlineVariant}]}>
+          <StructuredAnkiAnswer theme={theme} fields={card} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+function SentenceCardImage({
+  filename,
+  theme,
+}: {
+  filename: string;
+  theme: Theme;
+}) {
+  const {colors} = theme;
+  const [height, setHeight] = useState<number | null>(null);
+  const document = useMemo(
+    () => sentenceImageDocument(filename, colors.background, shape.small),
+    [filename, colors.background]
+  );
+  return (
+    <View accessible accessibilityLabel="Card image">
+      <GatenCardWebView
+        document={document}
+        backgroundColor={colors.background}
+        mode="card"
+        onCardHeight={setHeight}
+        style={{width: "100%", height: height ?? 1}}
+      />
     </View>
   );
 }
@@ -1409,5 +1621,12 @@ const styles = StyleSheet.create({
   answerHeadword: {textAlign: "center"},
   answerReading: {marginTop: spacing.s},
   answerMeanings: {marginTop: spacing.l},
+  sentenceText: {textAlign: "center"},
+  sentenceImage: {marginTop: spacing.l, width: "100%"},
+  sentenceAnswer: {
+    marginTop: spacing.xl,
+    paddingTop: spacing.xl,
+    borderTopWidth: 1,
+  },
   gapS: {height: spacing.s},
 });

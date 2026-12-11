@@ -442,6 +442,7 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   });
   const romaji = loadTypeScript('src/rn/ui/review/wanikani-romaji.ts');
   const meaningMatch = loadTypeScript('src/rn/ui/review/meaning-match.ts');
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts');
   const {reviewStore} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji') return romaji;
     if (name === './wanikani-lesson-steps') {
@@ -456,6 +457,7 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
       });
     }
     if (name === './meaning-match') return meaningMatch;
+    if (name === './sentence-card') return sentenceCard;
     if (name === '../../native/GatenAnki') return anki;
     if (name === '../../native/GatenWaniKani') return wk;
     if (name === '../anki/useAnkiDecks') return ankiDecks;
