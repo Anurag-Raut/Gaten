@@ -51,6 +51,7 @@ import * as Anki from "../native/GatenAnki";
 import {downloadAnkiDroid} from "./anki/anki-actions";
 import * as GatenWaniKani from "../native/GatenWaniKani";
 import * as GatenHaptics from "../native/GatenHaptics";
+import {lookupFurigana, type FuriganaSpan} from "../native/GatenDict";
 import {GatenCardWebView} from "../native/GatenCardWebView";
 import {Button, distinctIdeographs, Icon} from "./components";
 import {PressableScale} from "./PressableScale";
@@ -86,9 +87,13 @@ import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
 import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
 import {
+  isRubyNode,
   layoutSentenceLines,
+  layoutSentenceLinesWithFurigana,
+  mergeSentenceFurigana,
   sentenceTypographyHtml,
   type SentenceCard,
+  type SentencePiece,
 } from "./review/sentence-card";
 import {atTeachStart} from "./review/wanikani-lesson-steps";
 import {DetailsReveal} from "./review/DetailsReveal";
@@ -1144,21 +1149,63 @@ function SentenceCardView({
     () => frontTypography(sentenceTypographyHtml(card.segments), contentWidth),
     [card.segments, contentWidth]
   );
-  const lines = useMemo(() => layoutSentenceLines(card.segments), [card.segments]);
   const plainSentence = useMemo(
     () => card.segments.map((segment) => segment.text).join(""),
     [card.segments]
   );
+  const [dictFurigana, setDictFurigana] = useState<FuriganaSpan[]>([]);
+  useEffect(() => {
+    let active = true;
+    setDictFurigana([]);
+    lookupFurigana(plainSentence)
+      .then((spans) => {
+        if (active) setDictFurigana(Array.isArray(spans) ? spans : []);
+      })
+      .catch(() => {
+        if (active) setDictFurigana([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [plainSentence]);
+  const furiganaSpans = useMemo(
+    () =>
+      revealed
+        ? mergeSentenceFurigana(card.segments, card.expression, card.reading, dictFurigana)
+        : [],
+    [revealed, card.segments, card.expression, card.reading, dictFurigana]
+  );
+  const showFurigana = revealed && furiganaSpans.length > 0;
+  const lines = useMemo(
+    () =>
+      showFurigana
+        ? layoutSentenceLinesWithFurigana(card.segments, furiganaSpans)
+        : layoutSentenceLines(card.segments),
+    [card.segments, furiganaSpans, showFurigana]
+  );
   const sentenceLineHeight = Math.max(Math.round(typography.size * 1.65), 36);
+  const rubyBaseLineHeight = Math.max(Math.round(typography.size * 1.28), 32);
+  const furiganaFontSize = Math.max(10, Math.round(typography.size * 0.42));
+  const furiganaLineHeight = Math.max(13, Math.round(typography.size * 0.52));
   const baseTextStyle = useMemo(
     () => ({
       fontFamily: typeScale.bodyMedium.fontFamily,
       fontWeight: typeScale.bodyMedium.fontWeight,
       fontSize: typography.size,
-      lineHeight: sentenceLineHeight,
+      lineHeight: showFurigana ? rubyBaseLineHeight : sentenceLineHeight,
       color: colors.onSurface,
     }),
-    [typography.size, sentenceLineHeight, colors.onSurface]
+    [typography.size, showFurigana, rubyBaseLineHeight, sentenceLineHeight, colors.onSurface]
+  );
+  const furiganaTextStyle = useMemo(
+    () => ({
+      fontFamily: typeScale.bodyMedium.fontFamily,
+      fontWeight: typeScale.bodyMedium.fontWeight,
+      fontSize: furiganaFontSize,
+      lineHeight: furiganaLineHeight,
+      color: colors.onSurfaceVariant,
+    }),
+    [furiganaFontSize, furiganaLineHeight, colors.onSurfaceVariant]
   );
   const targetStyle = useMemo(
     () => ({
@@ -1185,6 +1232,54 @@ function SentenceCardView({
     [colors.primaryContainer, colors.onPrimaryContainer]
   );
 
+  const renderPiece = (piece: SentencePiece, pieceKey: string) => {
+    if (kanjiInteractive && piece.kanji) {
+      const isSelected = selectedKanji === piece.text;
+      return (
+        <Pressable
+          key={pieceKey}
+          accessibilityRole="button"
+          accessibilityLabel={`${piece.text}, open kanji details`}
+          accessibilityState={{selected: isSelected}}
+          onPress={() => onKanji(piece.text)}
+        >
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="clip"
+            textBreakStrategy="simple"
+            android_hyphenationFrequency="none"
+            style={[
+              baseTextStyle,
+              styles.sentencePiece,
+              piece.target ? targetStyle : null,
+              isSelected
+                ? piece.target
+                  ? selectedTargetStyle
+                  : selectedStyle
+                : null,
+            ]}
+          >
+            {piece.text}
+          </Text>
+        </Pressable>
+      );
+    }
+    return (
+      <Text
+        key={pieceKey}
+        numberOfLines={1}
+        ellipsizeMode="clip"
+        textBreakStrategy="simple"
+        android_hyphenationFrequency="none"
+        importantForAccessibility={kanjiInteractive ? "no" : "auto"}
+        accessibilityElementsHidden={kanjiInteractive}
+        style={[baseTextStyle, styles.sentencePiece, piece.target ? targetStyle : null]}
+      >
+        {piece.text}
+      </Text>
+    );
+  };
+
   return (
     <View>
       <View
@@ -1198,58 +1293,45 @@ function SentenceCardView({
             key={lineIndex}
             style={[
               styles.sentenceLine,
+              showFurigana ? styles.sentenceLineRuby : null,
               line.length === 0 ? {minHeight: sentenceLineHeight} : null,
             ]}
           >
             {line.map((unit, unitIndex) => (
-              <View key={unitIndex} style={styles.sentenceUnit}>
-                {unit.map((piece, pieceIndex) => {
-                  const pieceKey = `${lineIndex}-${unitIndex}-${pieceIndex}`;
-                  if (kanjiInteractive && piece.kanji) {
-                    const isSelected = selectedKanji === piece.text;
+              <View
+                key={unitIndex}
+                style={[styles.sentenceUnit, showFurigana ? styles.sentenceUnitRuby : null]}
+              >
+                {unit.map((node, nodeIndex) => {
+                  const nodeKey = `${lineIndex}-${unitIndex}-${nodeIndex}`;
+                  if (isRubyNode(node)) {
+                    const allTarget = node.pieces.every((piece) => piece.target);
                     return (
-                      <Pressable
-                        key={pieceKey}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${piece.text}, open kanji details`}
-                        accessibilityState={{selected: isSelected}}
-                        onPress={() => onKanji(piece.text)}
-                      >
+                      <View key={nodeKey} style={styles.sentenceRuby}>
                         <Text
                           numberOfLines={1}
                           ellipsizeMode="clip"
                           textBreakStrategy="simple"
                           android_hyphenationFrequency="none"
+                          importantForAccessibility="no"
+                          accessibilityElementsHidden
                           style={[
-                            baseTextStyle,
+                            furiganaTextStyle,
                             styles.sentencePiece,
-                            piece.target ? targetStyle : null,
-                            isSelected
-                              ? piece.target
-                                ? selectedTargetStyle
-                                : selectedStyle
-                              : null,
+                            allTarget ? {color: colors.accent} : null,
                           ]}
                         >
-                          {piece.text}
+                          {node.reading}
                         </Text>
-                      </Pressable>
+                        <View style={styles.sentenceRubyBase}>
+                          {node.pieces.map((piece, pieceIndex) =>
+                            renderPiece(piece, `${nodeKey}-${pieceIndex}`)
+                          )}
+                        </View>
+                      </View>
                     );
                   }
-                  return (
-                    <Text
-                      key={pieceKey}
-                      numberOfLines={1}
-                      ellipsizeMode="clip"
-                      textBreakStrategy="simple"
-                      android_hyphenationFrequency="none"
-                      importantForAccessibility={kanjiInteractive ? "no" : "auto"}
-                      accessibilityElementsHidden={kanjiInteractive}
-                      style={[baseTextStyle, styles.sentencePiece, piece.target ? targetStyle : null]}
-                    >
-                      {piece.text}
-                    </Text>
-                  );
+                  return renderPiece(node, nodeKey);
                 })}
               </View>
             ))}
@@ -1670,11 +1752,27 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  sentenceLineRuby: {
+    alignItems: "flex-end",
+    rowGap: spacing.xs,
+  },
   sentenceUnit: {
     flexDirection: "row",
     flexWrap: "nowrap",
     alignItems: "center",
     maxWidth: "100%",
+  },
+  sentenceUnitRuby: {
+    alignItems: "flex-end",
+  },
+  sentenceRuby: {
+    alignItems: "center",
+    justifyContent: "flex-end",
+  },
+  sentenceRubyBase: {
+    flexDirection: "row",
+    flexWrap: "nowrap",
+    alignItems: "flex-end",
   },
   sentencePiece: {flexShrink: 0},
   sentenceImage: {marginTop: spacing.l, width: "100%"},

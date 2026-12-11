@@ -871,3 +871,73 @@ test('layoutSentenceLines enforces kinsoku while keeping every Japanese glyph in
     ],
   );
 });
+
+test('mergeSentenceFurigana prioritizes target card reading and merges dictionary spans', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  const segments = [
+    {text: '少女が夢を見つけて', target: false},
+    {text: '花開か', target: true},
+    {text: 'せるまでの珍道中。', target: false},
+  ];
+  const merged = sentenceCard.mergeSentenceFurigana(segments, '花開く', 'はなひらく', [
+    {start: 0, end: 2, reading: 'しょうじょ'},
+    {start: 3, end: 4, reading: 'ゆめ'},
+    {start: 5, end: 6, reading: 'み'},
+    {start: 9, end: 11, reading: 'べつよみ'},
+    {start: 17, end: 20, reading: 'ちんどうちゅう'},
+  ]);
+  assert.deepEqual(merged, [
+    {start: 0, end: 2, reading: 'しょうじょ'},
+    {start: 3, end: 4, reading: 'ゆめ'},
+    {start: 5, end: 6, reading: 'み'},
+    {start: 9, end: 11, reading: 'はなひら'},
+    {start: 17, end: 20, reading: 'ちんどうちゅう'},
+  ]);
+});
+
+test('layoutSentenceLinesWithFurigana groups ruby spans and preserves kinsoku and kanji pieces', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  const segments = [
+    {text: '「少女」が', target: false},
+    {text: '花開か', target: true},
+    {text: 'せる珍道中。', target: false},
+  ];
+  const spans = sentenceCard.mergeSentenceFurigana(segments, '花開く', 'はなひらく', [
+    {start: 1, end: 3, reading: 'しょうじょ'},
+    {start: 10, end: 13, reading: 'ちんどうちゅう'},
+  ]);
+  const lines = sentenceCard.layoutSentenceLinesWithFurigana(segments, spans);
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0][0], [
+    {text: '「', target: false, kanji: false},
+    {
+      reading: 'しょうじょ',
+      pieces: [
+        {text: '少', target: false, kanji: true},
+        {text: '女', target: false, kanji: true},
+      ],
+    },
+    {text: '」', target: false, kanji: false},
+  ]);
+  assert.deepEqual(lines[0][2], [
+    {
+      reading: 'はなひら',
+      pieces: [
+        {text: '花', target: true, kanji: true},
+        {text: '開', target: true, kanji: true},
+      ],
+    },
+  ]);
+  assert.deepEqual(lines[0][3], [{text: 'か', target: true, kanji: false}]);
+  assert.deepEqual(lines[0][lines[0].length - 1], [
+    {
+      reading: 'ちんどうちゅう',
+      pieces: [
+        {text: '珍', target: false, kanji: true},
+        {text: '道', target: false, kanji: true},
+        {text: '中', target: false, kanji: true},
+      ],
+    },
+    {text: '。', target: false, kanji: false},
+  ]);
+});
