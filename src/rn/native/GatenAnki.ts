@@ -69,6 +69,12 @@ export type GradeResult = HeldState & ({ result: "held"; seq: number } | { resul
 export type UndoResult = HeldState &
   (({ kind: "undone"; seq: number } & ServedCard) | { kind: "nothing" });
 
+/** What can be done to the card on screen besides rating it. */
+export type CardAction = "bury" | "suspend" | "delete";
+
+/** What a card action did: done, or nothing (a stale screen). */
+export type CardActionResult = HeldState & { result: "done" | "ignored" };
+
 /** One note a removal would delete. */
 export interface RemovableNote {
   noteId: number;
@@ -145,6 +151,7 @@ interface GatenAnkiNative {
   card(noteId: number, ord: number): Promise<AnkiCardResult>;
   grade(token: number, ease: number, timeTakenMs: number): Promise<GradeResult>;
   undo(): Promise<UndoResult>;
+  cardAction(token: number, action: CardAction): Promise<CardActionResult>;
   flush(): Promise<HeldState>;
   collection(): Promise<AnkiCollectionResult>;
   modelFields(modelId: number): Promise<string[]>;
@@ -230,6 +237,14 @@ export function grade(
 /** Discards the newest held rating. */
 export function undo(): Promise<UndoResult> {
   return GatenAnki.undo();
+}
+
+/**
+ * Buries, suspends or deletes the card the token was issued for. AnkiDroid is told at once, so undo
+ * does not cover it. Deleting removes the card's whole note.
+ */
+export function cardAction(token: number, action: CardAction): Promise<CardActionResult> {
+  return GatenAnki.cardAction(token, action);
 }
 
 /** Sends every held rating, oldest first; a rejection leaves the unsent ones held. */
