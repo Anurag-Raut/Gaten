@@ -22,7 +22,6 @@ import com.gaten.app.R
 import com.gaten.app.anki.AnkiMediaCache
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.net.URLConnection
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -136,7 +135,7 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
         return if (file == null || stream == null) {
             WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         } else {
-            val mimeType = URLConnection.guessContentTypeFromName(file.name) ?: "image/jpeg"
+            val mimeType = AnkiMediaCache.sniffMimeType(file, filename)
             WebResourceResponse(mimeType, null, stream)
         }
     }
