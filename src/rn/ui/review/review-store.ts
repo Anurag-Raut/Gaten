@@ -2847,17 +2847,29 @@ function exampleSentenceFor(card: AnkiCardResult): string | null {
   if (index === -1) return null;
   const raw = card.fields[index]
     ?.replace(/\[(?:sound|anki:play):[^\]]*\]/g, "")
+    .replace(/<\/?b>/gi, "")
     .replace(/GRAYLINE_MARKER/g, " ")
     .trim() ?? "";
   return raw === "" ? null : raw;
 }
 
-/** Applies a saved field map only to its exact model, or Gaten's exact current/legacy schemas. */
-function answerFieldsFor(
+export function answerFieldsFor(
   card: AnkiCardResult,
   preferences: AnkiPreferencesResult | null
 ): ReviewCard["answerFields"] {
   if (card.fieldNames.length !== card.fields.length) return null;
+
+  const isSixFieldGaten = sameNames(card.fieldNames, [
+    "Expression",
+    "Reading",
+    "Meaning",
+    "Sentence",
+    "Image",
+    "SentenceFront",
+  ]);
+  const isLegacyGaten =
+    sameNames(card.fieldNames, ["Expression", "Reading", "Meaning"]) ||
+    sameNames(card.fieldNames, ["Expression", "Reading", "Meaning", "Sentence"]);
 
   let sources: string[] | null = null;
   if (
@@ -2868,14 +2880,24 @@ function answerFieldsFor(
     preferences.modelFields.every((name, index) => name === card.fieldNames[index])
   ) {
     sources = preferences.fieldSources;
-  } else if (
-    preferences?.modelId == null &&
-    (sameNames(card.fieldNames, ["Expression", "Reading", "Meaning"]) ||
-      sameNames(card.fieldNames, ["Expression", "Reading", "Meaning", "Sentence"]))
-  ) {
+  } else if (preferences?.modelId == null && (isLegacyGaten || isSixFieldGaten)) {
     sources = card.fieldNames.map((name) => name.toUpperCase());
   }
   if (sources == null) return null;
+
+  const hasImage = sources.some(
+    (source, index) => source === "IMAGE" && (card.fields[index]?.trim() ?? "") !== ""
+  );
+  if (hasImage) return null;
+
+  if (preferences?.modelId == null && isSixFieldGaten) {
+    const hasSentenceOrFront = sources.some(
+      (source, index) =>
+        (source === "SENTENCE" || source === "SENTENCEFRONT") &&
+        (card.fields[index]?.trim() ?? "") !== ""
+    );
+    if (hasSentenceOrFront) return null;
+  }
 
   const values: Record<string, string> = {
     EXPRESSION: "",
@@ -2892,9 +2914,11 @@ function answerFieldsFor(
   const meaning = values.MEANING;
   if (!expression.trim() || !reading.trim() || !meaning.trim()) return null;
 
-  // Mapped user fields stay on Anki's own renderer if they carry markup or card-only media.
-  const isGatenSchema = preferences?.modelId == null &&
-    (card.fieldNames.length === 3 || card.fieldNames.length === 4);
+  const isGatenSchema =
+    preferences?.modelId == null &&
+    (card.fieldNames.length === 3 ||
+      card.fieldNames.length === 4 ||
+      card.fieldNames.length === 6);
   if (hasUnsupportedFieldMarkup(expression) || hasUnsupportedFieldMarkup(reading)) return null;
   if (isGatenSchema) {
     if (hasUnsupportedFieldMarkup(meaning, true)) return null;

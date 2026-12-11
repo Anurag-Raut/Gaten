@@ -30,24 +30,85 @@ class AnkiSettingsTest {
 
     @Test
     fun defaultsAreTheNoteTypeGatenCreates() {
-        // The layout a fresh install writes: the word alone on the front, its reading and meaning on
-        // the back, and no sentence field to leave empty.
-        assertEquals("{{Expression}}", AnkiSettings.DEFAULT_FRONT)
         assertEquals(
-            "{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}",
-            AnkiSettings.DEFAULT_BACK
+            listOf("Expression", "Reading", "Meaning", "Sentence", "Image", "SentenceFront"),
+            AnkiSettings.NOTE_FIELDS
         )
-        assertEquals(
-            """
-            .card { font-family: sans-serif; font-size: 24px; text-align: center; }
-            small { font-size: 16px; }
-            """.trimIndent(),
-            AnkiSettings.DEFAULT_CSS
-        )
-        assertEquals(listOf("Expression", "Reading", "Meaning"), AnkiSettings.NOTE_FIELDS)
+        assertEquals(listOf("Expression", "Reading", "Meaning"), AnkiSettings.LEGACY_NOTE_FIELDS)
         assertEquals("Gaten", AnkiSettings().deckName)
+        assertEquals(AnkiCardStyle.WORD, AnkiSettings().cardStyle)
+        assertEquals(AnkiImageMode.NONE, AnkiSettings().imageMode)
         assertNull(AnkiSettings().validationError())
         assertTrue(AnkiSettings().isDefaultTemplates())
+        assertFalse(AnkiSettings.DEFAULT_CSS.contains(Regex("(^|[;{\\s])color\\s*:")))
+    }
+
+    @Test
+    fun untouchedLegacyTemplatesBecomeTheNewDefaults() {
+        val upgraded = currentTemplates(
+            AnkiSettings.LEGACY_DEFAULT_FRONT,
+            AnkiSettings.LEGACY_DEFAULT_BACK,
+            AnkiSettings.LEGACY_DEFAULT_CSS
+        )
+        val defaults = Triple(AnkiSettings.DEFAULT_FRONT, AnkiSettings.DEFAULT_BACK, AnkiSettings.DEFAULT_CSS)
+
+        assertEquals(defaults, upgraded)
+        assertEquals(defaults, currentTemplates(null, null, null))
+    }
+
+    @Test
+    fun anEditedLegacyLayoutIsKeptAsItIs() {
+        val kept = currentTemplates(
+            AnkiSettings.LEGACY_DEFAULT_FRONT,
+            AnkiSettings.LEGACY_DEFAULT_BACK,
+            ".card { text-align: left; }"
+        )
+
+        assertEquals(
+            Triple(
+                AnkiSettings.LEGACY_DEFAULT_FRONT,
+                AnkiSettings.LEGACY_DEFAULT_BACK,
+                ".card { text-align: left; }"
+            ),
+            kept
+        )
+    }
+
+    @Test
+    fun cardStyleAndImageModeFallBackWhenUnknown() {
+        assertEquals(AnkiCardStyle.SENTENCE, parseCardStyle("SENTENCE"))
+        assertEquals(AnkiCardStyle.WORD, parseCardStyle("nonsense"))
+        assertEquals(AnkiCardStyle.WORD, parseCardStyle(null))
+        assertEquals(AnkiImageMode.SPOTLIGHT, parseImageMode("SPOTLIGHT"))
+        assertEquals(AnkiImageMode.NONE, parseImageMode(null))
+    }
+
+    @Test
+    fun sentenceAndImageFillTheirFields() {
+        val full = card.copy(sentence = "<b>食べる</b>。", image = "<img src=\"a.jpg\">", sentenceFront = true)
+
+        assertArrayEquals(
+            arrayOf("食べる", "たべる", "to eat", "<b>食べる</b>。", "<img src=\"a.jpg\">", "1"),
+            AnkiSettings().fields(full)
+        )
+        val custom = AnkiSettings(
+            modelId = 5L,
+            modelFields = listOf("Word", "Line", "Picture"),
+            fieldSources = listOf(AnkiField.EXPRESSION, AnkiField.SENTENCE, AnkiField.IMAGE)
+        )
+        assertNull(custom.validationError())
+        assertArrayEquals(arrayOf("食べる", "<b>食べる</b>。", "<img src=\"a.jpg\">"), custom.fields(full))
+    }
+
+    @Test
+    fun anImageCannotBeTheFieldCheckedForDuplicates() {
+        val settings = AnkiSettings(
+            modelId = 5L,
+            modelFields = listOf("Picture", "Word"),
+            fieldSources = listOf(AnkiField.IMAGE, AnkiField.EXPRESSION)
+        )
+
+        assertEquals(AnkiSettingsError.MAPPING, settings.validationError())
     }
 
     @Test
@@ -62,7 +123,7 @@ class AnkiSettingsTest {
     @Test
     fun builtInFieldsFollowTheCardsOwnOrder() {
         assertArrayEquals(
-            arrayOf("食べる", "たべる", "to eat"),
+            arrayOf("食べる", "たべる", "to eat", "", "", ""),
             AnkiSettings().fields(card)
         )
     }
@@ -92,7 +153,7 @@ class AnkiSettingsTest {
             meaning = "to eat\u0000and drink"
         )
         assertArrayEquals(
-            arrayOf("食べる ", "たべる", "to eat and drink"),
+            arrayOf("食べる ", "たべる", "to eat and drink", "", "", ""),
             AnkiSettings().fields(hostile)
         )
         // The duplicate key is serialized the same way as the note it is checked against.
@@ -193,11 +254,8 @@ class AnkiSettingsTest {
     }
 
     @Test
-    fun aMappingSavedForTheRemovedSentenceFieldIsRefusedNotRewritten() {
-        // What an install that mapped the (now removed) sentence source has in its settings file:
-        // "SENTENCE" names nothing any more, so it drops out and the mapping no longer covers the
-        // note type's fields. Validation refuses it, and nothing is ever written behind the user.
-        val loaded = splitFieldSources("SENTENCE,EMPTY,EXPRESSION")
+    fun aMappingWithAnUnknownSourceIsRefusedNotRewritten() {
+        val loaded = splitFieldSources("AUDIO,EMPTY,EXPRESSION")
 
         assertEquals(listOf(AnkiField.EMPTY, AnkiField.EXPRESSION), loaded)
         assertEquals(
@@ -208,8 +266,6 @@ class AnkiSettingsTest {
                 fieldSources = loaded
             ).validationError()
         )
-        // Even a note type with as many fields as the shortened mapping has is refused, because the
-        // first field — the one AnkiDroid checks duplicates on — would be empty.
         assertEquals(
             AnkiSettingsError.MAPPING,
             AnkiSettings(
@@ -275,6 +331,6 @@ class AnkiSettingsTest {
         assertTrue(AnkiSettings().isDefaultTemplates())
         assertTrue(AnkiSettings(deckName = "JLPT", tags = "n5").isDefaultTemplates())
         assertFalse(AnkiSettings().copy(css = "").isDefaultTemplates())
-        assertFalse(AnkiSettings().copy(front = "\n{{Expression}}").isDefaultTemplates())
+        assertFalse(AnkiSettings().copy(front = "\n" + AnkiSettings.DEFAULT_FRONT).isDefaultTemplates())
     }
 }

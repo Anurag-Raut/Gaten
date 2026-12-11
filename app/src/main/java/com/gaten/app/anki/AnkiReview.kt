@@ -710,7 +710,7 @@ object AnkiReview {
                 false
             } else {
                 val values = ContentValues().apply {
-                    put(FlashCardsContract.CardTemplate.ANSWER_FORMAT, AnkiSettings.DEFAULT_BACK)
+                    put(FlashCardsContract.CardTemplate.ANSWER_FORMAT, AnkiSettings.LEGACY_DEFAULT_BACK)
                 }
                 resolver.update(templateUri, values, null, null) > 0
             }

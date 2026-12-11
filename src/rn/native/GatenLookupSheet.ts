@@ -12,11 +12,21 @@ import type {SearchResult} from "./GatenDict";
 /** Which surface the sheet is showing. `hidden` keeps the surface mounted while the panel exits. */
 export type LookupSheetMode = "sheet" | "search" | "empty" | "hidden";
 
+export interface SentenceBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /** One resolved scanned word and the dictionary entries the overlay found for it. */
 export interface LookupSheetWord {
   surface: string;
   baseForm: string;
   context: string;
+  start: number;
+  end: number;
+  sentenceBoxes: SentenceBox[];
   entries: SearchResult[];
 }
 

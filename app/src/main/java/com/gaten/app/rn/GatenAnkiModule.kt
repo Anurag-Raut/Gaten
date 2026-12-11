@@ -10,6 +10,13 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import com.facebook.react.bridge.ActivityEventListener
+import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
@@ -29,6 +36,7 @@ import com.gaten.app.anki.AnkiExporter
 import com.gaten.app.anki.AnkiField
 import com.gaten.app.anki.AnkiFlush
 import com.gaten.app.anki.AnkiGrade
+import com.gaten.app.anki.AnkiMediaCache
 import com.gaten.app.anki.AnkiPreferences
 import com.gaten.app.anki.AddResult
 import com.gaten.app.anki.AnkiQueue
@@ -41,7 +49,13 @@ import com.gaten.app.anki.AnkiStatus
 import com.gaten.app.anki.AnkiUndo
 import com.gaten.app.anki.RemovalPlan
 import com.gaten.app.anki.RemoveResult
+import com.gaten.app.anki.SentenceScreenshot
+import com.gaten.app.anki.parseCardStyle
+import com.gaten.app.anki.parseImageMode
+import com.gaten.app.data.BitmapRepository
 import com.gaten.app.dict.DictEntry
+import com.gaten.app.ocr.Box
+import com.gaten.app.ui.lookup.LookupSheetHost
 import com.ichi2.anki.api.AddContentApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -76,7 +90,19 @@ class GatenAnkiModule(
         override fun onHostDestroy() = AnkiReview.flushInBackground(reactApplicationContext)
     }
 
+    private var pendingPick: Promise? = null
+
+    private val activityListener: ActivityEventListener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+            if (requestCode != PICK_IMAGE_REQUEST_CODE) return
+            val promise = pendingPick ?: return
+            pendingPick = null
+            promise.resolve(data?.data?.takeIf { resultCode == Activity.RESULT_OK }?.toString())
+        }
+    }
+
     init {
+        reactContext.addActivityEventListener(activityListener)
         GatenBridgeEmitter.attach(reactContext)
         reactContext.addLifecycleEventListener(lifecycle)
         // Ratings an earlier process was killed before sending go out as soon as the app is up.
@@ -87,6 +113,9 @@ class GatenAnkiModule(
 
     override fun invalidate() {
         reactApplicationContext.removeLifecycleEventListener(lifecycle)
+        reactApplicationContext.removeActivityEventListener(activityListener)
+        pendingPick?.resolve(null)
+        pendingPick = null
         AnkiReview.flushInBackground(reactApplicationContext)
         scope.cancel()
     }
@@ -442,24 +471,25 @@ class GatenAnkiModule(
         }
     }
 
-    /**
-     * Adds one note from [card] (`{ expression, reading, meaning }`) into the configured deck.
-     *
-     * Resolves `added` or `duplicate`; a refusal — a missing permission, a broken configuration, a
-     * provider error — rejects with `E_ANKI_ADD` and the localised message the Compose sheet
-     * showed.
-     */
     @ReactMethod
     fun addNote(card: ReadableMap, promise: Promise) {
+        val ankiCard = card.toAnkiCard()
+        val imageMode = card.optionalString("imageMode").orEmpty()
+        val imageUri = card.optionalString("imageUri").orEmpty()
+        val boxes = boxesOf(
+            if (card.hasKey("sentenceBoxes") && !card.isNull("sentenceBoxes")) {
+                card.getArray("sentenceBoxes")
+            } else {
+                null
+            }
+        )
+        val screenshot = BitmapRepository.getScreenshot()
         scope.launch {
             try {
                 val result = AnkiExporter.add(
                     reactApplicationContext,
-                    AnkiCard(
-                        expression = card.getString("expression").orEmpty(),
-                        reading = card.getString("reading").orEmpty(),
-                        meaning = card.getString("meaning").orEmpty()
-                    )
+                    ankiCard,
+                    image = { uploadImage(imageMode, imageUri, screenshot, boxes) }
                 )
                 when (result) {
                     is AddResult.Added -> promise.resolve("added")
@@ -470,6 +500,128 @@ class GatenAnkiModule(
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_ADD, e.message ?: "Adding the note failed", e)
+            }
+        }
+    }
+
+    private suspend fun uploadImage(
+        imageMode: String,
+        imageUri: String,
+        screenshot: Bitmap?,
+        boxes: List<Box>
+    ): String? {
+        val bytes = try {
+            when (imageMode) {
+                IMAGE_SPOTLIGHT, IMAGE_FULL -> screenshot?.let {
+                    SentenceScreenshot.compressJpeg(
+                        SentenceScreenshot.render(it, boxes, spotlight = imageMode == IMAGE_SPOTLIGHT)
+                    )
+                }
+
+                IMAGE_URI -> decodeImage(imageUri)?.let {
+                    SentenceScreenshot.compressJpeg(
+                        SentenceScreenshot.render(it, emptyList(), spotlight = false)
+                    )
+                }
+
+                else -> null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Preparing the card image failed", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "The card image is too large", e)
+            null
+        } ?: return null
+        return AnkiExporter.uploadImageBytes(reactApplicationContext, bytes)
+    }
+
+    private fun decodeImage(imageUri: String): Bitmap? {
+        if (imageUri.isEmpty()) return null
+        val source = ImageDecoder.createSource(reactApplicationContext.contentResolver, Uri.parse(imageUri))
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longEdge = maxOf(info.size.width, info.size.height)
+            var sampleSize = 1
+            while (longEdge / (sampleSize * 2) >= MAX_DECODE_DIMENSION) {
+                sampleSize *= 2
+            }
+            decoder.setTargetSampleSize(sampleSize)
+        }
+    }
+
+    @ReactMethod
+    fun generateImagePreview(imageMode: String, sentenceBoxes: ReadableArray?, promise: Promise) {
+        val boxes = boxesOf(sentenceBoxes)
+        val screenshot = BitmapRepository.getScreenshot()
+        scope.launch {
+            val uri = if (screenshot != null && (imageMode == IMAGE_SPOTLIGHT || imageMode == IMAGE_FULL)) {
+                try {
+                    val rendered = SentenceScreenshot.render(
+                        screenshot,
+                        boxes,
+                        spotlight = imageMode == IMAGE_SPOTLIGHT,
+                        maxDimension = PREVIEW_DIMENSION
+                    )
+                    "data:image/jpeg;base64," +
+                        Base64.encodeToString(SentenceScreenshot.compressJpeg(rendered), Base64.NO_WRAP)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Rendering the image preview failed", e)
+                    null
+                } catch (e: OutOfMemoryError) {
+                    Log.w(TAG, "The image preview is too large", e)
+                    null
+                }
+            } else {
+                null
+            }
+            promise.resolve(
+                Arguments.createMap().apply {
+                    putString("uri", uri)
+                    putBoolean("hasScreenshot", screenshot != null)
+                }
+            )
+        }
+    }
+
+    @ReactMethod
+    fun hasScreenshot(promise: Promise) {
+        promise.resolve(BitmapRepository.getScreenshot() != null)
+    }
+
+    @ReactMethod
+    fun pickGalleryImage(promise: Promise) {
+        val activity = getCurrentActivity()
+        if (activity == null || LookupSheetHost.currentView() != null) {
+            promise.resolve(null)
+            return
+        }
+        activity.runOnUiThread {
+            pendingPick?.resolve(null)
+            pendingPick = promise
+            val intent = Intent(Intent.ACTION_GET_CONTENT)
+                .setType("image/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+            try {
+                activity.startActivityForResult(intent, PICK_IMAGE_REQUEST_CODE)
+            } catch (e: ActivityNotFoundException) {
+                pendingPick = null
+                promise.resolve(null)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun hasAllCachedMedia(mediaFiles: ReadableArray, promise: Promise) {
+        val filenames = stringsOf(mediaFiles)
+        scope.launch {
+            try {
+                promise.resolve(AnkiMediaCache.hasAllCached(reactApplicationContext, filenames))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Checking the cached media failed", e)
+                promise.resolve(false)
             }
         }
     }
@@ -516,8 +668,28 @@ class GatenAnkiModule(
     private fun ReadableMap.toAnkiCard() = AnkiCard(
         expression = getString("expression").orEmpty(),
         reading = getString("reading").orEmpty(),
-        meaning = getString("meaning").orEmpty()
+        meaning = getString("meaning").orEmpty(),
+        sentence = optionalString("sentence").orEmpty(),
+        sentenceFront = hasKey("sentenceFront") && !isNull("sentenceFront") && getBoolean("sentenceFront")
     )
+
+    private fun ReadableMap.optionalString(key: String): String? =
+        if (hasKey(key) && !isNull(key)) getString(key) else null
+
+    private fun boxesOf(array: ReadableArray?): List<Box> {
+        if (array == null) return emptyList()
+        return (0 until array.size()).mapNotNull { index ->
+            val map = if (array.getType(index) == ReadableType.Map) array.getMap(index) else null
+            map?.let {
+                val edges = listOf("left", "top", "right", "bottom").map { key ->
+                    if (it.hasKey(key) && it.getType(key) == ReadableType.Number) it.getDouble(key).toInt() else null
+                }
+                val (left, top, right, bottom) = edges.filterNotNull().takeIf { found -> found.size == 4 }
+                    ?: return@mapNotNull null
+                Box(left, top, right, bottom)
+            }
+        }
+    }
 
     private fun RemovalPlan.toJsMap(): WritableMap = Arguments.createMap().apply {
         putArray("notes", Arguments.createArray().apply {
@@ -562,12 +734,8 @@ class GatenAnkiModule(
      */
     @ReactMethod
     fun isDuplicate(card: ReadableMap, promise: Promise) {
+        val ankiCard = card.toAnkiCard()
         scope.launch {
-            val ankiCard = AnkiCard(
-                expression = card.getString("expression").orEmpty(),
-                reading = card.getString("reading").orEmpty(),
-                meaning = card.getString("meaning").orEmpty()
-            )
             promise.resolve(AnkiExporter.isDuplicate(reactApplicationContext, ankiCard))
         }
     }
@@ -665,6 +833,7 @@ class GatenAnkiModule(
      */
     @ReactMethod
     fun savePreferences(settings: ReadableMap, promise: Promise) {
+        val stored = AnkiPreferences.load(reactApplicationContext)
         val saved = AnkiSettings(
             deckName = settings.getString("deckName") ?: AnkiSettings.DEFAULT_DECK_NAME,
             tags = settings.getString("tags").orEmpty(),
@@ -674,7 +843,9 @@ class GatenAnkiModule(
                 .mapNotNull { source -> AnkiField.entries.firstOrNull { it.name == source } },
             front = settings.getString("front") ?: AnkiSettings.DEFAULT_FRONT,
             back = settings.getString("back") ?: AnkiSettings.DEFAULT_BACK,
-            css = settings.getString("css") ?: AnkiSettings.DEFAULT_CSS
+            css = settings.getString("css") ?: AnkiSettings.DEFAULT_CSS,
+            cardStyle = settings.optionalString("cardStyle")?.let(::parseCardStyle) ?: stored.cardStyle,
+            imageMode = settings.optionalString("imageMode")?.let(::parseImageMode) ?: stored.imageMode
         )
         AnkiPreferences.save(reactApplicationContext, saved)
         promise.resolve(saved.validationError()?.name)
@@ -689,6 +860,8 @@ class GatenAnkiModule(
         putString("front", front)
         putString("back", back)
         putString("css", css)
+        putString("cardStyle", cardStyle.name)
+        putString("imageMode", imageMode.name)
         putString("validationError", validationError()?.name)
     }
 
@@ -738,6 +911,13 @@ class GatenAnkiModule(
         private const val CODE_REMOVE = "E_ANKI_REMOVE"
         private const val CODE_SETTINGS = "E_ANKI_SETTINGS"
         private const val PERMISSION_REQUEST_CODE = 5417
+        private const val PICK_IMAGE_REQUEST_CODE = 5418
+        private const val IMAGE_SPOTLIGHT = "spotlight"
+        private const val IMAGE_FULL = "full"
+        private const val IMAGE_URI = "uri"
+        private const val PREVIEW_DIMENSION = 640
+        private const val MAX_DECODE_DIMENSION = 1080
+        private const val TAG = "Gaten"
         private const val MAX_SAFE_JS_DECK_ID = 9_007_199_254_740_991L
     }
 }

@@ -6,6 +6,7 @@
 
 package com.gaten.app.ocr
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -41,6 +42,8 @@ object AccessibilityLines {
     private const val LINE_SHAPE_SLACK = 1.6
 
     private const val BLOCK_CELL_ASPECT = 1.15
+
+    private val nextBlockId = AtomicInteger(1)
 
     /** What a node's box looks like when there are no per-character rectangles to go by. */
     enum class Shape { HORIZONTAL_LINE, VERTICAL_LINE, BLOCK }
@@ -116,27 +119,30 @@ object AccessibilityLines {
                 bounds.right,
                 bounds.top + bounds.height * (index + 1) / pieces.size
             )
+            val blockId = nextBlockId.getAndIncrement()
             val shape = shapeOf(box, text.length)
             if (shape == Shape.BLOCK) {
-                splitBlockWithoutRects(text, box)
+                splitBlockWithoutRects(text, box, blockId)
             } else {
                 val vertical = shape == Shape.VERTICAL_LINE
                 val line = ScreenLine(
                     text, box, vertical, interpolateCharBoxes(text, box, vertical),
-                    source = LineSource.ACCESSIBILITY
+                    source = LineSource.ACCESSIBILITY,
+                    blockId = blockId
                 )
                 listOf(if (refine != null) refine(line) else line)
             }
         }
     }
 
-    private fun splitBlockWithoutRects(text: String, bounds: Box): List<ScreenLine> {
+    private fun splitBlockWithoutRects(text: String, bounds: Box, blockId: Int): List<ScreenLine> {
         val length = text.length
         if (length <= 1) {
             return listOf(
                 ScreenLine(
                     text, bounds, false, interpolateCharBoxes(text, bounds, false),
-                    source = LineSource.ACCESSIBILITY
+                    source = LineSource.ACCESSIBILITY,
+                    blockId = blockId
                 )
             )
         }
@@ -157,7 +163,8 @@ object AccessibilityLines {
             return listOf(
                 ScreenLine(
                     text, bounds, false, interpolateCharBoxes(text, bounds, false),
-                    source = LineSource.ACCESSIBILITY
+                    source = LineSource.ACCESSIBILITY,
+                    blockId = blockId
                 )
             )
         }
@@ -190,7 +197,8 @@ object AccessibilityLines {
             out.add(
                 ScreenLine(
                     text.substring(from, to), rowBounds, false, charBoxes,
-                    source = LineSource.ACCESSIBILITY
+                    source = LineSource.ACCESSIBILITY,
+                    blockId = blockId
                 )
             )
         }
@@ -216,6 +224,7 @@ object AccessibilityLines {
         val boxes = ArrayList<Box>()
         var vertical: Boolean? = null
         var union: Box? = null
+        var blockId = nextBlockId.getAndIncrement()
 
         fun flush() {
             if (chars.isNotEmpty()) {
@@ -240,7 +249,8 @@ object AccessibilityLines {
                         out.add(
                             ScreenLine(
                                 lineText, bounds, isVertical, charBoxes,
-                                source = LineSource.ACCESSIBILITY
+                                source = LineSource.ACCESSIBILITY,
+                                blockId = blockId
                             )
                         )
                     }
@@ -256,6 +266,9 @@ object AccessibilityLines {
             val char = text[index]
             if (char == '\n' || char == '\r') {
                 flush()
+                if (char == '\n' || text.getOrNull(index + 1) != '\n') {
+                    blockId = nextBlockId.getAndIncrement()
+                }
                 continue
             }
             val rect = rects[index]

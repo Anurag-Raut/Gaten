@@ -16,21 +16,44 @@
 import type {AnkiSettingsError} from "../../native/GatenAnki";
 
 /** The Gaten value that fills one field of an Anki note type, as persisted. */
-export type AnkiField = "EXPRESSION" | "READING" | "MEANING" | "EMPTY";
+export type AnkiField = "EXPRESSION" | "READING" | "MEANING" | "SENTENCE" | "IMAGE" | "EMPTY";
 
-/** The fields Gaten's own note type is created with, in Anki's order. */
-export const NOTE_FIELDS = ["Expression", "Reading", "Meaning"];
+export const NOTE_FIELDS = ["Expression", "Reading", "Meaning", "Sentence", "Image", "SentenceFront"];
 
-/** Anki's name for the question side of a card, usable on the answer side only. */
 const FRONT_SIDE = "FrontSide";
 
-/** The label each source shows in the mapping dropdowns, verbatim from strings_anki.xml. */
 export const ANKI_FIELD_LABELS: Record<AnkiField, string> = {
   EXPRESSION: "Expression",
   READING: "Reading",
   MEANING: "Meaning and part of speech",
+  SENTENCE: "Sentence",
+  IMAGE: "Image",
   EMPTY: "Leave empty",
 };
+
+export const DEFAULT_FRONT =
+  "{{#SentenceFront}}{{#Sentence}}<div class=\"sentence\">{{Sentence}}</div>{{/Sentence}}" +
+  "{{^Sentence}}{{Expression}}{{/Sentence}}{{/SentenceFront}}" +
+  "{{^SentenceFront}}{{Expression}}{{/SentenceFront}}";
+
+export const DEFAULT_BACK =
+  "{{FrontSide}}<hr id=answer>" +
+  "{{#SentenceFront}}<div class=\"expression\">{{Expression}}</div>{{/SentenceFront}}" +
+  "{{#Reading}}<div class=\"reading\">{{Reading}}</div>{{/Reading}}" +
+  "<div class=\"meaning\">{{Meaning}}</div>" +
+  "{{^SentenceFront}}{{#Sentence}}<div class=\"sentence\">{{Sentence}}</div>{{/Sentence}}{{/SentenceFront}}" +
+  "{{#Image}}<div class=\"image\">{{Image}}</div>{{/Image}}";
+
+export const DEFAULT_CSS = [
+  ".card { font-family: sans-serif; font-size: 24px; text-align: center; }",
+  ".expression { font-size: 32px; }",
+  ".reading { margin-top: 4px; }",
+  ".meaning { margin-top: 8px; }",
+  ".sentence { margin-top: 12px; line-height: 1.6; }",
+  ".sentence b { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }",
+  ".image img { max-width: 100%; max-height: 280px; border-radius: 8px; margin-top: 12px; }",
+  "small { font-size: 16px; }",
+].join("\n");
 
 /** Limits the customise screen tells the user about; Anki itself is far more permissive. */
 const MAX_DECK_NAME = 200;
@@ -108,6 +131,7 @@ function validMapping(modelFields: string[], fieldSources: string[]): boolean {
     modelFields.length > 0 &&
     fieldSources.length === modelFields.length &&
     fieldSources[0] !== "EMPTY" &&
+    fieldSources[0] !== "IMAGE" &&
     fieldSources.includes("EXPRESSION") &&
     modelFields.every((name) => name.trim().length > 0)
   );
@@ -146,10 +170,9 @@ export const VALIDATION_MESSAGES: Record<AnkiSettingsError, string> = {
   FRONT: "Enter a valid front template using supported fields (up to 32,000 characters).",
   BACK: "Enter a valid back template using supported fields (up to 32,000 characters).",
   CSS: "Styling must be at most 32,000 characters and contain no null characters.",
-  MAPPING: "Map Expression to a field and fill the first field. Reload the note type if its fields have changed.",
+  MAPPING: "Map Expression to a field and fill the first field with text (not an image). Reload the note type if its fields have changed.",
 };
 
-/** Structural equality of two drafts — the `dirty` comparison, field by field. */
 export function draftsEqual(
   left: {
     deckName: string;
@@ -160,6 +183,8 @@ export function draftsEqual(
     front: string;
     back: string;
     css: string;
+    cardStyle?: string;
+    imageMode?: string;
   },
   right: {
     deckName: string;
@@ -170,6 +195,8 @@ export function draftsEqual(
     front: string;
     back: string;
     css: string;
+    cardStyle?: string;
+    imageMode?: string;
   }
 ): boolean {
   return (
@@ -179,6 +206,8 @@ export function draftsEqual(
     left.front === right.front &&
     left.back === right.back &&
     left.css === right.css &&
+    left.cardStyle === right.cardStyle &&
+    left.imageMode === right.imageMode &&
     left.modelFields.length === right.modelFields.length &&
     left.fieldSources.length === right.fieldSources.length &&
     left.modelFields.every((name, index) => name === right.modelFields[index]) &&

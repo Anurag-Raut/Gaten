@@ -111,6 +111,15 @@ class AnkiCardTest {
         assertEquals(AnkiCard.from(entry), AnkiCard.from(word(listOf(entry))))
     }
 
+    @Test
+    fun aDictionaryCardCarriesNoSentenceOrImage() {
+        val card = AnkiCard.from(entry())
+
+        assertEquals("", card.sentence)
+        assertEquals("", card.image)
+        assertEquals(false, card.sentenceFront)
+    }
+
     private fun word(
         entries: List<DictEntry> = listOf(entry()),
         surface: String = "猫",

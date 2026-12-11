@@ -186,6 +186,23 @@ object LookupSheetHost {
                     put("surface", word.surface)
                     put("baseForm", word.baseForm)
                     put("context", word.context)
+                    put("start", word.start)
+                    put("end", word.end)
+                    put(
+                        "sentenceBoxes",
+                        JSONArray().apply {
+                            word.sentenceBoxes.forEach { box ->
+                                put(
+                                    JSONObject().apply {
+                                        put("left", box.left)
+                                        put("top", box.top)
+                                        put("right", box.right)
+                                        put("bottom", box.bottom)
+                                    }
+                                )
+                            }
+                        }
+                    )
                     put(
                         "entries",
                         JSONArray().apply {

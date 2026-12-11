@@ -97,7 +97,7 @@ internal const val LEGACY_SENTENCE_BACK =
 
 /** Whether [fieldNames] belong to the note type Gaten wrote before the sentence line was dropped. */
 internal fun isLegacyNoteType(fieldNames: List<String>): Boolean =
-    LEGACY_SENTENCE_FIELD in fieldNames
+    LEGACY_SENTENCE_FIELD in fieldNames && "SentenceFront" !in fieldNames
 
 /**
  * Whether [answerFormat] is still, exactly, the back template Gaten wrote before the sentence line

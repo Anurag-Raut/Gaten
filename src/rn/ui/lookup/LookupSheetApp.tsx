@@ -69,6 +69,7 @@ import {
 import {MeaningSection} from "../reference/ReferenceSenses";
 import {SearchKanjiScreen, SearchRadicalScreen} from "../search/ReferenceScreen";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
+import {AnkiCardCustomizer, type AnkiCardSentenceContext} from "../search/AnkiCardCustomizer";
 import {useAnkiExport} from "../search/useAnkiExport";
 import {distinctIdeographs} from "../components";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
@@ -123,6 +124,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   const [pickSerial, setPickSerial] = useState(0);
   const [references, setReferences] = useState<ReferenceTarget[]>([]);
   const [wanikaniConfigured, setWanikaniConfigured] = useState(false);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
   const input = useRef<TextInput>(null);
 
   // The physical display, read once at mount — not the live window, which the IME can resize in this
@@ -187,6 +189,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       setSearchedEntry(null);
       setSearchedQuery(null);
       setReferences([]);
+      setCustomizerOpen(false);
     });
     bridge.ready();
     return () => {
@@ -204,7 +207,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (references.length > 0) {
+      if (customizerOpen) {
+        setCustomizerOpen(false);
+      } else if (references.length > 0) {
         closeReference();
       } else if (searchOpen) {
         setSearchOpen(false);
@@ -214,7 +219,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       return true;
     });
     return () => subscription.remove();
-  }, [closeReference, references.length, searchOpen]);
+  }, [closeReference, customizerOpen, references.length, searchOpen]);
 
   const selectedWord = state.words[state.selected] ?? state.words[0] ?? null;
   const displayedEntry = useMemo<SearchResult | null>(() => {
@@ -222,14 +227,42 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     return selectedWord?.entries[0] ?? null;
   }, [searchedEntry, selectedWord]);
 
-  // The entry's session, run on the surface that shows it: refresh Anki's duplicate state and the
-  // kanji reference. This is the same work the Home word detail does on focus, without needing a
-  // navigator in the overlay.
+  const sentenceContext = useMemo<AnkiCardSentenceContext | undefined>(() => {
+    if (displayedEntry == null) return undefined;
+    if (searchedEntry == null && selectedWord != null) {
+      return {
+        sentence: selectedWord.context,
+        surface: selectedWord.surface,
+        start: selectedWord.start,
+        end: selectedWord.end,
+        sentenceBoxes: selectedWord.sentenceBoxes,
+        inOverlay: true,
+      };
+    }
+    return {
+      sentence: "",
+      surface: displayHeadword(displayedEntry),
+      inOverlay: true,
+    };
+  }, [displayedEntry, searchedEntry, selectedWord]);
+
   useEffect(() => {
     if (displayedEntry == null) return;
+    setCustomizerOpen(false);
     void GatenWaniKani.isConfigured().then(setWanikaniConfigured);
-    void anki.prepareExport(displayedEntry);
-  }, [displayedEntry]);
+    void anki.prepareExport(
+      displayedEntry,
+      searchedEntry == null && selectedWord != null
+        ? {
+            sentence: selectedWord.context,
+            surface: selectedWord.surface,
+            start: selectedWord.start,
+            end: selectedWord.end,
+            sentenceBoxes: selectedWord.sentenceBoxes,
+          }
+        : undefined,
+    );
+  }, [displayedEntry, searchedEntry, selectedWord]);
 
   // The words this sheet already put in the recent list and the tally. A word counts once per
   // lookup however often the reader flips back to its tab, and a republished state (the sheet
@@ -376,9 +409,10 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         locationY <= panel.y + panel.height;
       if (inside) return;
       if (searchOpen) setSearchOpen(false);
+      else if (customizerOpen) setCustomizerOpen(false);
       else bridge.close();
     },
-    [searchOpen],
+    [customizerOpen, searchOpen],
   );
 
   // A hidden mode is the surface waiting for its first result, or the panel's own exit: rendering
@@ -409,9 +443,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       >
         <Animated.View
           style={[styles.layer, landingStyle]}
-          pointerEvents={searchOpen ? "none" : "auto"}
-          accessibilityElementsHidden={searchOpen}
-          importantForAccessibility={searchOpen ? "no-hide-descendants" : "auto"}
+          pointerEvents={searchOpen || customizerOpen ? "none" : "auto"}
+          accessibilityElementsHidden={searchOpen || customizerOpen}
+          importantForAccessibility={searchOpen || customizerOpen ? "no-hide-descendants" : "auto"}
         >
           {reference != null ? (
             <Animated.View
@@ -454,6 +488,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
               searchedQuery={searchedQuery}
               source={state.source}
               anki={anki}
+              sentenceContext={sentenceContext}
               wanikaniConfigured={wanikaniConfigured}
               onSelectWord={(index) => {
                 setSearchedEntry(null);
@@ -461,12 +496,27 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                 setPickSerial((serial) => serial + 1);
               }}
               onOpenKanji={(character) => setReferences((s) => [...s, {kind: "kanji", character}])}
+              onOpenCustomizer={() => setCustomizerOpen(true)}
               onSearch={() => setSearchOpen(true)}
               onSelectAgain={() => bridge.selectAgain()}
               onClose={() => bridge.close()}
             />
           )}
         </Animated.View>
+
+        {customizerOpen && displayedEntry != null && !searchOpen && references.length === 0 && (
+          <AnkiCardCustomizer
+            visible
+            entry={displayedEntry}
+            ankiSettings={anki.ankiSettings}
+            sentenceContext={sentenceContext}
+            onClose={() => setCustomizerOpen(false)}
+            onAdd={(overrides) => {
+              setCustomizerOpen(false);
+              void anki.addToAnki(displayedEntry, overrides);
+            }}
+          />
+        )}
 
         <Animated.View
           style={[StyleSheet.absoluteFill, searchLayerStyle]}
@@ -601,9 +651,11 @@ function EntryDetail({
   searchedQuery,
   source,
   anki,
+  sentenceContext,
   wanikaniConfigured,
   onSelectWord,
   onOpenKanji,
+  onOpenCustomizer,
   onSearch,
   onSelectAgain,
   onClose,
@@ -616,9 +668,11 @@ function EntryDetail({
   searchedQuery: string | null;
   source: string;
   anki: ReturnType<typeof useAnkiExport>;
+  sentenceContext?: AnkiCardSentenceContext;
   wanikaniConfigured: boolean;
   onSelectWord: (index: number) => void;
   onOpenKanji: (character: string) => void;
+  onOpenCustomizer: () => void;
   onSearch: () => void;
   onSelectAgain: () => void;
   onClose: () => void;
@@ -707,6 +761,8 @@ function EntryDetail({
           entry={entry}
           anki={anki}
           exportState={exportState}
+          sentenceContext={sentenceContext}
+          onOpenCustomizer={onOpenCustomizer}
           onInlineConfirmLayout={() => entryScroll.current?.scrollToEnd()}
         />
       </ScrollView>

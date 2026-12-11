@@ -27,6 +27,7 @@ import com.gaten.app.ocr.LineSpan
 import com.gaten.app.ocr.ScreenHits
 import com.gaten.app.ocr.ScreenLine
 import com.gaten.app.ocr.ScreenText
+import com.gaten.app.ocr.SentenceExtractor
 import com.gaten.app.ocr.withText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -179,16 +180,25 @@ internal fun exactSelectionResult(
     maxWords: Int = 24
 ): LookupResult {
     val cachedLookup = memoizedLookup(lookup)
+    val repairedTexts = HashMap<Int, String>()
     val words = ArrayList<ScannedWord>()
     val selected = ArrayList<String>(spans.size)
     for (span in spans) {
         val text = screen.lines[span.lineIndex].text
         if (span.start >= span.endExclusive || span.endExclusive > text.length) continue
         selected.add(text.substring(span.start, span.endExclusive))
-        words.addAll(
-            WordScanner.scanLine(text, span.start, span.endExclusive, cachedLookup)
-                .map { it.copy(context = text) }
-        )
+        for (word in WordScanner.scanLine(text, span.start, span.endExclusive, cachedLookup)) {
+            populateRepairedNeighbors(screen, span.lineIndex, text, word.start, word.end, repairedTexts, cachedLookup)
+            val extracted = SentenceExtractor.extract(screen.lines, span.lineIndex, word.start, word.end, repairedTexts)
+            words.add(
+                word.copy(
+                    context = extracted.text,
+                    start = extracted.targetStart,
+                    end = extracted.targetEnd,
+                    sentenceBoxes = extracted.boxes
+                )
+            )
+        }
     }
     return LookupResult(ocrText = selected.joinToString("\n"), words = words.distinctBy { it.surface }.take(maxWords))
 }
@@ -284,47 +294,114 @@ internal suspend fun runTapLookup(
 ): LookupResult = withContext(Dispatchers.Default) {
     val line = screen.lines[lineIndex]
     val lookup: (String) -> List<DictEntry> = if (repo == null) NO_LOOKUP else { term -> repo.lookup(term) }
-    val prevLine = previousContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
-    val nextLine = nextContinuationLine(screen, lineIndex)?.let { screen.lines[it] }
+    val cachedLookup = memoizedLookup(lookup)
+    val lineTexts = HashMap<Int, String>()
+    val failedReads = HashSet<Int>()
 
-    suspend fun readNeighbor(neighbor: ScreenLine?): String? = when {
-        neighbor == null -> null
-        neighbor.isExact -> neighbor.text
-        else -> readTapLineCrop(context, screenshot, neighbor, cache)
-    }
-
+    val anchorLine: ScreenLine
+    val tappedText: String
     if (line.isExact) {
         if (line.text.isBlank()) return@withContext LookupResult(line.text, emptyList())
-        val prevReading = readNeighbor(prevLine)
-        val nextReading = readNeighbor(nextLine)
-        return@withContext exactTapLookupResult(
-            line = line,
-            x = x,
-            y = y,
-            lookup = lookup,
-            nextLine = nextLine,
-            nextReading = nextReading,
-            prevLine = prevLine,
-            prevReading = prevReading
+        anchorLine = line
+        tappedText = line.text
+    } else {
+        val reading = readTapLineCrop(context, screenshot, line, cache)
+        val accepted = acceptedReading(reading) ?: return@withContext readingLookupResult(reading, cachedLookup)
+        val corrected = line.withText(OcrRepair.repair(accepted, cachedLookup))
+        anchorLine = corrected
+        tappedText = corrected.text
+    }
+    lineTexts[lineIndex] = tappedText
+
+    suspend fun resolveLineText(idx: Int): String? {
+        lineTexts[idx]?.let { return it }
+        if (idx in failedReads) return null
+        val candidate = screen.lines[idx]
+        if (candidate.isExact) {
+            val text = candidate.text.takeIf { it.isNotBlank() }
+            if (text != null) lineTexts[idx] = text else failedReads.add(idx)
+            return text
+        }
+        val raw = readTapLineCrop(context, screenshot, candidate, cache)
+        val accepted = acceptedReading(raw)
+        if (accepted == null) {
+            failedReads.add(idx)
+            return null
+        }
+        val repaired = OcrRepair.repair(accepted, cachedLookup)
+        lineTexts[idx] = repaired
+        return repaired
+    }
+
+    val prevIndex = previousContinuationLine(screen, lineIndex)
+    val nextIndex = nextContinuationLine(screen, lineIndex)
+    val prevText = if (prevIndex != null && !startsWithSentenceBoundary(tappedText)) resolveLineText(prevIndex) else null
+    val nextText = if (nextIndex != null && !endsWithSentenceBoundary(tappedText)) resolveLineText(nextIndex) else null
+    val prevLine = if (prevIndex != null && prevText != null) {
+        screen.lines[prevIndex].let { if (it.isExact) it else it.withText(prevText) }
+    } else {
+        null
+    }
+    val nextLine = if (nextIndex != null && nextText != null) {
+        screen.lines[nextIndex].let { if (it.isExact) it else it.withText(nextText) }
+    } else {
+        null
+    }
+
+    val outcome = scanTapLinesWithRanges(
+        line = anchorLine,
+        text = tappedText,
+        nextLine = nextLine,
+        nextText = nextText,
+        x = x,
+        y = y,
+        lookup = cachedLookup,
+        prevLine = prevLine,
+        prevText = prevText
+    )
+
+    val enrichedWords = outcome.result.words.mapIndexed { idx, word ->
+        val (wStart, wEnd) = outcome.lineWordRanges[idx]
+        val (prevIndices, nextIndices) = SentenceExtractor.neededNeighborIndices(
+            screen, lineIndex, tappedText, wStart, wEnd
+        )
+        for (pIdx in prevIndices.asReversed()) {
+            val text = resolveLineText(pIdx) ?: break
+            if (containsSentenceBoundary(text)) break
+        }
+        for (nIdx in nextIndices) {
+            val text = resolveLineText(nIdx) ?: break
+            if (containsSentenceBoundary(text)) break
+        }
+        val extracted = SentenceExtractor.extract(screen.lines, lineIndex, wStart, wEnd, lineTexts)
+        word.copy(
+            context = extracted.text,
+            start = extracted.targetStart,
+            end = extracted.targetEnd,
+            sentenceBoxes = extracted.boxes
         )
     }
 
-    val reading = readTapLineCrop(context, screenshot, line, cache)
-    val hasReading = acceptedReading(reading) != null
-    val prevReading = if (hasReading) readNeighbor(prevLine) else null
-    val nextReading = if (hasReading) readNeighbor(nextLine) else null
-    tapLookupResult(
-        line = line,
-        reading = reading,
-        x = x,
-        y = y,
-        lookup = lookup,
-        nextLine = nextLine,
-        nextReading = nextReading,
-        prevLine = prevLine,
-        prevReading = prevReading
-    )
+    outcome.result.copy(words = enrichedWords)
 }
+
+private fun startsWithSentenceBoundary(text: String): Boolean {
+    val first = text.trimStart().firstOrNull() ?: return false
+    return first == '。' || first == '！' || first == '？' || first == '!' || first == '?'
+}
+
+private fun endsWithSentenceBoundary(text: String): Boolean {
+    var i = text.length - 1
+    while (i >= 0 && (text[i].isWhitespace() || text[i] == '」' || text[i] == '』' || text[i] == '”' || text[i] == '"')) {
+        i--
+    }
+    if (i < 0) return false
+    val ch = text[i]
+    return ch == '。' || ch == '！' || ch == '？' || ch == '!' || ch == '?'
+}
+
+private fun containsSentenceBoundary(text: String): Boolean =
+    text.any { it == '。' || it == '！' || it == '？' || it == '!' || it == '?' || it == '\n' || it == '\r' }
 
 private suspend fun readTapLineCrop(
     context: Context,

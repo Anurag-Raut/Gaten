@@ -40,7 +40,8 @@ data class ScreenLine(
     /** Original detector extent for tap crop margins; outlines and hit tests still use [bounds]. */
     val detectorBounds: Box = bounds,
     /** Whether the text was read off pixels or taken verbatim from the accessibility tree. */
-    val source: LineSource = LineSource.OCR
+    val source: LineSource = LineSource.OCR,
+    val blockId: Int? = null
 ) {
     /** True for a line whose text is the app's own string and must never be re-read or repaired. */
     val isExact: Boolean get() = source == LineSource.ACCESSIBILITY
