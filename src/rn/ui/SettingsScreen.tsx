@@ -21,6 +21,7 @@ import {SettingsHub} from "./settings/SettingsScreen";
 import {LookupSettingsScreen} from "./settings/LookupSettingsScreen";
 import {RecognitionSettingsScreen} from "./settings/RecognitionSettingsScreen";
 import {CaptionSettingsScreen} from "./settings/CaptionSettingsScreen";
+import {CaptionStyleScreen} from "./settings/CaptionStyleScreen";
 import {AnkiSettingsScreen} from "./settings/AnkiSettingsScreen";
 import {WaniKaniSettingsScreen} from "./settings/WaniKaniSettingsScreen";
 import {KanjiReferenceSettingsScreen} from "./settings/KanjiReferenceSettingsScreen";
@@ -53,6 +54,8 @@ export function SettingsPageScreen({page}: {page: SettingsPageName}) {
       return <RecognitionSettingsScreen onClose={onClose} />;
     case "captions":
       return <CaptionSettingsScreen onClose={onClose} />;
+    case "caption-style":
+      return <CaptionStyleScreen onClose={onClose} />;
     case "anki":
       return <AnkiSettingsScreen onClose={onClose} isCurrentDestination={isCurrentDestination} />;
     case "wanikani":

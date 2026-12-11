@@ -255,7 +255,7 @@ class GatenAccessibilityService : AccessibilityService() {
             startActivity(
                 Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(MainActivity.EXTRA_SETTINGS_PAGE, SETTINGS_PAGE_CAPTIONS)
+                    putExtra(MainActivity.EXTRA_SETTINGS_PAGE, SETTINGS_PAGE_CAPTION_STYLE)
                 }
             )
         } catch (e: Exception) {
@@ -914,7 +914,7 @@ class GatenAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "Gaten"
-        private const val SETTINGS_PAGE_CAPTIONS = "captions"
+        private const val SETTINGS_PAGE_CAPTION_STYLE = "caption-style"
 
         var instance: GatenAccessibilityService? = null
             private set

@@ -26,7 +26,7 @@ import type {AnkiStatus} from "../../native/GatenAnki";
 import type {CaptionSettingsPayload} from "../../native/GatenCaptions";
 import type {RecognitionEngine, RecognitionSettings} from "../../native/GatenRecognition";
 import type {SettingsPageName} from "../navigation";
-import {sessionStateLabel, speechModeName} from "../captions-copy";
+import {sessionStateLabel} from "../captions-copy";
 import {useKanjiReferenceSource} from "../kanjiReference";
 import {useTheme} from "../theme";
 import {TabHeading} from "../TabHeading";
@@ -132,13 +132,7 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
   const recognitionSummary =
     selectedEngine != null && !selectedEngine.installed ? "Not downloaded · ML Kit reads" : undefined;
 
-  const captionValue =
-    captionSettings != null &&
-    (captionSettings.sessionState === "listening" ||
-      captionSettings.sessionState === "starting" ||
-      captionSettings.sessionState === "paused")
-      ? sessionStateLabel(captionSettings.sessionState)
-      : speechModeName(captionSettings?.speechMode ?? "standard");
+  const captionValue = sessionStateLabel(captionSettings?.sessionState ?? "idle");
   const captionSummary =
     captionSettings != null &&
     captionSettings.speechMode === "enhanced" &&

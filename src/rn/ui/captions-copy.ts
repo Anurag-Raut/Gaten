@@ -73,3 +73,21 @@ export function formatMegabytes(bytes: number): string {
   if (bytes <= 0) return "";
   return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
+
+export const STANDARD_SPEECH_SHORT = "Built in";
+
+export const ENHANCED_SPEECH_PLAY_ONLY = "Available from Google Play";
+
+export const DEVICE_AUDIO_CONSENT_NOTE = "Android asks to allow screen capture each time captions start.";
+
+export function enhancedSpeechShort(installed: boolean, bytes: number): string {
+  if (installed) return "More accurate · Downloaded";
+  const size = formatMegabytes(bytes);
+  return size === "" ? "More accurate" : `More accurate · ${size}`;
+}
+
+export function captionSampleLines(sampleIndex: number, maxLines: number): string[] {
+  const pool = [...SIMULATED_LINES, ...SAMPLE_CAPTIONS.flat()];
+  const count = Math.max(1, maxLines);
+  return Array.from({length: count}, (_, offset) => pool[(sampleIndex + offset) % pool.length]);
+}

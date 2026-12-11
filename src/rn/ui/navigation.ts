@@ -80,6 +80,7 @@ export const SETTINGS_PAGES = [
   "lookup",
   "recognition",
   "captions",
+  "caption-style",
   "anki",
   "wanikani",
   "reference",
