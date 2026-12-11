@@ -6,7 +6,6 @@
 
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import {
-  ActivityIndicator,
   AppState,
   StyleSheet,
   Text,
@@ -18,6 +17,7 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import * as UpdateBridge from "../native/GatenUpdate";
 import {Button, Icon, IconButton} from "./components";
 import type {IconName} from "./icons";
+import {BusySpinner} from "./review/review-ui";
 import {useTheme} from "./theme";
 import {
   BOTTOM_BAR_HEIGHT,
@@ -56,7 +56,7 @@ const PROMPT_CONFIG: Record<UpdateBridge.UpdatePrompt, PromptConfig> = {
     dismissible: true,
   },
   restarting: {
-    message: "Restarting…",
+    message: "Restarting",
     tone: "primary",
     loading: true,
     dismissible: false,
@@ -191,7 +191,7 @@ export function UpdateBanner({visible}: {visible: boolean}) {
             ]}
           >
             {config.loading ? (
-              <ActivityIndicator size="small" color={colors.primary} />
+              <BusySpinner size={18} color={colors.primary} />
             ) : config.icon != null ? (
               <Icon
                 name={config.icon}

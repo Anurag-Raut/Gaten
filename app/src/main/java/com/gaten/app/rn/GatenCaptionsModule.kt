@@ -1,0 +1,579 @@
+package com.gaten.app.rn
+
+import android.app.Activity
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.WritableMap
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.gaten.app.CaptionTileService
+import com.gaten.app.R
+import com.gaten.app.captions.CaptionAudioSource
+import com.gaten.app.captions.CaptionBoxLayout
+import com.gaten.app.captions.CaptionBus
+import com.gaten.app.captions.CaptionOutline
+import com.gaten.app.captions.CaptionPreferences
+import com.gaten.app.captions.CaptionProjectionActivity
+import com.gaten.app.captions.CaptionSessionState
+import com.gaten.app.captions.CaptionStyleConfig
+import com.gaten.app.captions.LiveCaptionService
+import com.gaten.app.captions.SpeechAutoSelect
+import com.gaten.app.captions.SpeechDownloadFailure
+import com.gaten.app.captions.SpeechDownloadProgressThrottle
+import com.gaten.app.captions.SpeechMode
+import com.gaten.app.captions.SpeechModel
+import com.gaten.app.captions.SpeechPack
+import com.gaten.app.captions.SpeechPackState
+import com.gaten.app.captions.SpeechPreference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+class GatenCaptionsModule(reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext) {
+
+    private data class CaptionStateSnapshot(
+        val sessionState: CaptionSessionState,
+        val activeEngine: SpeechMode,
+        val audioSource: CaptionAudioSource,
+        val silenceDetected: Boolean,
+        val errorMessage: String?
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val downloading = ConcurrentHashMap.newKeySet<String>()
+    private var progressThrottle: SpeechDownloadProgressThrottle? = null
+
+    init {
+        GatenBridgeEmitter.attach(reactContext)
+        scope.launch { observePack() }
+        scope.launch { observeCaptionState() }
+    }
+
+    override fun getName(): String = NAME
+
+    @ReactMethod
+    fun getCaptionSettings(promise: Promise) {
+        scope.launch {
+            try {
+                promise.resolve(settings(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_STATUS_FAILED, e.message ?: "Could not read caption settings.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun updateCaptionStyle(patch: ReadableMap, promise: Promise) {
+        scope.launch {
+            try {
+                CaptionPreferences.update(reactApplicationContext) { current ->
+                    applyStylePatch(current, patch)
+                }
+                promise.resolve(settings(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not update caption style.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun setSpeechMode(modeId: String, promise: Promise) {
+        val mode = SpeechMode.entries.firstOrNull { it.id == modeId }
+        if (mode == null) {
+            promise.reject(CODE_INVALID_MODE, "Unknown speech recognition mode: $modeId")
+            return
+        }
+        scope.launch {
+            try {
+                SpeechPreference.setMode(reactApplicationContext, mode)
+                promise.resolve(settings(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not save speech recognition mode.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun setAudioSource(sourceId: String, promise: Promise) {
+        val source = CaptionAudioSource.entries.firstOrNull { it.id == sourceId }
+        if (source == null) {
+            promise.reject(CODE_INVALID_AUDIO_SOURCE, "Unknown caption audio source: $sourceId")
+            return
+        }
+        scope.launch {
+            try {
+                CaptionPreferences.update(reactApplicationContext) { it.copy(audioSource = source) }
+                if (!LiveCaptionService.isRunning()) {
+                    CaptionBus.update { it.copy(audioSource = source) }
+                }
+                promise.resolve(settings(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not save caption audio source.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun downloadSpeechEngine(engineId: String, promise: Promise) {
+        if (engineId == SpeechMode.STANDARD.id) {
+            promise.reject(CODE_ALREADY_BUNDLED, "Standard speech recognition is built in; there is nothing to download.")
+            return
+        }
+        val engine = SpeechModel.Engine.entries.firstOrNull { it.id == engineId }
+        if (engine == null) {
+            promise.reject(CODE_INVALID_ENGINE, "Unknown speech engine: $engineId")
+            return
+        }
+        val context = reactApplicationContext
+        if (!downloading.add(engine.id)) {
+            promise.reject(CODE_DOWNLOAD_IN_PROGRESS, "That speech model is already downloading.")
+            return
+        }
+        scope.launch {
+            try {
+                SpeechPreference.beginDownloadWindow(context)
+                download(context, engine, reactApplicationContext.currentActivity)
+                downloading.remove(engine.id)
+                promise.resolve(settings(context))
+            } catch (e: CancellationException) {
+                promise.reject(CODE_DOWNLOAD_CANCELLED, "The speech model download was cancelled.")
+                throw e
+            } catch (e: Exception) {
+                promise.reject(
+                    SpeechDownloadFailure.code(e),
+                    e.message ?: "The speech model could not be downloaded.",
+                    e
+                )
+            } finally {
+                downloading.remove(engine.id)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun startCaptions(promise: Promise) {
+        try {
+            CaptionProjectionActivity.launchStart(reactApplicationContext)
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject(CODE_SESSION_FAILED, e.message ?: "Could not start live captions.", e)
+        }
+    }
+
+    @ReactMethod
+    fun stopCaptions(promise: Promise) {
+        try {
+            LiveCaptionService.stop(reactApplicationContext)
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject(CODE_SESSION_FAILED, e.message ?: "Could not stop live captions.", e)
+        }
+    }
+
+    @ReactMethod
+    fun toggleCaptions(promise: Promise) {
+        try {
+            if (LiveCaptionService.isRunning()) {
+                LiveCaptionService.stop(reactApplicationContext)
+            } else {
+                CaptionProjectionActivity.launchStart(reactApplicationContext)
+            }
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject(CODE_SESSION_FAILED, e.message ?: "Could not toggle live captions.", e)
+        }
+    }
+
+    @ReactMethod
+    fun resetCaptionLayout(promise: Promise) {
+        scope.launch {
+            try {
+                CaptionPreferences.resetLayouts(reactApplicationContext)
+                promise.resolve(settings(reactApplicationContext))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not reset caption layout.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun requestAddCaptionTile(promise: Promise) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            promise.resolve("unsupported")
+            return
+        }
+        try {
+            val context = reactApplicationContext
+            val statusBar = context.getSystemService(StatusBarManager::class.java)
+            if (statusBar == null) {
+                promise.resolve("unsupported")
+                return
+            }
+            statusBar.requestAddTileService(
+                ComponentName(context, CaptionTileService::class.java),
+                context.getString(R.string.caption_tile_label),
+                Icon.createWithResource(context, R.drawable.ic_qs_lookup),
+                context.mainExecutor
+            ) { result ->
+                when (result) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> {
+                        CaptionTileService.setTileAdded(context, true)
+                        promise.resolve("added")
+                    }
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                        CaptionTileService.setTileAdded(context, true)
+                        promise.resolve("already_added")
+                    }
+                    else -> promise.resolve("declined")
+                }
+            }
+        } catch (e: Exception) {
+            promise.reject(CODE_ADD_TILE, "Could not ask the system to add the captions tile.", e)
+        }
+    }
+
+    @ReactMethod
+    fun addListener(eventName: String) {}
+
+    @ReactMethod
+    fun removeListeners(count: Double) {}
+
+    override fun invalidate() {
+        scope.cancel()
+        super.invalidate()
+    }
+
+    private suspend fun observeCaptionState() {
+        CaptionBus.state
+            .map { state ->
+                CaptionStateSnapshot(
+                    sessionState = state.sessionState,
+                    activeEngine = state.activeEngine,
+                    audioSource = state.audioSource,
+                    silenceDetected = state.silenceDetected,
+                    errorMessage = state.errorMessage
+                )
+            }
+            .distinctUntilChanged()
+            .collect { snapshot ->
+                val payload = Arguments.createMap().apply {
+                    putString("sessionState", snapshot.sessionState.id)
+                    putString("activeEngine", snapshot.activeEngine.id)
+                    putString("audioSource", snapshot.audioSource.id)
+                    putBoolean("silenceDetected", snapshot.silenceDetected)
+                    if (snapshot.errorMessage != null) {
+                        putString("errorMessage", snapshot.errorMessage)
+                    } else {
+                        putNull("errorMessage")
+                    }
+                }
+                emitEvent(EVENT_CAPTION_STATE_CHANGED, payload)
+            }
+    }
+
+    private suspend fun observePack() {
+        val context = reactApplicationContext
+        SpeechPack.refreshNow(context)
+        SpeechPack.state.collect { state -> onPackState(context, state) }
+    }
+
+    private fun onPackState(context: Context, state: SpeechPackState) {
+        when {
+            state.isActivelyTransferring -> {
+                SpeechPreference.beginDownloadWindow(context)
+                reportProgress(state)
+            }
+            state.isCompleted -> {
+                reportComplete(state)
+                applyAutoSelect(context)
+            }
+            else -> stopProgress()
+        }
+    }
+
+    private fun reportProgress(state: SpeechPackState) {
+        val total = packTotal(state)
+        val done = state.bytesDownloaded.coerceIn(0L, total)
+        throttle().onBytes(done, total)
+    }
+
+    private fun reportComplete(state: SpeechPackState) {
+        val total = packTotal(state)
+        val done = maxOf(state.bytesDownloaded, total)
+        throttle().onBytes(done, total)
+        stopProgress()
+    }
+
+    private fun packTotal(state: SpeechPackState): Long =
+        state.totalBytesToDownload.takeIf { it > 0 }
+            ?: SpeechModel.Engine.ENHANCED.approximateDownloadBytes
+
+    private fun throttle(): SpeechDownloadProgressThrottle =
+        progressThrottle ?: SpeechDownloadProgressThrottle(
+            intervalMs = PROGRESS_INTERVAL_MS,
+            nowMs = { SystemClock.uptimeMillis() },
+            emit = { _, bytesDone, bytesTotal -> emitProgress(bytesDone, bytesTotal) }
+        ).also { progressThrottle = it }
+
+    private fun stopProgress() {
+        progressThrottle?.stop()
+        progressThrottle = null
+    }
+
+    private fun applyAutoSelect(context: Context) {
+        if (!SpeechPreference.isDownloadWindowOpen(context)) return
+        val select = SpeechAutoSelect.shouldSelectEnhanced(
+            downloadCompleted = true,
+            downloadWindowOpen = true,
+            manualChoiceSinceDownloadBegan = SpeechPreference.manualChoiceSinceDownloadBegan(context),
+            currentMode = SpeechPreference.mode(context)
+        )
+        if (select) SpeechPreference.selectEnhancedAutomatically(context)
+        SpeechPreference.closeDownloadWindow(context)
+    }
+
+    private fun emitProgress(bytesDone: Long, bytesTotal: Long) {
+        val payload = Arguments.createMap().apply {
+            putString("engine", SpeechModel.Engine.ENHANCED.id)
+            putDouble("bytes", bytesDone.toDouble())
+            putDouble("total", bytesTotal.toDouble())
+        }
+        emitEvent(EVENT_SPEECH_DOWNLOAD_PROGRESS, payload)
+    }
+
+    private fun emitEvent(name: String, payload: WritableMap) {
+        try {
+            if (!reactApplicationContext.hasActiveReactInstance()) return
+            reactApplicationContext
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit(name, payload)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not deliver $name; JS not ready", e)
+        }
+    }
+
+    private suspend fun settings(context: Context): WritableMap {
+        SpeechPack.refreshNow(context)
+        val style = CaptionPreferences.read(context)
+        val busState = CaptionBus.state.value
+        val packState = SpeechPack.state.value
+        val speechMode = SpeechPreference.mode(context)
+        val installed = SpeechModel.isInstalled(context)
+        val isDownloading = downloading.isNotEmpty() || SpeechPack.isTransferring
+        val running = LiveCaptionService.isRunning()
+        val activeEngine = if (running) {
+            busState.activeEngine
+        } else if (speechMode == SpeechMode.ENHANCED && installed) {
+            SpeechMode.ENHANCED
+        } else {
+            SpeechMode.STANDARD
+        }
+        val audioSource = if (running) busState.audioSource else style.audioSource
+        val totalBytes = if (isDownloading) {
+            packTotal(packState)
+        } else {
+            packState.totalBytesToDownload
+        }
+
+        return Arguments.createMap().apply {
+            putString("speechMode", speechMode.id)
+            putString("activeEngine", activeEngine.id)
+            putString("sessionState", busState.sessionState.id)
+            putString("audioSource", audioSource.id)
+            putBoolean("silenceDetected", busState.silenceDetected)
+            if (busState.errorMessage != null) {
+                putString("errorMessage", busState.errorMessage)
+            } else {
+                putNull("errorMessage")
+            }
+            putBoolean("speechPackInstalled", installed)
+            putBoolean("speechPackDownloading", isDownloading)
+            putDouble("speechPackDownloadBytes", packState.bytesDownloaded.toDouble())
+            putDouble("speechPackTotalBytes", totalBytes.toDouble())
+            putDouble(
+                "speechPackApproxBytes",
+                SpeechModel.Engine.ENHANCED.approximateDownloadBytes.toDouble()
+            )
+            putBoolean("canDownloadSpeechPack", SpeechPack.isPlayInstall(context))
+            putBoolean("accessibilityEnabled", CaptionTileService.isAccessibilityServiceEnabled(context))
+            putBoolean("tileAdded", CaptionTileService.isTileAdded(context))
+            putMap("style", serializeStyle(style))
+        }
+    }
+
+    private fun serializeStyle(style: CaptionStyleConfig): WritableMap =
+        Arguments.createMap().apply {
+            putInt("maxLines", style.maxLines)
+            putInt("fontSizeSp", style.fontSizeSp)
+            putString("textColor", formatHexColor(style.textColor))
+            putDouble("textOpacity", style.textOpacity.toDouble())
+            putString("boxColor", formatHexColor(style.boxColor))
+            putDouble("boxOpacity", style.boxOpacity.toDouble())
+            putString("textOutline", style.textOutline.id)
+            putBoolean("textShadow", style.textShadow)
+            putBoolean("boxLocked", style.boxLocked)
+            putBoolean("showLockPill", style.showLockPill)
+            putMap("portraitLayout", serializeLayout(style.portraitLayout))
+            putMap("landscapeLayout", serializeLayout(style.landscapeLayout))
+        }
+
+    private fun serializeLayout(layout: CaptionBoxLayout): WritableMap =
+        Arguments.createMap().apply {
+            putDouble("xRatio", layout.xRatio.toDouble())
+            putDouble("yRatio", layout.yRatio.toDouble())
+            putDouble("widthRatio", layout.widthRatio.toDouble())
+            putInt("heightDp", layout.heightDp)
+        }
+
+    private fun applyStylePatch(current: CaptionStyleConfig, patch: ReadableMap): CaptionStyleConfig =
+        current.copy(
+            maxLines = if (patch.hasKey("maxLines") && !patch.isNull("maxLines")) {
+                patch.getInt("maxLines")
+            } else {
+                current.maxLines
+            },
+            fontSizeSp = if (patch.hasKey("fontSizeSp") && !patch.isNull("fontSizeSp")) {
+                patch.getInt("fontSizeSp")
+            } else {
+                current.fontSizeSp
+            },
+            textColor = if (patch.hasKey("textColor") && !patch.isNull("textColor")) {
+                parseHexColor(patch.getString("textColor"), current.textColor)
+            } else {
+                current.textColor
+            },
+            textOpacity = if (patch.hasKey("textOpacity") && !patch.isNull("textOpacity")) {
+                patch.getDouble("textOpacity").toFloat()
+            } else {
+                current.textOpacity
+            },
+            boxColor = if (patch.hasKey("boxColor") && !patch.isNull("boxColor")) {
+                parseHexColor(patch.getString("boxColor"), current.boxColor)
+            } else {
+                current.boxColor
+            },
+            boxOpacity = if (patch.hasKey("boxOpacity") && !patch.isNull("boxOpacity")) {
+                patch.getDouble("boxOpacity").toFloat()
+            } else {
+                current.boxOpacity
+            },
+            textOutline = if (patch.hasKey("textOutline") && !patch.isNull("textOutline")) {
+                CaptionOutline.fromId(patch.getString("textOutline"))
+            } else {
+                current.textOutline
+            },
+            textShadow = if (patch.hasKey("textShadow") && !patch.isNull("textShadow")) {
+                patch.getBoolean("textShadow")
+            } else {
+                current.textShadow
+            },
+            boxLocked = if (patch.hasKey("boxLocked") && !patch.isNull("boxLocked")) {
+                patch.getBoolean("boxLocked")
+            } else {
+                current.boxLocked
+            },
+            showLockPill = if (patch.hasKey("showLockPill") && !patch.isNull("showLockPill")) {
+                patch.getBoolean("showLockPill")
+            } else {
+                current.showLockPill
+            },
+            portraitLayout = if (patch.hasKey("portraitLayout") && !patch.isNull("portraitLayout")) {
+                patch.getMap("portraitLayout")?.let { mergeLayout(current.portraitLayout, it) }
+                    ?: current.portraitLayout
+            } else {
+                current.portraitLayout
+            },
+            landscapeLayout = if (patch.hasKey("landscapeLayout") && !patch.isNull("landscapeLayout")) {
+                patch.getMap("landscapeLayout")?.let { mergeLayout(current.landscapeLayout, it) }
+                    ?: current.landscapeLayout
+            } else {
+                current.landscapeLayout
+            }
+        )
+
+    private fun mergeLayout(current: CaptionBoxLayout, patch: ReadableMap): CaptionBoxLayout =
+        CaptionBoxLayout(
+            xRatio = if (patch.hasKey("xRatio") && !patch.isNull("xRatio")) {
+                patch.getDouble("xRatio").toFloat()
+            } else {
+                current.xRatio
+            },
+            yRatio = if (patch.hasKey("yRatio") && !patch.isNull("yRatio")) {
+                patch.getDouble("yRatio").toFloat()
+            } else {
+                current.yRatio
+            },
+            widthRatio = if (patch.hasKey("widthRatio") && !patch.isNull("widthRatio")) {
+                patch.getDouble("widthRatio").toFloat()
+            } else {
+                current.widthRatio
+            },
+            heightDp = if (patch.hasKey("heightDp") && !patch.isNull("heightDp")) {
+                patch.getInt("heightDp")
+            } else {
+                current.heightDp
+            }
+        )
+
+    private fun formatHexColor(color: Int): String =
+        String.format(Locale.US, "#%06X", color and 0xFFFFFF)
+
+    private fun parseHexColor(value: String?, fallback: Int): Int {
+        val hex = value?.trim()?.removePrefix("#") ?: return fallback
+        if (hex.length != 6) return fallback
+        val rgb = hex.toIntOrNull(16) ?: return fallback
+        return 0xFF000000.toInt() or rgb
+    }
+
+    private suspend fun download(context: Context, engine: SpeechModel.Engine, activity: Activity?) {
+        SpeechModel.download(context, engine, activity)
+    }
+
+    companion object {
+        const val NAME = "GatenCaptions"
+
+        private const val TAG = "GatenCaptions"
+        private const val PROGRESS_INTERVAL_MS = 200L
+        private const val EVENT_SPEECH_DOWNLOAD_PROGRESS = "GatenSpeechDownloadProgress"
+        private const val EVENT_CAPTION_STATE_CHANGED = "GatenCaptionStateChanged"
+
+        private const val CODE_STATUS_FAILED = "CAPTION_STATUS_FAILED"
+        private const val CODE_SAVE_FAILED = "CAPTION_SAVE_FAILED"
+        private const val CODE_INVALID_MODE = "INVALID_SPEECH_MODE"
+        private const val CODE_INVALID_AUDIO_SOURCE = "INVALID_AUDIO_SOURCE"
+        private const val CODE_INVALID_ENGINE = "INVALID_SPEECH_ENGINE"
+        private const val CODE_ALREADY_BUNDLED = "ENGINE_ALREADY_BUNDLED"
+        private const val CODE_DOWNLOAD_IN_PROGRESS = "DOWNLOAD_IN_PROGRESS"
+        private const val CODE_DOWNLOAD_CANCELLED = "DOWNLOAD_CANCELLED"
+        private const val CODE_SESSION_FAILED = "CAPTION_SESSION_FAILED"
+        private const val CODE_ADD_TILE = "E_CAPTION_ADD_TILE"
+    }
+}

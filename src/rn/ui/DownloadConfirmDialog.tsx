@@ -24,6 +24,7 @@ import {spacing, typeScale} from "./tokens";
 export function DownloadConfirmDialog({
   name = "Enhanced",
   bytes,
+  reason,
   onCancel,
   onConfirm,
 }: {
@@ -31,12 +32,13 @@ export function DownloadConfirmDialog({
   name?: string;
   /** The download size the row already reported, in bytes; 0 shows that the size is not known. */
   bytes: number;
+  reason?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const {colors} = useTheme();
   const {fontScale} = useWindowDimensions();
-  const copy = downloadConfirmCopy(name, bytes);
+  const copy = downloadConfirmCopy(name, bytes, reason);
   // The largest system text no longer lets both labels share a line without shrinking below their
   // touch target, so the two actions take a full-width line each — the same step the disclosure
   // dialog takes.

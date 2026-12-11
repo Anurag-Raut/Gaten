@@ -347,7 +347,7 @@ export function SwitchRow({
   onValueChange,
   disabled,
 }: {
-  icon: IconName;
+  icon?: IconName;
   title: string;
   summary?: string;
   value: boolean;
@@ -365,7 +365,7 @@ export function SwitchRow({
         gap: spacing.m,
       }}
     >
-      <RowIcon name={icon} />
+      {icon != null && <RowIcon name={icon} />}
       <View style={{flex: 1, minWidth: 0}}>
         <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
         {summary != null && <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}>{summary}</Text>}
@@ -596,11 +596,13 @@ export function SettingsPageScaffold({
   title,
   onClose,
   help,
+  stickyTop,
   children,
 }: {
   title: string;
   onClose: () => void;
   help?: string[];
+  stickyTop?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const {colors} = useTheme();
@@ -615,6 +617,7 @@ export function SettingsPageScaffold({
           trailing={help != null ? <HelpAction paragraphs={help} /> : undefined}
         />
       </View>
+      {stickyTop}
       <ScrollView
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}

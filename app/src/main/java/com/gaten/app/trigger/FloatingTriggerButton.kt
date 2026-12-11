@@ -15,22 +15,27 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import com.gaten.app.R
 import com.gaten.app.ui.Feedback
@@ -141,6 +146,7 @@ private const val UNSNAP_DAMPING = 0.9f
 
 /** Longest [FloatingTriggerButton.hideThen] waits for the cleared control to reach the screen. */
 private const val GONE_TIMEOUT_MS = 150L
+private const val TRAY_IDLE_MS = 5000L
 
 /**
  * The floating lookup trigger: a small bubble in its own accessibility-overlay window, and a remove
@@ -185,7 +191,8 @@ private const val GONE_TIMEOUT_MS = 150L
 class FloatingTriggerButton(
     private val context: Context,
     private val onTrigger: () -> Unit,
-    private val onDismissed: () -> Unit
+    private val onDismissed: () -> Unit,
+    private val onToggleCaptions: (() -> Unit)? = null
 ) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -221,6 +228,8 @@ class FloatingTriggerButton(
     private var dismissFrame: FrameLayout? = null
     private var dismissCircle: ImageView? = null
     private var dismissParams: WindowManager.LayoutParams? = null
+    private var trayView: LinearLayout? = null
+    private var trayParams: WindowManager.LayoutParams? = null
 
     /** Whatever is writing the bubble window's opacity: an entrance or a fade out. One at a time. */
     private var alphaAnimator: ValueAnimator? = null
@@ -249,6 +258,10 @@ class FloatingTriggerButton(
     private var downY = 0
     private var dragging = false
     private var magnetized = false
+    private var longPressTriggered = false
+    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val triggerLongPress = Runnable { onLongPress() }
+    private val autoHideTray = Runnable { hideQuickTray() }
 
     private val dimIdle = Runnable {
         bubbleView?.animate()
@@ -321,6 +334,8 @@ class FloatingTriggerButton(
 
     /** Takes the bubble, and any target still up, down; a no-op when already down. */
     fun hide() = onMain {
+        mainHandler.removeCallbacks(triggerLongPress)
+        removeTrayNow()
         val current = view ?: return@onMain
         cancelIdle()
         if (fadesOut(current)) {
@@ -357,6 +372,8 @@ class FloatingTriggerButton(
     private fun removeNow() {
         stopAlpha()
         cancelIdle()
+        mainHandler.removeCallbacks(triggerLongPress)
+        removeTrayNow()
         positionSpring.cancel()
         bubbleView?.animate()?.cancel()
         dismissView?.animate()?.cancel()
@@ -402,6 +419,8 @@ class FloatingTriggerButton(
      * drawn (screen off).
      */
     fun hideThen(onGone: () -> Unit) = onMain {
+        mainHandler.removeCallbacks(triggerLongPress)
+        removeTrayNow()
         val current = view
         if (current == null) {
             onGone()
@@ -502,6 +521,8 @@ class FloatingTriggerButton(
         closeMode = close
         val disk = bubbleView ?: return@onMain
         if (close) {
+            mainHandler.removeCallbacks(triggerLongPress)
+            removeTrayNow()
             wake()
             hideDismiss()
         } else {
@@ -779,6 +800,7 @@ class FloatingTriggerButton(
      * to the nearer edge; a target that is up is laid out again for the new display.
      */
     fun reclampToDisplay() = onMain {
+        removeTrayNow()
         positionSpring.cancel()
         val layoutParams = params
         val root = view
@@ -917,7 +939,6 @@ class FloatingTriggerButton(
         trackVelocity(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // A finger on a bubble still gliding takes it over from where it stands.
                 positionSpring.cancel()
                 wake()
                 downRawX = event.rawX
@@ -926,6 +947,11 @@ class FloatingTriggerButton(
                 downY = layoutParams.y
                 dragging = false
                 magnetized = false
+                longPressTriggered = false
+                mainHandler.removeCallbacks(triggerLongPress)
+                if (!closeMode && onToggleCaptions != null) {
+                    mainHandler.postDelayed(triggerLongPress, longPressTimeoutMs)
+                }
                 bubbleView?.animate()?.scaleX(BUBBLE_PRESS_SCALE)?.scaleY(BUBBLE_PRESS_SCALE)
                     ?.setDuration(Motion.SHORT.toLong())
                     ?.setInterpolator { Motion.pressEasing.transform(it) }
@@ -935,22 +961,23 @@ class FloatingTriggerButton(
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (!dragging && hypot(dx, dy) > touchSlopPx) {
+                if (!dragging && !longPressTriggered && hypot(dx, dy) > touchSlopPx) {
+                    mainHandler.removeCallbacks(triggerLongPress)
+                    removeTrayNow()
                     dragging = true
                     feedback?.haptic(FeedbackHaptic.Grab)
-                    // Picked up: back to full size, lifted higher off the page.
                     bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)
                         ?.translationZ(BUBBLE_LIFT_DP * density)
                         ?.setDuration(Motion.SHORT.toLong())
                         ?.setInterpolator(OvershootInterpolator(2f))
                         ?.start()
-                    // A lookup's close control only moves: no remove target while it is one.
                     if (!closeMode) showDismiss()
                 }
                 if (dragging) followFinger(downX + dx.toInt(), downY + dy.toInt())
             }
 
             MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(triggerLongPress)
                 if (dragging) {
                     val (vx, vy) = releaseVelocity()
                     endDrag()
@@ -961,9 +988,15 @@ class FloatingTriggerButton(
                         hideDismiss()
                         dockToEdge(vx, vy)
                     }
+                } else if (longPressTriggered) {
+                    longPressTriggered = false
+                } else if (trayView != null) {
+                    hideQuickTray()
+                    bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)
+                        ?.setDuration(Motion.SHORT.toLong())
+                        ?.start()
+                    scheduleIdle()
                 } else {
-                    // The lookup fires on the tap itself; the disk springs back up meanwhile, and
-                    // an accepted capture takes the bubble off screen in the same pass.
                     bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)
                         ?.setDuration(Motion.MEDIUM.toLong())
                         ?.setInterpolator(OvershootInterpolator(3f))
@@ -976,6 +1009,8 @@ class FloatingTriggerButton(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(triggerLongPress)
+                longPressTriggered = false
                 bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(Motion.SHORT.toLong())
                     ?.start()
                 if (dragging) {
@@ -1216,6 +1251,164 @@ class FloatingTriggerButton(
         val running = alphaAnimator ?: return
         alphaAnimator = null
         running.cancel()
+    }
+
+    private fun onLongPress() {
+        if (fadingOut || dragging || closeMode || view == null || onToggleCaptions == null) return
+        longPressTriggered = true
+        wake()
+        bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)
+            ?.setDuration(Motion.SHORT.toLong())
+            ?.setInterpolator(OvershootInterpolator(2f))
+            ?.start()
+        feedback?.haptic(FeedbackHaptic.Confirm)
+        showQuickTray()
+    }
+
+    private fun showQuickTray() {
+        if (view == null || closeMode || onToggleCaptions == null) return
+        removeTrayNow()
+        val bubbleParams = params ?: return
+        val neutral = gatenNeutrals(isDark())
+        val pillBackground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 22f * density
+            setColor(neutral.surface.toArgb())
+            setStroke((1f * density).toInt().coerceAtLeast(1), neutral.outline.toArgb())
+        }
+        val divider = View(context).apply {
+            background = GradientDrawable().apply {
+                setColor(neutral.outline.toArgb())
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                (1f * density).toInt().coerceAtLeast(1),
+                (20f * density).toInt()
+            ).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        }
+        val lookupButton = buildTrayButton(
+            text = context.getString(R.string.bubble_tray_lookup),
+            textColor = neutral.onSurface.toArgb()
+        ) {
+            feedback?.haptic(FeedbackHaptic.Tick)
+            hideQuickTray()
+            onTrigger()
+        }
+        val captionsButton = buildTrayButton(
+            text = context.getString(R.string.bubble_tray_captions),
+            textColor = neutral.onSurface.toArgb()
+        ) {
+            feedback?.haptic(FeedbackHaptic.Tick)
+            hideQuickTray()
+            onToggleCaptions?.invoke()
+        }
+        val tray = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pillBackground
+            elevation = BUBBLE_ELEVATION_DP * density
+            val pad = (4f * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            addView(lookupButton)
+            addView(divider)
+            addView(captionsButton)
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    hideQuickTray()
+                    scheduleIdle()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        tray.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val trayWidth = tray.measuredWidth
+        val trayHeight = tray.measuredHeight
+        val usable = usableDisplayBounds()
+        val gapPx = (8f * density).toInt()
+        val bubbleCenterX = bubbleParams.x + bubbleWindowPx / 2
+        val bubbleCenterY = bubbleParams.y + bubbleWindowPx / 2
+        val diskLeft = bubbleParams.x + bubblePadPx
+        val diskRight = bubbleParams.x + bubblePadPx + bubblePx
+        val rawX = if (bubbleCenterX >= usable.centerX()) {
+            diskLeft - gapPx - trayWidth
+        } else {
+            diskRight + gapPx
+        }
+        val maxX = (usable.right - edgeMarginPx - trayWidth).coerceAtLeast(usable.left + edgeMarginPx)
+        val clampedX = rawX.coerceIn(usable.left + edgeMarginPx, maxX)
+        val maxY = (usable.bottom - edgeMarginPx - trayHeight).coerceAtLeast(usable.top + edgeMarginPx)
+        val clampedY = (bubbleCenterY - trayHeight / 2).coerceIn(usable.top + edgeMarginPx, maxY)
+        val layoutParams = overlayParams(clampedX to clampedY).apply {
+            flags = (flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) and
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
+        }
+        try {
+            tray.alpha = 0f
+            tray.scaleX = 0.92f
+            tray.scaleY = 0.92f
+            windowManager.addView(tray, layoutParams)
+            trayView = tray
+            trayParams = layoutParams
+            tray.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(Motion.SHORT.toLong())
+                .setInterpolator { Motion.emphasizedDecelerate.transform(it) }
+                .start()
+            mainHandler.removeCallbacks(autoHideTray)
+            mainHandler.postDelayed(autoHideTray, TRAY_IDLE_MS)
+        } catch (e: RuntimeException) {
+            trayView = null
+            trayParams = null
+            logWindowNotAdded("add", e)
+        }
+    }
+
+    private fun buildTrayButton(text: String, textColor: Int, onClick: () -> Unit): TextView =
+        TextView(context).apply {
+            this.text = text
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(
+                (12f * density).toInt(),
+                (8f * density).toInt(),
+                (12f * density).toInt(),
+                (8f * density).toInt()
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun hideQuickTray() {
+        mainHandler.removeCallbacks(autoHideTray)
+        val tray = trayView ?: return
+        tray.animate().cancel()
+        tray.animate()
+            .alpha(0f)
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .setDuration(Motion.SHORT.toLong())
+            .setInterpolator { Motion.emphasizedAccelerate.transform(it) }
+            .withEndAction {
+                if (trayView === tray) removeTrayNow()
+            }
+            .start()
+    }
+
+    private fun removeTrayNow() {
+        mainHandler.removeCallbacks(autoHideTray)
+        val tray = trayView ?: return
+        trayView = null
+        trayParams = null
+        tray.animate().cancel()
+        removeWindow(tray)
     }
 
     private inline fun onMain(crossinline block: () -> Unit) {

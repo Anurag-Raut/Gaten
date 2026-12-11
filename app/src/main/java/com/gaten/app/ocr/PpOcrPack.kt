@@ -279,7 +279,10 @@ internal object PpOcrPack {
         // the callback writes every state Play reports into _state, which is what the fetch watch,
         // isTransferring, and the bridge's progress collector read. Play Core keeps the listener
         // alive for the life of the manager, so no reference is held here.
-        created.registerListener(AssetPackStateUpdateListener { state -> record(state) })
+        created.registerListener(AssetPackStateUpdateListener { state ->
+            if (state.name() != PACK_NAME) return@AssetPackStateUpdateListener
+            record(state)
+        })
         manager = created
         created
     }

@@ -1,0 +1,737 @@
+package com.gaten.app.ui.captions
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Choreographer
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.gaten.app.captions.CaptionBoxLayout
+import com.gaten.app.captions.CaptionBus
+import com.gaten.app.captions.CaptionPreferences
+import com.gaten.app.captions.CaptionSessionState
+import com.gaten.app.captions.CaptionStyleConfig
+import com.gaten.app.captions.CaptionUiState
+import com.gaten.app.captions.LiveCaptionService
+import com.gaten.app.media.MediaPauser
+import com.gaten.app.ui.theme.AccentColor
+import com.gaten.app.ui.theme.GatenTheme
+import com.gaten.app.ui.theme.ThemeMode
+import com.gaten.app.ui.theme.ThemePreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private const val TAG = "Gaten"
+private const val HideTimeoutMs = 150L
+private const val HandleGapDp = 8
+private const val MinWidthDp = 180
+private const val MinHeightDp = 40
+
+class CaptionWindowController(
+    private val service: AccessibilityService,
+    private val windowManager: WindowManager,
+    private val mediaPauser: MediaPauser,
+    private val onOpenSettings: () -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lookupController = CaptionLookupController(service, windowManager, mediaPauser)
+
+    private val uiStateHolder = mutableStateOf(CaptionBus.state.value)
+    private val styleStateHolder = mutableStateOf(CaptionPreferences.styleFlow.value)
+    private val themeModeHolder = mutableStateOf(ThemeMode.Light)
+    private val accentHolder = mutableStateOf(AccentColor.Indigo)
+
+    private var started = false
+    private var destroyed = false
+    private var observeJob: Job? = null
+    private var temporarilyHidden = false
+    private var hideFinishRunnable: Runnable? = null
+
+    private var boxWindow: AttachedWindow? = null
+    private var handleWindow: AttachedWindow? = null
+
+    private var activeGesture: CaptionGesture? = null
+    private var gestureStartRawX = 0f
+    private var gestureStartRawY = 0f
+    private var gestureStartRect = Rect()
+    private var liveBoxRect: Rect? = null
+
+    fun start() {
+        runOnMain {
+            if (destroyed || started) return@runOnMain
+            started = true
+            refreshTheme()
+            styleStateHolder.value = CaptionPreferences.read(service)
+            uiStateHolder.value = CaptionBus.state.value
+            observeJob = scope.launch {
+                combine(CaptionBus.state, CaptionPreferences.styleFlow) { ui, style -> ui to style }
+                    .collect { (ui, style) ->
+                        uiStateHolder.value = ui
+                        styleStateHolder.value = style
+                        syncWindows(ui, style)
+                    }
+            }
+        }
+    }
+
+    fun onConfigurationChanged() {
+        runOnMain {
+            if (destroyed || !started) return@runOnMain
+            refreshTheme()
+            activeGesture = null
+            liveBoxRect = null
+            syncWindows(uiStateHolder.value, styleStateHolder.value)
+        }
+    }
+
+    fun hideTemporarily(afterHidden: () -> Unit) {
+        runOnMain {
+            if (destroyed) {
+                afterHidden()
+                return@runOnMain
+            }
+            temporarilyHidden = true
+            cancelPendingHide()
+            val box = boxWindow?.view
+            val handle = handleWindow?.view
+            if (box == null && handle == null) {
+                afterHidden()
+                return@runOnMain
+            }
+            var finished = false
+            val finish = object : Runnable {
+                override fun run() {
+                    if (finished) return
+                    finished = true
+                    if (hideFinishRunnable === this) hideFinishRunnable = null
+                    mainHandler.removeCallbacks(this)
+                    afterHidden()
+                }
+            }
+            hideFinishRunnable = finish
+            val target = box ?: handle!!
+            target.viewTreeObserver.registerFrameCommitCallback {
+                mainHandler.post { Choreographer.getInstance().postFrameCallback { finish.run() } }
+            }
+            box?.alpha = 0f
+            handle?.alpha = 0f
+            handleWindow?.let { attached ->
+                attached.params.flags = attached.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                updateWindowLayout(attached.view, attached.params)
+            }
+            mainHandler.postDelayed(finish, HideTimeoutMs)
+        }
+    }
+
+    fun restoreAfterCapture() {
+        runOnMain {
+            if (destroyed || !temporarilyHidden) return@runOnMain
+            temporarilyHidden = false
+            cancelPendingHide()
+            boxWindow?.view?.alpha = 1f
+            handleWindow?.let { attached ->
+                attached.view.alpha = 1f
+                attached.params.flags = attached.params.flags and
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                updateWindowLayout(attached.view, attached.params)
+            }
+            syncWindows(uiStateHolder.value, styleStateHolder.value)
+        }
+    }
+
+    fun destroy() {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            destroyed = true
+            started = false
+            temporarilyHidden = false
+            cancelPendingHide()
+            observeJob?.cancel()
+            observeJob = null
+            activeGesture = null
+            liveBoxRect = null
+            lookupController.destroy()
+            detachAll()
+            mainHandler.removeCallbacksAndMessages(null)
+            scope.cancel()
+        }
+    }
+
+    private fun refreshTheme() {
+        themeModeHolder.value = ThemePreferences.themeMode(service)
+        accentHolder.value = ThemePreferences.accent(service)
+    }
+
+    private fun syncWindows(ui: CaptionUiState, style: CaptionStyleConfig) {
+        if (destroyed) return
+        if (ui.sessionState == CaptionSessionState.IDLE) {
+            activeGesture = null
+            liveBoxRect = null
+            lookupController.dismissWithoutResume()
+            detachAll()
+            return
+        }
+        if (temporarilyHidden) return
+
+        refreshTheme()
+        val usable = usableDisplayBounds()
+        val isLandscape = usable.width() > usable.height()
+        val boxRect = if (activeGesture != null && liveBoxRect != null) {
+            Rect(liveBoxRect)
+        } else {
+            computeBoxRect(usable, style, isLandscape)
+        }
+
+        val currentBox = boxWindow
+        if (currentBox == null) {
+            val created = attachBoxWindow(boxRect, style.boxLocked)
+            if (created == null) return
+            boxWindow = created
+        } else {
+            val baseFlags = baseWindowFlags()
+            val nextFlags = if (style.boxLocked) {
+                baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                baseFlags
+            }
+            val p = currentBox.params
+            val changed = p.x != boxRect.left ||
+                p.y != boxRect.top ||
+                p.width != boxRect.width() ||
+                p.height != boxRect.height() ||
+                p.flags != nextFlags
+            if (changed) {
+                p.x = boxRect.left
+                p.y = boxRect.top
+                p.width = boxRect.width()
+                p.height = boxRect.height()
+                p.flags = nextFlags
+                updateWindowLayout(currentBox.view, p)
+            }
+        }
+
+        val handleNeeded = !style.boxLocked || style.showLockPill || ui.silenceDetected
+        if (!handleNeeded) {
+            detachHandle()
+        } else {
+            val currentHandle = handleWindow
+            if (currentHandle == null) {
+                handleWindow = attachHandleWindow(boxRect, usable)
+            } else {
+                positionHandleWindow(boxRect, usable)
+            }
+        }
+    }
+
+    private fun attachBoxWindow(boxRect: Rect, locked: Boolean): AttachedWindow? {
+        val host = CaptionOverlayHost()
+        val root = CaptionTouchRoot(service)
+        root.setViewTreeLifecycleOwner(host)
+        root.setViewTreeViewModelStoreOwner(host)
+        root.setViewTreeSavedStateRegistryOwner(host)
+
+        val compose = ComposeView(service).apply {
+            setContent {
+                GatenTheme(themeModeHolder.value, accentHolder.value) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = Color.Transparent,
+                        tonalElevation = 0.dp
+                    ) {
+                        CaptionBoxContent(
+                            uiState = uiStateHolder.value,
+                            style = styleStateHolder.value,
+                            onGestureStart = { gesture -> onGestureStart(root, gesture) },
+                            onGestureMove = { onGestureMove(root) },
+                            onGestureEnd = { onGestureEnd() },
+                            onTapWord = { lineText, charOffset ->
+                                lookupController.openLookup(lineText, charOffset)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        root.addView(
+            compose,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val flags = if (locked) {
+            baseWindowFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            baseWindowFlags()
+        }
+        val params = createLayoutParams(
+            width = boxRect.width(),
+            height = boxRect.height(),
+            x = boxRect.left,
+            y = boxRect.top,
+            flags = flags
+        )
+        host.onCreate()
+        try {
+            windowManager.addView(root, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not add caption box window", e)
+            host.onDestroy()
+            return null
+        }
+        host.onResume()
+        return AttachedWindow(root, params, host)
+    }
+
+    private fun attachHandleWindow(boxRect: Rect, usable: Rect): AttachedWindow? {
+        val host = CaptionOverlayHost()
+        val root = FrameLayout(service)
+        root.setViewTreeLifecycleOwner(host)
+        root.setViewTreeViewModelStoreOwner(host)
+        root.setViewTreeSavedStateRegistryOwner(host)
+
+        val compose = ComposeView(service).apply {
+            setContent {
+                GatenTheme(themeModeHolder.value, accentHolder.value) {
+                    CaptionHandleContent(
+                        uiState = uiStateHolder.value,
+                        style = styleStateHolder.value,
+                        onUnlock = {
+                            CaptionPreferences.update(service) { it.copy(boxLocked = false) }
+                        },
+                        onPauseResume = {
+                            if (uiStateHolder.value.sessionState == CaptionSessionState.PAUSED) {
+                                LiveCaptionService.resume(service)
+                            } else {
+                                LiveCaptionService.pause(service)
+                            }
+                        },
+                        onLock = {
+                            CaptionPreferences.update(service) { it.copy(boxLocked = true) }
+                        },
+                        onCustomize = onOpenSettings,
+                        onClose = { LiveCaptionService.stop(service) },
+                        onSwitchToMic = { LiveCaptionService.switchToMicrophone(service) }
+                    )
+                }
+            }
+        }
+        root.addView(
+            compose,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val (estWidth, estHeight) = estimatedHandleSize()
+        val initialPos = computeHandlePosition(
+            boxRect = boxRect,
+            usable = usable,
+            handleWidth = estWidth,
+            handleHeight = estHeight
+        )
+        val params = createLayoutParams(
+            width = WindowManager.LayoutParams.WRAP_CONTENT,
+            height = WindowManager.LayoutParams.WRAP_CONTENT,
+            x = initialPos.first,
+            y = initialPos.second,
+            flags = baseWindowFlags()
+        )
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            mainHandler.post {
+                if (!destroyed && handleWindow?.view === root) {
+                    val currentUsable = usableDisplayBounds()
+                    val currentBox = currentBoxRect() ?: return@post
+                    positionHandleWindow(currentBox, currentUsable)
+                }
+            }
+        }
+
+        host.onCreate()
+        try {
+            windowManager.addView(root, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not add caption handle window", e)
+            host.onDestroy()
+            return null
+        }
+        host.onResume()
+        return AttachedWindow(root, params, host)
+    }
+
+    private fun estimatedHandleSize(): Pair<Int, Int> {
+        val density = service.resources.displayMetrics.density
+        val style = styleStateHolder.value
+        val ui = uiStateHolder.value
+        val baseWidthDp = if (style.boxLocked) 36 else 160
+        val baseHeightDp = if (style.boxLocked) {
+            if (style.showLockPill) 36 else 0
+        } else {
+            44
+        }
+        val silenceExtraHeightDp = if (ui.silenceDetected) {
+            if (baseHeightDp > 0) 38 else 32
+        } else {
+            0
+        }
+        val widthDp = if (ui.silenceDetected) maxOf(baseWidthDp, 220) else baseWidthDp
+        val heightDp = (baseHeightDp + silenceExtraHeightDp).coerceAtLeast(36)
+        return (widthDp * density).roundToInt() to (heightDp * density).roundToInt()
+    }
+
+    private fun positionHandleWindow(boxRect: Rect, usable: Rect) {
+        val handle = handleWindow ?: return
+        val (estWidth, estHeight) = estimatedHandleSize()
+        val hw = if (handle.view.width > 0) handle.view.width else estWidth
+        val hh = if (handle.view.height > 0) handle.view.height else estHeight
+        val (hx, hy) = computeHandlePosition(boxRect, usable, hw, hh)
+        if (handle.params.x != hx || handle.params.y != hy) {
+            handle.params.x = hx
+            handle.params.y = hy
+            updateWindowLayout(handle.view, handle.params)
+        }
+    }
+
+    private fun computeHandlePosition(
+        boxRect: Rect,
+        usable: Rect,
+        handleWidth: Int,
+        handleHeight: Int
+    ): Pair<Int, Int> {
+        val density = service.resources.displayMetrics.density
+        val gapPx = (HandleGapDp * density).roundToInt()
+        val maxX = (usable.right - handleWidth).coerceAtLeast(usable.left)
+        val hx = (boxRect.right - handleWidth).coerceIn(usable.left, maxX)
+        val aboveY = boxRect.top - handleHeight - gapPx
+        val belowY = boxRect.bottom + gapPx
+        val hy = when {
+            aboveY >= usable.top -> aboveY
+            belowY + handleHeight <= usable.bottom -> belowY
+            else -> aboveY.coerceIn(usable.top, (usable.bottom - handleHeight).coerceAtLeast(usable.top))
+        }
+        return hx to hy
+    }
+
+    private fun onGestureStart(root: CaptionTouchRoot, gesture: CaptionGesture) {
+        val box = boxWindow ?: return
+        if (styleStateHolder.value.boxLocked) return
+        activeGesture = gesture
+        gestureStartRawX = root.latestRawX
+        gestureStartRawY = root.latestRawY
+        gestureStartRect = Rect(
+            box.params.x,
+            box.params.y,
+            box.params.x + box.params.width,
+            box.params.y + box.params.height
+        )
+        liveBoxRect = Rect(gestureStartRect)
+    }
+
+    private fun onGestureMove(root: CaptionTouchRoot) {
+        val gesture = activeGesture ?: return
+        val box = boxWindow ?: return
+        val usable = usableDisplayBounds()
+        val density = service.resources.displayMetrics.density
+        val minW = minBoxWidthPx(usable, density)
+        val minH = minBoxHeightPx(usable, density)
+        val maxH = maxBoxHeightPx(usable, density)
+        val dx = (root.latestRawX - gestureStartRawX).roundToInt()
+        val dy = (root.latestRawY - gestureStartRawY).roundToInt()
+
+        val nextRect = when (gesture) {
+            CaptionGesture.MOVE -> {
+                val w = gestureStartRect.width()
+                val h = gestureStartRect.height()
+                val maxX = (usable.right - w).coerceAtLeast(usable.left)
+                val maxY = (usable.bottom - h).coerceAtLeast(usable.top)
+                val nx = (gestureStartRect.left + dx).coerceIn(usable.left, maxX)
+                val ny = (gestureStartRect.top + dy).coerceIn(usable.top, maxY)
+                Rect(nx, ny, nx + w, ny + h)
+            }
+            CaptionGesture.RESIZE_RIGHT -> {
+                val maxW = (usable.right - gestureStartRect.left).coerceAtLeast(minW)
+                val nw = (gestureStartRect.width() + dx).coerceIn(minW, maxW)
+                Rect(gestureStartRect.left, gestureStartRect.top, gestureStartRect.left + nw, gestureStartRect.bottom)
+            }
+            CaptionGesture.RESIZE_LEFT -> {
+                val right = gestureStartRect.right
+                val maxLeft = (right - minW).coerceAtLeast(usable.left)
+                val nl = (gestureStartRect.left + dx).coerceIn(usable.left, maxLeft)
+                Rect(nl, gestureStartRect.top, right, gestureStartRect.bottom)
+            }
+            CaptionGesture.RESIZE_CORNER -> {
+                val maxW = (usable.right - gestureStartRect.left).coerceAtLeast(minW)
+                val maxAllowedH = minOf(maxH, (usable.bottom - gestureStartRect.top).coerceAtLeast(minH))
+                val nw = (gestureStartRect.width() + dx).coerceIn(minW, maxW)
+                val nh = (gestureStartRect.height() + dy).coerceIn(minH, maxAllowedH)
+                Rect(gestureStartRect.left, gestureStartRect.top, gestureStartRect.left + nw, gestureStartRect.top + nh)
+            }
+        }
+
+        liveBoxRect = nextRect
+        box.params.x = nextRect.left
+        box.params.y = nextRect.top
+        box.params.width = nextRect.width()
+        box.params.height = nextRect.height()
+        updateWindowLayout(box.view, box.params)
+        positionHandleWindow(nextRect, usable)
+    }
+
+    private fun onGestureEnd() {
+        val gesture = activeGesture ?: return
+        val rect = liveBoxRect ?: currentBoxRect()
+        activeGesture = null
+        liveBoxRect = null
+        if (rect == null) return
+
+        val usable = usableDisplayBounds()
+        val isLandscape = usable.width() > usable.height()
+        val density = service.resources.displayMetrics.density
+        val usableW = usable.width().coerceAtLeast(1).toFloat()
+        val usableH = usable.height().coerceAtLeast(1).toFloat()
+        val xRatio = ((rect.left - usable.left) / usableW).coerceIn(0f, 1f)
+        val yRatio = ((rect.top - usable.top) / usableH).coerceIn(0f, 1f)
+        val widthRatio = (rect.width() / usableW).coerceIn(0.35f, 1f)
+        val currentStyle = styleStateHolder.value
+        val existingHeightDp = if (isLandscape) currentStyle.landscapeLayout.heightDp else currentStyle.portraitLayout.heightDp
+        val nextHeightDp = if (gesture == CaptionGesture.RESIZE_CORNER || existingHeightDp > 0) {
+            (rect.height() / density).roundToInt().coerceIn(1, CaptionMaxHeightDp)
+        } else {
+            0
+        }
+        val nextLayout = CaptionBoxLayout(
+            xRatio = xRatio,
+            yRatio = yRatio,
+            widthRatio = widthRatio,
+            heightDp = nextHeightDp
+        )
+        CaptionPreferences.update(service) { current ->
+            if (isLandscape) current.copy(landscapeLayout = nextLayout)
+            else current.copy(portraitLayout = nextLayout)
+        }
+    }
+
+    private fun computeBoxRect(
+        usable: Rect,
+        style: CaptionStyleConfig,
+        isLandscape: Boolean
+    ): Rect {
+        val layout = if (isLandscape) style.landscapeLayout else style.portraitLayout
+        val density = service.resources.displayMetrics.density
+        val minW = minBoxWidthPx(usable, density)
+        val minH = minBoxHeightPx(usable, density)
+        val maxH = maxBoxHeightPx(usable, density)
+        val widthPx = (usable.width() * layout.widthRatio).roundToInt().coerceIn(minW, usable.width().coerceAtLeast(minW))
+        val targetHeightPx = if (layout.heightDp == 0) {
+            (captionAutoHeightDp(style) * density).roundToInt()
+        } else {
+            (layout.heightDp * density).roundToInt()
+        }
+        val heightPx = targetHeightPx.coerceIn(minH, maxH)
+        val maxX = (usable.right - widthPx).coerceAtLeast(usable.left)
+        val maxY = (usable.bottom - heightPx).coerceAtLeast(usable.top)
+        val x = (usable.left + (usable.width() * layout.xRatio).roundToInt()).coerceIn(usable.left, maxX)
+        val y = (usable.top + (usable.height() * layout.yRatio).roundToInt()).coerceIn(usable.top, maxY)
+        return Rect(x, y, x + widthPx, y + heightPx)
+    }
+
+    private fun minBoxWidthPx(usable: Rect, density: Float): Int {
+        val ratioMin = (usable.width() * 0.35f).roundToInt()
+        val dpMin = (MinWidthDp * density).roundToInt()
+        return maxOf(ratioMin, dpMin).coerceAtMost(usable.width().coerceAtLeast(1))
+    }
+
+    private fun minBoxHeightPx(usable: Rect, density: Float): Int =
+        (MinHeightDp * density).roundToInt().coerceAtMost(usable.height().coerceAtLeast(1))
+
+    private fun maxBoxHeightPx(usable: Rect, density: Float): Int =
+        minOf((CaptionMaxHeightDp * density).roundToInt(), usable.height().coerceAtLeast(1))
+
+    private fun currentBoxRect(): Rect? {
+        val box = boxWindow ?: return null
+        return Rect(box.params.x, box.params.y, box.params.x + box.params.width, box.params.y + box.params.height)
+    }
+
+    private fun usableDisplayBounds(): Rect {
+        val metrics = service.resources.displayMetrics
+        val fallback = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fallback
+        return try {
+            val current = windowManager.currentWindowMetrics
+            val insets = current.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val bounds = current.bounds
+            Rect(
+                bounds.left + insets.left,
+                bounds.top + insets.top,
+                bounds.right - insets.right,
+                bounds.bottom - insets.bottom
+            )
+        } catch (_: RuntimeException) {
+            fallback
+        }
+    }
+
+    private fun baseWindowFlags(): Int =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
+    private fun createLayoutParams(
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+        flags: Int
+    ) = WindowManager.LayoutParams(
+        width,
+        height,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        flags,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        this.x = x
+        this.y = y
+        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
+    }
+
+    private fun updateWindowLayout(view: View, params: WindowManager.LayoutParams) {
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not update caption window layout", e)
+        }
+    }
+
+    private fun detachAll() {
+        detachHandle()
+        detachBox()
+    }
+
+    private fun detachBox() {
+        val current = boxWindow ?: return
+        boxWindow = null
+        detachWindow(current)
+    }
+
+    private fun detachHandle() {
+        val current = handleWindow ?: return
+        handleWindow = null
+        detachWindow(current)
+    }
+
+    private fun detachWindow(window: AttachedWindow) {
+        try {
+            windowManager.removeViewImmediate(window.view)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not remove caption window", e)
+        }
+        window.host.onDestroy()
+    }
+
+    private fun cancelPendingHide() {
+        hideFinishRunnable?.let { mainHandler.removeCallbacks(it) }
+        hideFinishRunnable = null
+    }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block()
+        else mainHandler.post { block() }
+    }
+
+    private class AttachedWindow(
+        val view: View,
+        val params: WindowManager.LayoutParams,
+        val host: CaptionOverlayHost
+    )
+}
+
+private class CaptionTouchRoot(context: Context) : FrameLayout(context) {
+    var latestRawX = 0f
+        private set
+    var latestRawY = 0f
+        private set
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_UP -> {
+                latestRawX = ev.rawX
+                latestRawY = ev.rawY
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
+
+private class CaptionOverlayHost :
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val registry = LifecycleRegistry(this)
+    private val savedState = SavedStateRegistryController.create(this)
+    private val store = ViewModelStore()
+
+    override val lifecycle: Lifecycle get() = registry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
+
+    fun onCreate() {
+        savedState.performRestore(null)
+    }
+
+    fun onResume() {
+        registry.currentState = Lifecycle.State.RESUMED
+    }
+
+    fun onDestroy() {
+        registry.currentState = Lifecycle.State.DESTROYED
+        store.clear()
+    }
+}

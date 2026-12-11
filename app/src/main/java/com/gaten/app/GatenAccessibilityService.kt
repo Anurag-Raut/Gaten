@@ -26,8 +26,11 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
+import com.gaten.app.captions.CaptionProjectionActivity
+import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.data.BitmapRepository
 import com.gaten.app.lifecycle.CaptureToken
 import com.gaten.app.lifecycle.DisplayGeometry
@@ -47,6 +50,7 @@ import com.gaten.app.rn.AccessibilityReturn
 import com.gaten.app.rn.GatenBridgeEmitter
 import com.gaten.app.trigger.FloatingTriggerButton
 import com.gaten.app.trigger.TriggerPreferences
+import com.gaten.app.ui.captions.CaptionWindowController
 import com.gaten.app.ui.overlay.OverlayWindowController
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.Executor
@@ -109,6 +113,7 @@ class GatenAccessibilityService : AccessibilityService() {
     private val screenshotCallbacks = Executor { callback -> mainHandler.post(callback) }
     private lateinit var overlay: OverlayWindowController
     private lateinit var mediaPauser: MediaPauser
+    private var captionController: CaptionWindowController? = null
     private var floatingButton: FloatingTriggerButton? = null
     /** True once the system has connected the service; only then may a window be added. */
     private var serviceConnected = false
@@ -151,6 +156,7 @@ class GatenAccessibilityService : AccessibilityService() {
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
     private val keyguardManager by lazy { getSystemService(KeyguardManager::class.java) }
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
+    private val windowManager by lazy { getSystemService(WindowManager::class.java) }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
@@ -204,6 +210,7 @@ class GatenAccessibilityService : AccessibilityService() {
                 BitmapRepository.clear()
                 overlayGeometry = null
                 syncFloatingButton()
+                captionController?.restoreAfterCapture()
             },
             // onAutoDismiss: the overlay closed itself, so the capture behind it must go stale even
             // if its screenshot is still on its way.
@@ -232,7 +239,40 @@ class GatenAccessibilityService : AccessibilityService() {
             displayListenerRegistered = true
         }
         syncFloatingButton()
+        if (captionController == null) {
+            captionController = CaptionWindowController(
+                service = this,
+                windowManager = windowManager,
+                mediaPauser = mediaPauser,
+                onOpenSettings = { openCaptionSettings() }
+            ).also { it.start() }
+        }
         returnToGatenAfterEnable()
+    }
+
+    private fun openCaptionSettings() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(MainActivity.EXTRA_SETTINGS_PAGE, SETTINGS_PAGE_CAPTION_STYLE)
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not open caption settings", e)
+        }
+    }
+
+    private fun toggleCaptionsFromTrigger() {
+        try {
+            if (LiveCaptionService.isRunning()) {
+                LiveCaptionService.stop(this)
+            } else {
+                CaptionProjectionActivity.launchStart(this)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not toggle live captions", e)
+        }
     }
 
     /**
@@ -276,6 +316,8 @@ class GatenAccessibilityService : AccessibilityService() {
         unregisterDisplayListener()
         cancelLookup()
         floatingButton?.hide()
+        captionController?.destroy()
+        captionController = null
         // A service on its way out does not need the OCR models, the largest thing the process
         // holds; they are built again from disk on the next use. The release runs off the main
         // thread, so nothing here waits for it.
@@ -299,6 +341,8 @@ class GatenAccessibilityService : AccessibilityService() {
         accessibilityPass?.second?.cancel()
         accessibilityPass = null
         floatingButton?.hide()
+        captionController?.destroy()
+        captionController = null
         mediaPauser.release()
         OcrModels.releaseNow()
         instance = null
@@ -342,7 +386,10 @@ class GatenAccessibilityService : AccessibilityService() {
         // moves on from is not clipped, and an off-display one only moves once the finger has
         // travelled back past the clipped distance. Posted, so the resources — and with them the
         // display metrics this clamps against — have already taken the new configuration.
-        mainHandler.post { floatingButton?.reclampToDisplay() }
+        mainHandler.post {
+            floatingButton?.reclampToDisplay()
+            captionController?.onConfigurationChanged()
+        }
     }
 
     /** Drops both pending and displayed captures when screen geometry or rotation changes. */
@@ -492,6 +539,7 @@ class GatenAccessibilityService : AccessibilityService() {
             mediaPauser.discard()
         }
         BitmapRepository.clear()
+        captionController?.restoreAfterCapture()
     }
 
     override fun onInterrupt() {}
@@ -537,11 +585,9 @@ class GatenAccessibilityService : AccessibilityService() {
             val button = floatingButton
                 ?: FloatingTriggerButton(
                     context = this,
-                    // A tap while a lookup is up closes it: triggerCapture toggles.
                     onTrigger = { triggerCapture(fromBubble = true) },
-                    // The remove button writes the preference off itself; this is only the bridge
-                    // announcement, so an open Screen lookup page re-reads its switch.
-                    onDismissed = { GatenBridgeEmitter.emitFloatingButtonChanged() }
+                    onDismissed = { GatenBridgeEmitter.emitFloatingButtonChanged() },
+                    onToggleCaptions = { toggleCaptionsFromTrigger() }
                 ).also { floatingButton = it }
             button.setCloseMode(closeMode)
             try {
@@ -566,21 +612,29 @@ class GatenAccessibilityService : AccessibilityService() {
     private fun startOrderedCapture(fromShade: Boolean, token: Long) {
         Log.d(TAG, "Starting the ordered capture pipeline (fromShade=$fromShade," +
             " +${elapsedSinceTrigger()} ms since the trigger)")
-        val capture = { performCapture(token) }
+        val afterCaptionsHidden = {
+            if (captureToken.isCurrent(token)) performCapture(token) else finishCapture(token)
+        }
+        val hideCaptionsThenCapture = {
+            val captions = captionController
+            if (captions != null) {
+                captions.hideTemporarily(afterCaptionsHidden)
+            } else {
+                afterCaptionsHidden()
+            }
+        }
         val button = floatingButton
         when {
-            // The shade wait outlasts the button's removal, so a plain hide is enough there.
             fromShade -> {
                 button?.hide()
-                // Wrapped so a dismissal that landed during the wait ends the accepted capture
-                // instead of stranding it: the token has moved on by then.
-                mainHandler.postDelayed({ if (captureToken.isCurrent(token)) capture() }, ShadeCollapseMs)
+                mainHandler.postDelayed({
+                    if (captureToken.isCurrent(token)) hideCaptionsThenCapture() else finishCapture(token)
+                }, ShadeCollapseMs)
             }
-            // The capture is what the user sees frozen, so the button must be off screen first.
             button != null -> button.hideThen {
-                if (captureToken.isCurrent(token)) capture() else finishCapture(token)
+                if (captureToken.isCurrent(token)) hideCaptionsThenCapture() else finishCapture(token)
             }
-            else -> capture()
+            else -> hideCaptionsThenCapture()
         }
     }
 
@@ -791,6 +845,7 @@ class GatenAccessibilityService : AccessibilityService() {
         if (!captureToken.complete(token)) return
         pendingGeometry = null
         syncFloatingButton()
+        captionController?.restoreAfterCapture()
     }
 
     private fun registerScreenReceiver() {
@@ -859,6 +914,7 @@ class GatenAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "Gaten"
+        private const val SETTINGS_PAGE_CAPTION_STYLE = "caption-style"
 
         var instance: GatenAccessibilityService? = null
             private set
