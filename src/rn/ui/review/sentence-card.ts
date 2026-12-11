@@ -35,6 +35,7 @@ const GATEN_LEGACY_THREE = ["Expression", "Reading", "Meaning"] as const;
 const GATEN_LEGACY_FOUR = ["Expression", "Reading", "Meaning", "Sentence"] as const;
 const HAN_CODE_POINT = /\p{Script=Han}/u;
 const LATIN_OR_DIGIT = /[\p{Script=Latin}\p{Number}]/u;
+const COMBINING_MARK = /^\p{Mark}+$/u;
 
 const NO_LINE_START = new Set([
   "。",
@@ -374,7 +375,8 @@ function appendSentencePiece(unit: SentenceUnit, piece: SentencePiece): void {
     previous != null &&
     !previous.kanji &&
     !piece.kanji &&
-    previous.target === piece.target
+    previous.target === piece.target &&
+    COMBINING_MARK.test(piece.text)
   ) {
     previous.text += piece.text;
     return;
