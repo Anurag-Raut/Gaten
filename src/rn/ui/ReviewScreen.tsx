@@ -1216,8 +1216,13 @@ function SentenceCardView({
                         onPress={() => onKanji(piece.text)}
                       >
                         <Text
+                          numberOfLines={1}
+                          ellipsizeMode="clip"
+                          textBreakStrategy="simple"
+                          android_hyphenationFrequency="none"
                           style={[
                             baseTextStyle,
+                            styles.sentencePiece,
                             piece.target ? targetStyle : null,
                             isSelected
                               ? piece.target
@@ -1234,9 +1239,13 @@ function SentenceCardView({
                   return (
                     <Text
                       key={pieceKey}
+                      numberOfLines={1}
+                      ellipsizeMode="clip"
+                      textBreakStrategy="simple"
+                      android_hyphenationFrequency="none"
                       importantForAccessibility={kanjiInteractive ? "no" : "auto"}
                       accessibilityElementsHidden={kanjiInteractive}
-                      style={[baseTextStyle, piece.target ? targetStyle : null]}
+                      style={[baseTextStyle, styles.sentencePiece, piece.target ? targetStyle : null]}
                     >
                       {piece.text}
                     </Text>
@@ -1667,6 +1676,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     maxWidth: "100%",
   },
+  sentencePiece: {flexShrink: 0},
   sentenceImage: {marginTop: spacing.l, width: "100%"},
   sentenceAnswer: {
     marginTop: spacing.xl,

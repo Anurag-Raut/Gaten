@@ -722,7 +722,10 @@ test('layoutSentenceLines splits Japanese units, keeps Latin runs whole, and hon
     [{text: '開', target: true, kanji: true}],
     [{text: 'か', target: true, kanji: false}],
     [{text: 'せ', target: false, kanji: false}],
-    [{text: 'る。', target: false, kanji: false}],
+    [
+      {text: 'る', target: false, kanji: false},
+      {text: '。', target: false, kanji: false},
+    ],
   ]);
 
   const multiLine = sentenceCard.layoutSentenceLines([
@@ -736,9 +739,18 @@ test('layoutSentenceLines splits Japanese units, keeps Latin runs whole, and hon
     ['一', '行', '目'],
   );
   assert.deepEqual(multiLine[1], [
-    [{text: 'Hello ', target: false, kanji: false}],
-    [{text: 'world ', target: false, kanji: false}],
-    [{text: '2026!', target: false, kanji: false}],
+    [
+      {text: 'Hello', target: false, kanji: false},
+      {text: ' ', target: false, kanji: false},
+    ],
+    [
+      {text: 'world', target: false, kanji: false},
+      {text: ' ', target: false, kanji: false},
+    ],
+    [
+      {text: '2026', target: false, kanji: false},
+      {text: '!', target: false, kanji: false},
+    ],
   ]);
   assert.deepEqual(multiLine[2], []);
   assert.deepEqual(multiLine[3], [
@@ -748,7 +760,7 @@ test('layoutSentenceLines splits Japanese units, keeps Latin runs whole, and hon
   ]);
 });
 
-test('layoutSentenceLines enforces kinsoku while keeping kanji individually pressable', () => {
+test('layoutSentenceLines enforces kinsoku while keeping every Japanese glyph in its own piece', () => {
   const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
 
   assert.deepEqual(
@@ -761,7 +773,10 @@ test('layoutSentenceLines enforces kinsoku while keeping kanji individually pres
       ],
       [{text: 'を', target: false, kanji: false}],
       [{text: '見', target: false, kanji: true}],
-      [{text: 'て！', target: false, kanji: false}],
+      [
+        {text: 'て', target: false, kanji: false},
+        {text: '！', target: false, kanji: false},
+      ],
     ],
   );
 
@@ -778,7 +793,8 @@ test('layoutSentenceLines enforces kinsoku while keeping kanji individually pres
       ],
       [
         {text: '開', target: true, kanji: true},
-        {text: '」。', target: false, kanji: false},
+        {text: '」', target: false, kanji: false},
+        {text: '。', target: false, kanji: false},
       ],
     ],
   );
@@ -786,10 +802,19 @@ test('layoutSentenceLines enforces kinsoku while keeping kanji individually pres
   assert.deepEqual(
     sentenceCard.layoutSentenceLines([{text: 'コーヒーとしゃしんを撮った…', target: false}])[0],
     [
-      [{text: 'コー', target: false, kanji: false}],
-      [{text: 'ヒー', target: false, kanji: false}],
+      [
+        {text: 'コ', target: false, kanji: false},
+        {text: 'ー', target: false, kanji: false},
+      ],
+      [
+        {text: 'ヒ', target: false, kanji: false},
+        {text: 'ー', target: false, kanji: false},
+      ],
       [{text: 'と', target: false, kanji: false}],
-      [{text: 'しゃ', target: false, kanji: false}],
+      [
+        {text: 'し', target: false, kanji: false},
+        {text: 'ゃ', target: false, kanji: false},
+      ],
       [{text: 'し', target: false, kanji: false}],
       [{text: 'ん', target: false, kanji: false}],
       [{text: 'を', target: false, kanji: false}],
@@ -797,23 +822,52 @@ test('layoutSentenceLines enforces kinsoku while keeping kanji individually pres
         {text: '撮', target: false, kanji: true},
         {text: 'っ', target: false, kanji: false},
       ],
-      [{text: 'た…', target: false, kanji: false}],
+      [
+        {text: 'た', target: false, kanji: false},
+        {text: '…', target: false, kanji: false},
+      ],
     ],
+  );
+
+  assert.deepEqual(
+    sentenceCard.layoutSentenceLines([{text: 'いっしょ', target: false}])[0],
+    [
+      [
+        {text: 'い', target: false, kanji: false},
+        {text: 'っ', target: false, kanji: false},
+      ],
+      [
+        {text: 'し', target: false, kanji: false},
+        {text: 'ょ', target: false, kanji: false},
+      ],
+    ],
+  );
+
+  assert.deepEqual(
+    sentenceCard.layoutSentenceLines([{text: 'か\u3099', target: false}])[0],
+    [[{text: 'か\u3099', target: false, kanji: false}]],
   );
 
   assert.deepEqual(
     sentenceCard.layoutSentenceLines([{text: '『（花）』', target: false}])[0],
     [
       [
-        {text: '『（', target: false, kanji: false},
+        {text: '『', target: false, kanji: false},
+        {text: '（', target: false, kanji: false},
         {text: '花', target: false, kanji: true},
-        {text: '）』', target: false, kanji: false},
+        {text: '）', target: false, kanji: false},
+        {text: '』', target: false, kanji: false},
       ],
     ],
   );
 
   assert.deepEqual(
     sentenceCard.layoutSentenceLines([{text: '「」', target: false}])[0],
-    [[{text: '「」', target: false, kanji: false}]],
+    [
+      [
+        {text: '「', target: false, kanji: false},
+        {text: '」', target: false, kanji: false},
+      ],
+    ],
   );
 });
