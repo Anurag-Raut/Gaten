@@ -2,6 +2,8 @@ package com.gaten.app.anki
 
 import android.content.Context
 import java.io.File
+import java.time.Instant
+import java.util.UUID
 
 object AnkiMediaCache {
 
@@ -21,10 +23,10 @@ object AnkiMediaCache {
 
     fun saveCached(context: Context, filename: String, bytes: ByteArray): File {
         val dir = File(context.filesDir, CACHE_DIR).apply { mkdirs() }
-        val safeName = safeFilenameOrNull(filename) ?: "gaten_${System.currentTimeMillis()}.jpg"
+        val safeName = safeFilenameOrNull(filename) ?: "gaten_${UUID.randomUUID()}.jpg"
         val target = File(dir, safeName)
         target.writeBytes(bytes)
-        target.setLastModified(System.currentTimeMillis())
+        target.setLastModified(Instant.now().toEpochMilli())
         pruneIfNeeded(dir, target)
         return target
     }
