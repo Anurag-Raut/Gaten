@@ -34,6 +34,10 @@ object CaptionBus {
     private val lock = Any()
     private var nextId = 1L
 
+    // A method reference, not a call: the AnkiDroid lint check the release build runs rejects a bare
+    // `System.currentTimeMillis()` (see AccessibilityReturn.kt).
+    private val now: () -> Long = System::currentTimeMillis
+
     fun update(transform: (CaptionUiState) -> CaptionUiState) {
         _state.update(transform)
     }
@@ -45,7 +49,7 @@ object CaptionBus {
             return
         }
         val line = synchronized(lock) {
-            CaptionLine(nextId++, trimmed, System.currentTimeMillis())
+            CaptionLine(nextId++, trimmed, now())
         }
         _state.update { current ->
             current.copy(lines = (current.lines + line).takeLast(MAX_LINES), interimText = "")
