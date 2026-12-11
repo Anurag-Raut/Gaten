@@ -36,6 +36,14 @@ dependencyResolutionManagement {
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
         ivy {
+            url = uri("https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar")
+            patternLayout {
+                artifact("[revision]/[module]-[revision].[ext]")
+            }
+            metadataSources { artifact() }
+            content { includeGroup("com.k2fsa.sherpa") }
+        }
+        ivy {
             url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
             patternLayout {
                 artifact("v[revision]/[module]-[revision].[ext]")

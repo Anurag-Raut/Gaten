@@ -2296,6 +2296,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
     mediumDeclined,
     speech,
     speechSelected,
+    speechAvailable: canDownloadSpeech,
   });
   const active =
     steps.step1 === "current"

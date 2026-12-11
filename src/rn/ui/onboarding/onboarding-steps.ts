@@ -169,6 +169,7 @@ export interface LookupFacts {
   mediumDeclined?: boolean;
   speech?: SpeechFact;
   speechSelected?: boolean;
+  speechAvailable?: boolean;
 }
 
 export interface LookupStepSet extends StepSet {
@@ -181,9 +182,16 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
   const allowed = facts.mediaPause === "allowed";
   const readerDone = facts.medium === "installed" && facts.mediumSelected;
   const readerDeclined = facts.mediumDeclined === true;
+  const hasSpeech = facts.speech != null;
   const speechDone = facts.speech === "installed" && facts.speechSelected === true;
+  const speechUnavailable =
+    facts.speechAvailable === false &&
+    facts.speech !== "installed" &&
+    facts.speech !== "downloading" &&
+    facts.speech !== "checking";
   const step3Ready = lookupOn && (allowed || facts.mediaPauseDeclined);
   const step4Ready = step3Ready && (readerDone || readerDeclined);
+  const step4Verified = !hasSpeech || speechDone || speechUnavailable;
   return {
     step1: lookupOn ? "done" : "current",
     step2: allowed
@@ -200,12 +208,16 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
         : readerDeclined
           ? "available"
           : "current",
-    step4: speechDone
-      ? "done"
-      : step4Ready
-        ? "current"
-        : "todo",
-    verified: lookupOn && allowed && readerDone && speechDone,
+    step4: !hasSpeech
+      ? "todo"
+      : speechDone
+        ? "done"
+        : !step4Ready
+          ? "todo"
+          : speechUnavailable
+            ? "available"
+            : "current",
+    verified: lookupOn && allowed && readerDone && step4Verified,
   };
 }
 

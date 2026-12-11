@@ -289,9 +289,9 @@ function PreviewCaptionLine({
         ? OUTLINE_OFFSETS_THIN
         : [];
   const baseStyle = {
+    ...typeScale.labelLarge,
     fontSize,
     lineHeight,
-    fontWeight: "600" as const,
   };
   return (
     <View style={{position: "relative"}}>
@@ -557,8 +557,7 @@ function LivePreviewStage({
               <Text
                 numberOfLines={1}
                 style={{
-                  fontSize: 9,
-                  lineHeight: 11,
+                  ...typeScale.labelSmall,
                   minWidth: 28,
                   textAlign: "right",
                   includeFontPadding: false,
@@ -1619,7 +1618,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           />
 
           <View style={{paddingVertical: spacing.m, gap: spacing.s}}>
-            <SectionLabel style={{color: colors.onSurface, fontSize: 15}}>Max lines</SectionLabel>
+            <SectionLabel style={{...typeScale.titleMedium, color: colors.onSurface}}>Max lines</SectionLabel>
             <PillToggleGroup<number>
               value={effectiveStyle.maxLines}
               onSelect={(maxLines) => commitStylePatch({maxLines})}

@@ -120,6 +120,63 @@ test('"Not now" moves past notification access without ever drawing it done or v
   assert.equal(grantedLater.verified, true);
 });
 
+test('speech recognition step 4 requires Enhanced installed and selected when speech is available', () => {
+  const base = {
+    lookup: 'on',
+    ...ALLOWED,
+    medium: 'installed',
+    mediumSelected: true,
+  };
+
+  for (const speech of ['checking', 'absent', 'downloading']) {
+    const derived = steps.lookupSteps({...base, speech, speechSelected: false, speechAvailable: true});
+    assert.equal(derived.step3, 'done');
+    assert.equal(derived.step4, 'current');
+    assert.equal(derived.verified, false);
+  }
+
+  const standardSelected = steps.lookupSteps({
+    ...base,
+    speech: 'installed',
+    speechSelected: false,
+    speechAvailable: true,
+  });
+  assert.equal(standardSelected.step4, 'current');
+  assert.equal(standardSelected.verified, false);
+
+  const enhancedSelected = steps.lookupSteps({
+    ...base,
+    speech: 'installed',
+    speechSelected: true,
+    speechAvailable: true,
+  });
+  assert.equal(enhancedSelected.step4, 'done');
+  assert.equal(enhancedSelected.verified, true);
+
+  const declinedTextMovesToSpeech = steps.lookupSteps({
+    lookup: 'on',
+    ...ALLOWED,
+    medium: 'absent',
+    mediumSelected: false,
+    mediumDeclined: true,
+    speech: 'absent',
+    speechSelected: false,
+    speechAvailable: true,
+  });
+  assert.equal(declinedTextMovesToSpeech.step3, 'available');
+  assert.equal(declinedTextMovesToSpeech.step4, 'current');
+  assert.equal(declinedTextMovesToSpeech.verified, false);
+
+  const nonPlayUnavailable = steps.lookupSteps({
+    ...base,
+    speech: 'absent',
+    speechSelected: false,
+    speechAvailable: false,
+  });
+  assert.equal(nonPlayUnavailable.step4, 'available');
+  assert.equal(nonPlayUnavailable.verified, true);
+});
+
 test('the Anki page verifies only when the collection is really read', () => {
   assert.deepEqual(
     pick(steps.ankiSteps({status: 'connected', collectionEmpty: false})),
