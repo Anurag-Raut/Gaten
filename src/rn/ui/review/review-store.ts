@@ -2553,6 +2553,41 @@ class ReviewStore {
     })();
   }
 
+  /**
+   * Buries, suspends or deletes `session`'s card in AnkiDroid and moves on to the next one. Unlike a
+   * rating this is not held, so undo does not bring the card back.
+   */
+  cardAction(session: Extract<ReviewStep, { kind: "session" }>, action: Anki.CardAction) {
+    const { step } = this.state;
+    if (this.state.busy || step.kind !== "session" || step.token !== session.token) return;
+    this.setBusy(true);
+    void (async () => {
+      try {
+        const outcome = await Anki.cardAction(session.token, action);
+        this.trimHeld(outcome.flushedThrough);
+        let answered = this.progress.answered;
+        if (outcome.result === "done") {
+          if (action === "delete") {
+            // The bridge dropped the ratings of the note's other cards: there is no card left to
+            // bring back for them.
+            this.held = this.held.filter(
+              (entry) => entry.card.noteId !== session.card.noteId
+            );
+            this.set({ canUndo: this.held.length > 0 });
+          }
+          answered = session.answered + 1;
+          void loadAnkiDecks();
+        }
+        this.nextCard(undefined, answered, session.total);
+      } catch (error) {
+        this.set({
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
+        });
+        this.setBusy(false);
+      }
+    })();
+  }
+
   /** Discards the newest held rating and shows its card's question again, a finished deck's too. */
   undo() {
     const { step } = this.state;

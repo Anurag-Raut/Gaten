@@ -161,6 +161,15 @@ internal class HeldRatings(private val storage: HeldRatingStorage) {
         storage.write(encode(held, lastSeq))
     }
 
+    /**
+     * Forgets every rating of [noteId]'s cards, for a note that has been deleted. They leave memory
+     * even when the write fails, as in [removeOldest].
+     */
+    fun removeNote(noteId: Long) {
+        if (!held.removeAll { it.noteId == noteId }) return
+        storage.write(encode(held, lastSeq))
+    }
+
     private fun encode(ratings: List<HeldRating>, seq: Long): String = JSONObject()
         .put("lastSeq", seq)
         .put(

@@ -48,7 +48,7 @@ import {downloadAnkiDroid} from "./anki/anki-actions";
 import * as GatenWaniKani from "../native/GatenWaniKani";
 import * as GatenHaptics from "../native/GatenHaptics";
 import {GatenCardWebView} from "../native/GatenCardWebView";
-import {distinctIdeographs, Icon} from "./components";
+import {Button, distinctIdeographs, Icon} from "./components";
 import {PressableScale} from "./PressableScale";
 import {CONTENT_COLUMN, MAX_CONTENT_WIDTH, contentInsetFor, spacing, typeScale} from "./tokens";
 import {useTheme, type Theme} from "./theme";
@@ -97,8 +97,8 @@ import {
   StateBlock,
   StepEnter,
   SubHeader,
-  UndoButton,
 } from "./review/review-ui";
+import {OverflowMenu} from "./OverflowMenu";
 import type {WaniKaniFailure} from "../native/GatenWaniKani";
 
 /** How long a rating's answer flash lasts: half fading in, half fading out. */
@@ -394,6 +394,7 @@ export function ReviewScreen({
             canUndo={review.canUndo}
             undoing={review.undoing}
             onUndo={() => reviewActions.undo()}
+            onCardAction={(action) => reviewActions.cardAction(step, action)}
             onBack={leave}
             onReveal={() => reviewActions.reveal()}
             onGrade={(ease) => reviewActions.grade(step, ease)}
@@ -632,6 +633,7 @@ function AnkiSession({
   canUndo,
   undoing,
   onUndo,
+  onCardAction,
   onBack,
   onReveal,
   onGrade,
@@ -651,6 +653,8 @@ function AnkiSession({
   /** An undo is in flight, so busy is not a rating being saved. */
   undoing: boolean;
   onUndo: () => void;
+  /** Bury, suspend or delete the card on screen. */
+  onCardAction: (action: Anki.CardAction) => void;
   onBack: () => void;
   onReveal: () => void;
   onGrade: (ease: number) => void;
@@ -780,6 +784,9 @@ function AnkiSession({
     return () => clearTimeout(timer);
   }, [detailsOpen]);
 
+  // The card the delete question was asked about, so the next card never inherits it.
+  const [deleteToken, setDeleteToken] = useState<number | null>(null);
+
   const total = Math.max(1, session.total);
   const place = Math.min(session.answered + 1, total);
 
@@ -788,7 +795,35 @@ function AnkiSession({
       <SubHeader
         title={session.revealed ? "Answer" : card.deckName}
         right={`${place} of ${total}`}
-        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
+        action={
+          <OverflowMenu
+            accessibilityLabel="Card options"
+            items={[
+              {icon: "undo", label: "Undo last rating", disabled: !canUndo || busy, onPress: onUndo},
+              {
+                icon: "schedule",
+                label: "Bury card",
+                detail: "Hide until tomorrow",
+                disabled: busy,
+                onPress: () => onCardAction("bury"),
+              },
+              {
+                icon: "pause_circle",
+                label: "Suspend card",
+                detail: "Hide until unsuspended in Anki",
+                disabled: busy,
+                onPress: () => onCardAction("suspend"),
+              },
+              {
+                icon: "delete",
+                label: "Delete note",
+                destructive: true,
+                disabled: busy,
+                onPress: () => setDeleteToken(session.token),
+              },
+            ]}
+          />
+        }
         onBack={onBack}
       />
       <View style={{paddingHorizontal: contentInset}}>
@@ -978,6 +1013,31 @@ function AnkiSession({
           </View>
         )}
       </ActionFooter>
+
+      {deleteToken === session.token && (
+        <DialogShell
+          title="Delete this note?"
+          onDismiss={() => setDeleteToken(null)}
+          actions={
+            <>
+              <Button variant="text" label="Cancel" onPress={() => setDeleteToken(null)} />
+              <Button
+                variant="destructive"
+                label="Delete"
+                onPress={() => {
+                  setDeleteToken(null);
+                  onCardAction("delete");
+                }}
+              />
+            </>
+          }
+        >
+          <Text style={[typeScale.bodyMedium, {color: colors.onSurface}]}>
+            The note, all of its cards and their review history are deleted from Anki. This can't
+            be undone.
+          </Text>
+        </DialogShell>
+      )}
     </View>
   );
 }
@@ -1179,7 +1239,14 @@ function DoneView({
     <View style={[styles.screen, {backgroundColor: colors.background, paddingTop: insets.top}]}>
       <SubHeader
         title={deckName}
-        action={<UndoButton disabled={!canUndo} onPress={onUndo} />}
+        action={
+          <OverflowMenu
+            accessibilityLabel="Review options"
+            items={[
+              {icon: "undo", label: "Undo last rating", disabled: !canUndo || busy, onPress: onUndo},
+            ]}
+          />
+        }
         onBack={onFinish}
       />
       <ScrollView
