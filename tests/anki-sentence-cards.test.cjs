@@ -397,8 +397,13 @@ test('cardDocument underlines and bolds target words in sentence cards without b
     '#cccccc',
     true,
     336,
+    '#4f46e5',
   );
   assert.match(sentenceDoc, /\.sentence b,\.sentence strong\{[^}]*text-decoration:underline/);
+  assert.match(
+    sentenceDoc,
+    /#content \.sentence b,#content \.sentence strong,#content \.sentence b \*,#content \.sentence strong \*\{color:#4f46e5 !important;text-decoration-color:#4f46e5 !important\}/,
+  );
   assert.match(sentenceDoc, /#content b,#content strong\{font-weight:700 !important\}/);
   assert.match(sentenceDoc, /#content,#content \*\{font-weight:400 !important\}/);
   assert.doesNotMatch(sentenceDoc, /font-size:40px/);
@@ -412,6 +417,7 @@ test('cardDocument underlines and bolds target words in sentence cards without b
     '#cccccc',
     true,
     336,
+    '#4f46e5',
   );
   assert.match(wordDoc, /#content\{text-align:center;font-size:40px;/);
   assert.match(wordDoc, /#content,#content \*\{font-weight:500 !important\}/);
@@ -425,7 +431,9 @@ test('cardDocument underlines and bolds target words in sentence cards without b
     '#cccccc',
     false,
     336,
+    '#4f46e5',
   );
   assert.match(answerDoc, /font-size:14px;/);
   assert.match(answerDoc, /\.sentence b,\.sentence strong\{[^}]*text-decoration:underline/);
+  assert.match(answerDoc, /color:#4f46e5 !important/);
 });

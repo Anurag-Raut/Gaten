@@ -1008,7 +1008,8 @@ function CardHtml({
         colors.background,
         colors.outlineVariant,
         !revealed,
-        contentWidth
+        contentWidth,
+        colors.accent
       ),
     [
       card.css,
@@ -1018,6 +1019,7 @@ function CardHtml({
       colors.onSurface,
       colors.background,
       colors.outlineVariant,
+      colors.accent,
       revealed,
       contentWidth,
     ]
