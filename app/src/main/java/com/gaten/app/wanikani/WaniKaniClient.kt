@@ -53,6 +53,12 @@ internal class WaniKaniClient(
     dir: File,
     private val credentials: WaniKaniCredentials,
     private val api: WaniKaniApi = WaniKaniApi(),
+    /**
+     * Root of the account files that are the user's own - [OUTBOX], [LEDGER] and its meta,
+     * [LESSON_RESUME] - kept apart from the re-downloadable cache under [dir] so they can be backed
+     * up. Defaults to [dir] (the layout before they moved) for tests that only need one folder.
+     */
+    private val stateDir: File = dir,
     private val now: () -> Long = System::currentTimeMillis
 ) {
 
@@ -122,7 +128,16 @@ internal class WaniKaniClient(
     suspend fun disconnect(): Boolean = serialized {
         drainLock.withLock {
             val tokenCleared = credentials.clear()
-            val cacheCleared = synchronized(WaniKaniFiles.lock) { store.clear() }
+            val cacheCleared = synchronized(WaniKaniFiles.lock) {
+                val cacheDone = store.clear()
+                val stateDone = if (stateDir.absolutePath == store.root.absolutePath) {
+                    true
+                } else {
+                    stateDir.deleteRecursively()
+                    !stateDir.exists()
+                }
+                cacheDone && stateDone
+            }
             LookupProgressResolver.forget()
             tokenCleared && cacheCleared
         }
@@ -156,7 +171,7 @@ internal class WaniKaniClient(
                 sync.retryAfterSeconds
             )
         }
-        val waiting = WaniKaniOutbox(File(account, OUTBOX)).read().pending.map { it.assignmentId }.toSet()
+        val waiting = outbox(token).read().pending.map { it.assignmentId }.toSet()
         val due = snapshot.assignments.values
             .filter { it.dueForReview(now()) && it.id !in waiting }
             .sortedWith(compareBy({ it.availableAt }, { it.id }))
@@ -393,7 +408,7 @@ internal class WaniKaniClient(
     suspend fun resumeLesson(): WaniKaniLessonResume = serialized {
         val token = credentials.read() ?: return@serialized WaniKaniLessonResume.NeedsToken
         val account = WaniKaniFiles.accountDir(store.root, token)
-        val saves = WaniKaniLessonResumeStore(File(account, LESSON_RESUME))
+        val saves = WaniKaniLessonResumeStore(File(stateAccountDir(token), LESSON_RESUME))
         val saved = saves.read() ?: return@serialized WaniKaniLessonResume.Gone
         when (val read = readLessonItems(token, account)) {
             is LessonItems.Terminal -> when (val queue = read.queue) {
@@ -426,13 +441,13 @@ internal class WaniKaniClient(
     /** Keeps [saved] as the account's unfinished batch; false when it could not be written. */
     fun saveLessonProgress(saved: WaniKaniSavedLesson): Boolean {
         val token = credentials.read() ?: return false
-        return WaniKaniLessonResumeStore(File(WaniKaniFiles.accountDir(store.root, token), LESSON_RESUME)).write(saved)
+        return WaniKaniLessonResumeStore(File(stateAccountDir(token), LESSON_RESUME)).write(saved)
     }
 
     /** Forgets the account's unfinished batch. */
     fun clearLessonProgress(): Boolean {
         val token = credentials.read() ?: return true
-        return WaniKaniLessonResumeStore(File(WaniKaniFiles.accountDir(store.root, token), LESSON_RESUME)).clear()
+        return WaniKaniLessonResumeStore(File(stateAccountDir(token), LESSON_RESUME)).clear()
     }
 
     /**
@@ -447,7 +462,7 @@ internal class WaniKaniClient(
         return WaniKaniLessonOverview(
             gate = WaniKaniLessonGate(apprenticeCount(snapshot?.assignments?.values ?: emptyList()), apprenticeLimit),
             batchSize = store.entitlement()?.lessonsBatchSize ?: DEFAULT_LESSON_BATCH,
-            saved = WaniKaniLessonResumeStore(File(account, LESSON_RESUME)).read()
+            saved = WaniKaniLessonResumeStore(File(stateAccountDir(token), LESSON_RESUME)).read()
         )
     }
 
@@ -582,8 +597,8 @@ internal class WaniKaniClient(
             val token = credentials.read() ?: return@withLock WaniKaniDrainResult(
                 WaniKaniDrainResult.Outcome.NEEDS_TOKEN, 0, 0, 0
             )
-            val account = WaniKaniFiles.accountDir(store.root, token)
-            val result = WaniKaniReviewSender(api, WaniKaniOutbox(File(account, OUTBOX)), WaniKaniLedger(File(account, LEDGER)), now)
+            val stateAccount = stateAccountDir(token)
+            val result = WaniKaniReviewSender(api, WaniKaniOutbox(File(stateAccount, OUTBOX)), WaniKaniLedger(File(stateAccount, LEDGER)), now)
                 .drain(token, force)
             WaniKaniDrainResult(
                 WaniKaniDrainResult.Outcome.valueOf(result.outcome.name),
@@ -771,7 +786,7 @@ internal class WaniKaniClient(
     /** The ledger of accepted reviews, with reviews per local day; null when no token is configured. */
     fun reviewLedger(zone: ZoneId = ZoneId.systemDefault()): WaniKaniLedgerSummary? {
         val token = credentials.read() ?: return null
-        val ledger = WaniKaniLedger(File(WaniKaniFiles.accountDir(store.root, token), LEDGER))
+        val ledger = WaniKaniLedger(File(stateAccountDir(token), LEDGER))
         val snapshot = ledger.read()
         return WaniKaniLedgerSummary(
             total = snapshot.entries.size,
@@ -781,7 +796,19 @@ internal class WaniKaniClient(
         )
     }
 
-    private fun outbox(token: String) = WaniKaniOutbox(File(WaniKaniFiles.accountDir(store.root, token), OUTBOX))
+    private fun outbox(token: String) = WaniKaniOutbox(File(stateAccountDir(token), OUTBOX))
+
+    /**
+     * The account's folder under [stateDir], with any of its files an older build left in the cache
+     * moved over first. The fingerprint is the token's, so after a reinstall and restore the same
+     * token finds the same folder.
+     */
+    private fun stateAccountDir(token: String): File {
+        val legacy = WaniKaniFiles.accountDir(store.root, token)
+        val state = WaniKaniFiles.accountDir(stateDir, token)
+        WaniKaniFiles.migrateAccountState(legacy, state, STATE_FILES)
+        return state
+    }
 
     /** The content behind one tap, from the cache when it is there and from WaniKani when it is not. */
     suspend fun lookup(target: WaniKaniTarget, refresh: Boolean): WaniKaniLookup = serialized {
@@ -1106,7 +1133,10 @@ internal class WaniKaniClient(
         const val OUTBOX = "outbox.json"
         const val LESSON_RESUME = "lesson-resume.json"
         const val LEDGER = "ledger.jsonl"
+        const val LEDGER_META = "ledger.jsonl.meta"
         const val SUBJECT_INDEX = "subject-index.tsv"
+        /** The account files that are user state, not cache: backed up, and moved out of the cache. */
+        val STATE_FILES = listOf(OUTBOX, LEDGER, LEDGER_META, LESSON_RESUME)
 
         /** Subject chunks read per hold of the client lock, so a kanji page opened meanwhile waits a moment, not a sync. */
         const val CHUNKS_PER_HOLD = 5
