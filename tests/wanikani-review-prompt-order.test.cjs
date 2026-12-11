@@ -87,6 +87,11 @@ function loadReviewStore(wk = {}) {
         throw new Error('Unexpected import: meaning-match');
       });
     }
+    if (name === './sentence-card') {
+      return loadTypeScript('src/rn/ui/review/sentence-card.ts', () => {
+        throw new Error('Unexpected import: sentence-card');
+      });
+    }
     if (name === '../../native/GatenAnki') return {};
     if (name === '../../native/GatenWaniKani') return waniKani;
     if (name === '../anki/useAnkiDecks') {

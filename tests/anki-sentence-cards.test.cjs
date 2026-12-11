@@ -260,7 +260,8 @@ test('answerFieldsFor handles 6-field Gaten cards cleanly', () => {
       name === './wanikani-romaji' ||
       name === './wanikani-lesson-steps' ||
       name === './review-session' ||
-      name === './meaning-match'
+      name === './meaning-match' ||
+      name === './sentence-card'
     ) {
       return loadTypeScript(`src/rn/ui/review/${name.slice(2)}.ts`, (inner) => local(inner.slice(2))).exports;
     }
@@ -436,4 +437,273 @@ test('cardDocument underlines and bolds target words in sentence cards without b
   assert.match(answerDoc, /font-size:14px;/);
   assert.match(answerDoc, /\.sentence b,\.sentence strong\{[^}]*text-decoration:underline/);
   assert.match(answerDoc, /color:#4f46e5 !important/);
+});
+
+test('parseSentenceSegments parses target spans, line breaks, entities, and strips sound/marker', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+
+  assert.deepEqual(
+    sentenceCard.parseSentenceSegments('少女が夢を見つけて<b>花開か</b>せるまでの珍道中。'),
+    [
+      {text: '少女が夢を見つけて', target: false},
+      {text: '花開か', target: true},
+      {text: 'せるまでの珍道中。', target: false},
+    ],
+  );
+
+  assert.deepEqual(
+    sentenceCard.parseSentenceSegments(
+      '  A&amp;B &lt;<b>&quot;花&quot;</b>&gt; &#39;x&#39; &apos;y&apos; &nbsp; &#12354;&#x3044;  ',
+    ),
+    [
+      {text: 'A&B <', target: false},
+      {text: '"花"', target: true},
+      {text: "> 'x' 'y'   あい", target: false},
+    ],
+  );
+
+  assert.deepEqual(
+    sentenceCard.parseSentenceSegments(
+      '一行目<br>二行目<br/><b>三行目<br />四行目</b>[sound:a.mp3][anki:play:q:0]GRAYLINE_MARKER終わり',
+    ),
+    [
+      {text: '一行目\n二行目\n', target: false},
+      {text: '三行目\n四行目', target: true},
+      {text: ' 終わり', target: false},
+    ],
+  );
+
+  assert.equal(sentenceCard.parseSentenceSegments('<i>斜体</i>'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('<ruby>花<rt>はな</rt></ruby>'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('<b class="x">花</b>'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('<b>未閉鎖'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('余分</b>'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('{{c1::花}}'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('[sound:unclosed.mp3'), null);
+  assert.equal(sentenceCard.parseSentenceSegments('  [sound:only.mp3] GRAYLINE_MARKER  '), null);
+});
+
+test('parseImageFilename extracts valid cached filenames and rejects unsafe or complex markup', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+
+  assert.deepEqual(sentenceCard.parseImageFilename(''), {ok: true, filename: null});
+  assert.deepEqual(sentenceCard.parseImageFilename('   '), {ok: true, filename: null});
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="shot.jpg">'), {
+    ok: true,
+    filename: 'shot.jpg',
+  });
+  assert.deepEqual(sentenceCard.parseImageFilename("<img alt='frame' src='a&amp;b.png' />"), {
+    ok: true,
+    filename: 'a&b.png',
+  });
+
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="../secret.jpg">'), {ok: false});
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="sub/shot.jpg">'), {ok: false});
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="sub\\shot.jpg">'), {ok: false});
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="https://example.com/a.jpg">'), {ok: false});
+  assert.deepEqual(sentenceCard.parseImageFilename('<img src="a.jpg"><img src="b.jpg">'), {ok: false});
+  assert.deepEqual(sentenceCard.parseImageFilename('plain text'), {ok: false});
+});
+
+test('sentenceCardFor accepts Gaten 6-field sentence cards and returns null for ineligible cards', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  const sixFields = ['Expression', 'Reading', 'Meaning', 'Sentence', 'Image', 'SentenceFront'];
+
+  const valid = sentenceCard.sentenceCardFor(
+    {
+      fieldNames: sixFields,
+      fields: [
+        '花開く',
+        'はなひらく',
+        'to bloom<br><small>v5k</small>',
+        '少女が夢を見つけて<b>花開か</b>せるまでの珍道中。',
+        '<img src="frame.jpg">',
+        '1',
+      ],
+    },
+    null,
+  );
+  assert.deepEqual(valid, {
+    segments: [
+      {text: '少女が夢を見つけて', target: false},
+      {text: '花開か', target: true},
+      {text: 'せるまでの珍道中。', target: false},
+    ],
+    image: 'frame.jpg',
+    expression: '花開く',
+    reading: 'はなひらく',
+    meaning: 'to bloom<br><small>v5k</small>',
+  });
+
+  const withoutReadingOrImage = sentenceCard.sentenceCardFor(
+    {
+      fieldNames: sixFields,
+      fields: ['食べる', '', '', '毎日<b>食べる</b>', '', '1'],
+    },
+    {modelId: null},
+  );
+  assert.equal(withoutReadingOrImage.image, null);
+  assert.equal(withoutReadingOrImage.expression, '食べる');
+
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>', '', '1'],
+      },
+      {modelId: 42},
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>', '', ''],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '', '<img src="frame.jpg">', '1'],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['', 'たべる', 'to eat', '毎日<b>食べる</b>', '', '1'],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: ['Expression', 'Reading', 'Meaning', 'Sentence'],
+        fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>'],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', '<div>to eat</div>', '毎日<b>食べる</b>', '', '1'],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日<span>食べる</span>', '', '1'],
+      },
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    sentenceCard.sentenceCardFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>', '<img src="a/b.jpg">', '1'],
+      },
+      null,
+    ),
+    null,
+  );
+});
+
+test('kanjiSourceFor limits Gaten word cards to Expression and leaves arbitrary templates unchanged', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  const sixFields = ['Expression', 'Reading', 'Meaning', 'Sentence', 'Image', 'SentenceFront'];
+
+  assert.equal(
+    sentenceCard.kanjiSourceFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>', '', ''],
+      },
+      null,
+      {expression: '食べる'},
+    ),
+    '食べる',
+  );
+
+  assert.equal(
+    sentenceCard.kanjiSourceFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる[sound:eat.mp3]', 'たべる', 'to eat', '毎日<b>食べる</b>', '<img src="a.jpg">', ''],
+      },
+      null,
+      null,
+    ),
+    '食べる',
+  );
+
+  assert.equal(
+    sentenceCard.kanjiSourceFor(
+      {
+        fieldNames: ['Expression', 'Reading', 'Meaning', 'Sentence'],
+        fields: ['<b>猫</b>', 'ねこ', 'cat', '黒い猫がいる'],
+      },
+      null,
+      null,
+    ),
+    '猫',
+  );
+
+  assert.equal(
+    sentenceCard.kanjiSourceFor(
+      {
+        fieldNames: ['Front', 'Back'],
+        fields: ['日本語', '勉強'],
+      },
+      null,
+      null,
+    ),
+    '日本語\n勉強',
+  );
+
+  assert.equal(
+    sentenceCard.kanjiSourceFor(
+      {
+        fieldNames: sixFields,
+        fields: ['食べる', 'たべる', 'to eat', '毎日食べる', '', ''],
+      },
+      {modelId: 42},
+      null,
+    ),
+    '食べる\nたべる\nto eat\n毎日食べる\n\n',
+  );
+});
+
+test('splitKanjiRuns isolates Han characters and sentenceImageDocument encodes media URL', () => {
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  const {sentenceImageDocument} = loadCardDocument();
+
+  assert.deepEqual(sentenceCard.splitKanjiRuns('花開かせる。'), [
+    {text: '花', kanji: true},
+    {text: '開', kanji: true},
+    {text: 'かせる。', kanji: false},
+  ]);
+
+  const doc = sentenceImageDocument('shot 1&2.jpg', '#111111', 14);
+  assert.match(doc, /https:\/\/media\.gaten\.invalid\/shot%201%262\.jpg/);
+  assert.match(doc, /background-color:#111111 !important/);
+  assert.match(doc, /border-radius:14px/);
 });

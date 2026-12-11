@@ -35,6 +35,14 @@ import {
 } from "./review-session";
 import {meaningMatches} from "./meaning-match";
 import {
+  hasUnsupportedFieldMarkup,
+  isGatenLegacySchema,
+  isGatenSixFieldSchema,
+  kanjiSourceFor,
+  sentenceCardFor,
+  type SentenceCard,
+} from "./sentence-card";
+import {
   lessonQuizQueue,
   lessonStepsOf,
   requeueMissed,
@@ -91,6 +99,8 @@ export interface ReviewCard {
   fieldNames: string[];
   fields: string[];
   answerFields: {expression: string; reading: string; meaning: string} | null;
+  sentenceCard: SentenceCard | null;
+  kanjiSource: string;
   /** The sentence the note itself carries, readable offline; null when it has none. */
   exampleSentence: string | null;
   typedAnswer: boolean;
@@ -2822,6 +2832,7 @@ function toReviewCard(
   card: AnkiCardResult,
   preferences: AnkiPreferencesResult | null
 ): ReviewCard {
+  const answerFields = answerFieldsFor(card, preferences);
   return {
     noteId: card.noteId,
     modelId: card.modelId,
@@ -2832,7 +2843,9 @@ function toReviewCard(
     css: card.css,
     fieldNames: card.fieldNames,
     fields: card.fields,
-    answerFields: answerFieldsFor(card, preferences),
+    answerFields,
+    sentenceCard: sentenceCardFor(card, preferences),
+    kanjiSource: kanjiSourceFor(card, preferences, answerFields),
     exampleSentence: exampleSentenceFor(card),
     typedAnswer: card.typedAnswer,
   };
@@ -2859,17 +2872,8 @@ export function answerFieldsFor(
 ): ReviewCard["answerFields"] {
   if (card.fieldNames.length !== card.fields.length) return null;
 
-  const isSixFieldGaten = sameNames(card.fieldNames, [
-    "Expression",
-    "Reading",
-    "Meaning",
-    "Sentence",
-    "Image",
-    "SentenceFront",
-  ]);
-  const isLegacyGaten =
-    sameNames(card.fieldNames, ["Expression", "Reading", "Meaning"]) ||
-    sameNames(card.fieldNames, ["Expression", "Reading", "Meaning", "Sentence"]);
+  const isSixFieldGaten = isGatenSixFieldSchema(card.fieldNames);
+  const isLegacyGaten = isGatenLegacySchema(card.fieldNames);
 
   let sources: string[] | null = null;
   if (
@@ -2926,17 +2930,6 @@ export function answerFieldsFor(
     return null;
   }
   return {expression, reading, meaning};
-}
-
-function sameNames(actual: string[], expected: string[]): boolean {
-  return actual.length === expected.length && actual.every((name, index) => name === expected[index]);
-}
-
-function hasUnsupportedFieldMarkup(value: string, allowGatenMeaning = false): boolean {
-  const markup = allowGatenMeaning
-    ? value.replace(/<\/?(?:br|small)\s*\/?>/gi, "")
-    : value;
-  return /<[^>]*>|\[(?:sound|anki:play):|\{\{c\d+::/i.test(markup);
 }
 
 /** The app's one review session state, outside any component. */

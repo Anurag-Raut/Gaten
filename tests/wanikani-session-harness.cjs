@@ -66,6 +66,7 @@ function loadReviewStore(wk = {}) {
     if (name === './wanikani-lesson-steps') return local('wanikani-lesson-steps')();
     if (name === './review-session') return local('review-session')();
     if (name === './meaning-match') return local('meaning-match')();
+    if (name === './sentence-card') return local('sentence-card')();
     if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
     if (name === '../../native/GatenAnki') return {};
     if (name === '../../native/GatenWaniKani') return waniKani;
