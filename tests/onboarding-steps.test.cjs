@@ -173,8 +173,37 @@ test('speech recognition step 4 requires Enhanced installed and selected when sp
     speechSelected: false,
     speechAvailable: false,
   });
-  assert.equal(nonPlayUnavailable.step4, 'available');
+  assert.equal(nonPlayUnavailable.step4, 'current');
   assert.equal(nonPlayUnavailable.verified, true);
+
+  const nonPlayAfterDecliningText = steps.lookupSteps({
+    lookup: 'on',
+    ...ALLOWED,
+    medium: 'absent',
+    mediumSelected: false,
+    mediumDeclined: true,
+    speech: 'absent',
+    speechSelected: false,
+    speechAvailable: false,
+  });
+  assert.equal(nonPlayAfterDecliningText.step3, 'available');
+  assert.equal(nonPlayAfterDecliningText.step4, 'current');
+  assert.equal(nonPlayAfterDecliningText.verified, false);
+
+  const nonPlayBeforeStep3Ready = steps.lookupSteps({
+    lookup: 'on',
+    mediaPause: 'notAllowed',
+    mediaPauseDeclined: false,
+    medium: 'absent',
+    mediumSelected: false,
+    speech: 'absent',
+    speechSelected: false,
+    speechAvailable: false,
+  });
+  assert.equal(nonPlayBeforeStep3Ready.step2, 'current');
+  assert.equal(nonPlayBeforeStep3Ready.step3, 'todo');
+  assert.equal(nonPlayBeforeStep3Ready.step4, 'todo');
+  assert.equal(nonPlayBeforeStep3Ready.verified, false);
 });
 
 test('the Anki page verifies only when the collection is really read', () => {

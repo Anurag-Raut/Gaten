@@ -214,9 +214,7 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
         ? "done"
         : !step4Ready
           ? "todo"
-          : speechUnavailable
-            ? "available"
-            : "current",
+          : "current",
     verified: lookupOn && allowed && readerDone && step4Verified,
   };
 }

@@ -358,15 +358,12 @@ class CaptionWindowController(
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        root.measure(
-            View.MeasureSpec.makeMeasureSpec(usable.width(), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(usable.height(), View.MeasureSpec.AT_MOST)
-        )
+        val (estWidth, estHeight) = estimatedHandleSize()
         val initialPos = computeHandlePosition(
             boxRect = boxRect,
             usable = usable,
-            handleWidth = root.measuredWidth,
-            handleHeight = root.measuredHeight
+            handleWidth = estWidth,
+            handleHeight = estHeight
         )
         val params = createLayoutParams(
             width = WindowManager.LayoutParams.WRAP_CONTENT,
@@ -397,11 +394,31 @@ class CaptionWindowController(
         return AttachedWindow(root, params, host)
     }
 
+    private fun estimatedHandleSize(): Pair<Int, Int> {
+        val density = service.resources.displayMetrics.density
+        val style = styleStateHolder.value
+        val ui = uiStateHolder.value
+        val baseWidthDp = if (style.boxLocked) 36 else 160
+        val baseHeightDp = if (style.boxLocked) {
+            if (style.showLockPill) 36 else 0
+        } else {
+            44
+        }
+        val silenceExtraHeightDp = if (ui.silenceDetected) {
+            if (baseHeightDp > 0) 38 else 32
+        } else {
+            0
+        }
+        val widthDp = if (ui.silenceDetected) maxOf(baseWidthDp, 220) else baseWidthDp
+        val heightDp = (baseHeightDp + silenceExtraHeightDp).coerceAtLeast(36)
+        return (widthDp * density).roundToInt() to (heightDp * density).roundToInt()
+    }
+
     private fun positionHandleWindow(boxRect: Rect, usable: Rect) {
         val handle = handleWindow ?: return
-        val hw = if (handle.view.width > 0) handle.view.width else handle.view.measuredWidth
-        val hh = if (handle.view.height > 0) handle.view.height else handle.view.measuredHeight
-        if (hw <= 0 || hh <= 0) return
+        val (estWidth, estHeight) = estimatedHandleSize()
+        val hw = if (handle.view.width > 0) handle.view.width else estWidth
+        val hh = if (handle.view.height > 0) handle.view.height else estHeight
         val (hx, hy) = computeHandlePosition(boxRect, usable, hw, hh)
         if (handle.params.x != hx || handle.params.y != hy) {
             handle.params.x = hx
