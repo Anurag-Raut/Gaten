@@ -166,12 +166,24 @@ object WaniKaniRepository {
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {
         val app = context.applicationContext
-        return WaniKaniClient(File(app.noBackupFilesDir, CACHE), KeystoreCredentials(app))
+        return WaniKaniClient(
+            dir = File(app.noBackupFilesDir, CACHE),
+            credentials = KeystoreCredentials(app),
+            stateDir = File(app.filesDir, STATE)
+        )
     }
 
     /**
      * The cache root: beside the token file (`wanikani/token`), never inside it, so clearing the
-     * cache on disconnect cannot delete the credential.
+     * cache on disconnect cannot delete the credential. Under noBackupFilesDir, so neither the token
+     * (a Keystore-encrypted credential the restored phone could not decrypt anyway) nor the
+     * re-downloadable cache is ever backed up.
      */
     private const val CACHE = "wanikani/cache"
+
+    /**
+     * The root of the account's own state - unsent answers, the review ledger, an unfinished lesson -
+     * under filesDir so Android Auto Backup restores it (see res/xml/backup_rules.xml).
+     */
+    private const val STATE = "wanikani"
 }
