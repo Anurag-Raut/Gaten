@@ -33,6 +33,7 @@ class GatenBridgePackage : ReactPackage {
             GatenRecognitionModule(reactContext),
             GatenLookupSheetModule(reactContext),
             GatenUpdateModule(reactContext),
+            GatenCaptionsModule(reactContext),
         )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

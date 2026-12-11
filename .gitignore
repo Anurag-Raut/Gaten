@@ -37,6 +37,7 @@ app/src/main/assets/manga-ocr/
 # stagePpOcrAssets task (ppocr/build.gradle.kts). They are fetched from the pinned upstream sources
 # at bundle-build time and are never committed.
 ppocr/src/main/assets/pp-ocr/
+speech/src/main/assets/speech/
 
 # Device evidence screenshots stay out of history
 docs/jp-prototype/**/*.png

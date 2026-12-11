@@ -30,11 +30,15 @@ export interface DownloadConfirmCopy {
 }
 
 /** The dialog's copy for [name] and [bytes], using the same size format as every download row. */
-export function downloadConfirmCopy(name: string, bytes: number): DownloadConfirmCopy {
+export function downloadConfirmCopy(
+  name: string,
+  bytes: number,
+  reason: string = DOWNLOAD_CONFIRM_REASON,
+): DownloadConfirmCopy {
   return {
     title: `Download ${name}?`,
     size: bytes > 0 ? formatMegabytes(bytes) : null,
-    reason: DOWNLOAD_CONFIRM_REASON,
+    reason,
     note: DOWNLOAD_CONFIRM_NOTE,
   };
 }

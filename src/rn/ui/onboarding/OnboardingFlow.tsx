@@ -76,6 +76,14 @@ import {
   engineReadyLine,
   STANDARD_ENGINE_SUMMARY,
 } from "../recognition-copy";
+import {
+  ENHANCED_SPEECH_NAME,
+  ENHANCED_SPEECH_SUMMARY,
+  ENHANCED_SPEECH_UNAVAILABLE,
+  STANDARD_SPEECH_NAME,
+  STANDARD_SPEECH_SUMMARY,
+  speechReadyLine,
+} from "../captions-copy";
 import type {WaniKaniConnectOutcome} from "../review/review-store";
 import {FAILURE_LABELS} from "../settings/WaniKaniSettingsScreen";
 import {TextField, useLookupModeRequest} from "../settings/settings-components";
@@ -119,6 +127,16 @@ import {
   type DownloadFailure,
   type DownloadProgress,
 } from "./recognition-port";
+import {
+  classifySpeechDownloadError,
+  downloadEnhancedSpeech,
+  getSpeechSettings,
+  setSpeechMode,
+  speechFailureText,
+  subscribeSpeechProgress,
+  type SpeechDownloadFailure,
+  type SpeechProgress,
+} from "./speech-port";
 
 /**
  * Each page's own copy, shared by its live controller and by the swipe's pure previews, so a peer's
@@ -1931,11 +1949,18 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   const [medium, setMedium] = useState<OcrState>("checking");
   const [mediumBytes, setMediumBytes] = useState(0);
   const [mediumSelected, setMediumSelected] = useState(false);
+  const [mediumDeclined, setMediumDeclined] = useState(false);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [failure, setFailure] = useState<DownloadFailure | null>(null);
-  // The shared confirmation dialog. It is separate from [medium]: while it is open the row keeps
-  // its normal Download state, and "Downloading…" starts only after the reader confirms.
   const [confirmingDownload, setConfirmingDownload] = useState(false);
+  const [speech, setSpeech] = useState<OcrState>("checking");
+  const [speechBytes, setSpeechBytes] = useState(0);
+  const [speechSelected, setSpeechSelected] = useState(false);
+  const [canDownloadSpeech, setCanDownloadSpeech] = useState(true);
+  const [speechProgress, setSpeechProgress] = useState<SpeechProgress | null>(null);
+  const [speechFailure, setSpeechFailure] = useState<SpeechDownloadFailure | null>(null);
+  const [confirmingSpeechDownload, setConfirmingSpeechDownload] = useState(false);
+  const [speechModeSettling, setSpeechModeSettling] = useState(false);
   // True while a foreground re-read is on its way: the shown success stays, but the beat waits.
   const [revalidating, setRevalidating] = useState(false);
   // True while the installed reader's own mode selection is being written: the advance waits for it.
@@ -1943,9 +1968,12 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   const readSeq = useRef(0);
   const mediaPauseSeq = useRef(0);
   const ocrSeq = useRef(0);
+  const speechSeq = useRef(0);
   // The mode switch fires once per observation of an installed reader, never once per re-read.
   const mediumApplied = useRef(false);
+  const speechApplied = useRef(false);
   const unsubscribe = useRef<(() => void) | null>(null);
+  const unsubscribeSpeech = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -1953,6 +1981,8 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       mounted.current = false;
       unsubscribe.current?.();
       unsubscribe.current = null;
+      unsubscribeSpeech.current?.();
+      unsubscribeSpeech.current = null;
     };
   }, []);
 
@@ -1963,9 +1993,14 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
     unsubscribe.current = subscribeDownloadProgress((next) => {
       if (mounted.current && next.engine === "medium") setProgress(next);
     });
+    unsubscribeSpeech.current = subscribeSpeechProgress((next) => {
+      if (mounted.current && next.engine === "enhanced") setSpeechProgress(next);
+    });
     return () => {
       unsubscribe.current?.();
       unsubscribe.current = null;
+      unsubscribeSpeech.current?.();
+      unsubscribeSpeech.current = null;
     };
   }, []);
 
@@ -2067,6 +2102,51 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       });
   }, []);
 
+  const readSpeech = useCallback((showChecking: boolean) => {
+    speechSeq.current += 1;
+    const seq = speechSeq.current;
+    if (showChecking) setSpeech("checking");
+    void getSpeechSettings()
+      .then((settings) => {
+        if (!mounted.current || seq !== speechSeq.current) return;
+        const total =
+          settings.speechPackTotalBytes > 0
+            ? settings.speechPackTotalBytes
+            : settings.speechPackApproxBytes;
+        setSpeechBytes(total);
+        setCanDownloadSpeech(settings.canDownloadSpeechPack);
+        setSpeechSelected(
+          settings.speechMode === "enhanced" ||
+            (settings.speechPackInstalled && speechApplied.current),
+        );
+        setSpeech(
+          settings.speechPackDownloading
+            ? "downloading"
+            : settings.speechPackInstalled
+              ? "installed"
+              : "absent",
+        );
+        if (settings.speechPackInstalled && settings.speechMode !== "enhanced" && !speechApplied.current) {
+          speechApplied.current = true;
+          setSpeechModeSettling(true);
+          void setSpeechMode("enhanced")
+            .then(() => {
+              if (mounted.current) setSpeechSelected(true);
+            })
+            .catch(() => {
+              speechApplied.current = false;
+            })
+            .finally(() => {
+              if (mounted.current) setSpeechModeSettling(false);
+            });
+        }
+      })
+      .catch(() => {
+        if (!mounted.current || seq !== speechSeq.current) return;
+        setSpeech("absent");
+      });
+  }, []);
+
   // The grant is given in system Settings, so it is read on arrival and again every time the app
   // comes back to the foreground; a return is never treated as success. The recognition settings
   // ride the same reads, so a download that finishes elsewhere resolves while the page is up.
@@ -2074,6 +2154,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
     read(true);
     readMediaPause(true);
     readOcr(true);
+    readSpeech(true);
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") {
         setReturned(true);
@@ -2081,10 +2162,11 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         read(false);
         readMediaPause(false);
         readOcr(false);
+        readSpeech(false);
       }
     });
     return () => subscription.remove();
-  }, [read, readMediaPause, readOcr]);
+  }, [read, readMediaPause, readOcr, readSpeech]);
 
   // A download is native module state that outlives this page, so while one runs it is observed at a
   // low rate until it lands or the page goes — the settings screen's own pattern.
@@ -2093,6 +2175,12 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
     const timer = setInterval(() => readOcr(false), 2000);
     return () => clearInterval(timer);
   }, [medium, readOcr]);
+
+  useEffect(() => {
+    if (speech !== "downloading") return;
+    const timer = setInterval(() => readSpeech(false), 2000);
+    return () => clearInterval(timer);
+  }, [speech, readSpeech]);
 
   /** The install itself: progress rides the module's own events, and cancel is the row's own tap. */
   const startDownload = useCallback(() => {
@@ -2146,8 +2234,77 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       .catch(() => {});
   }, [mediumSelected]);
 
-  const steps = lookupSteps({lookup, mediaPause, mediaPauseDeclined, medium, mediumSelected});
-  const active = steps.step1 === "current" ? 1 : steps.step2 === "current" ? 2 : 3;
+  const startSpeechDownload = useCallback(() => {
+    if (!mounted.current) return;
+    setSpeechFailure(null);
+    setSpeechProgress({engine: "enhanced", phase: "downloading", bytesDone: 0, bytesTotal: speechBytes});
+    setSpeech("downloading");
+    void downloadEnhancedSpeech().then(
+      () => {
+        if (mounted.current) {
+          setSpeechProgress(null);
+          readSpeech(false);
+        }
+      },
+      (error: unknown) => {
+        if (!mounted.current) return;
+        setSpeechProgress(null);
+        setSpeechFailure(classifySpeechDownloadError(error));
+        setSpeech("absent");
+      },
+    );
+  }, [speechBytes, readSpeech]);
+
+  const requestSpeechDownload = useCallback(() => {
+    if (speech === "downloading") return;
+    if (!canDownloadSpeech) {
+      void GatenPlatform.toast(ENHANCED_SPEECH_UNAVAILABLE);
+      return;
+    }
+    setConfirmingSpeechDownload(true);
+  }, [canDownloadSpeech, speech]);
+
+  const confirmedSpeechDownload = useCallback(() => {
+    setConfirmingSpeechDownload(false);
+    if (mounted.current) startSpeechDownload();
+  }, [startSpeechDownload]);
+
+  const selectEnhancedSpeech = useCallback(() => {
+    if (speech !== "installed" || speechSelected) return;
+    void setSpeechMode("enhanced")
+      .then(() => {
+        if (mounted.current) setSpeechSelected(true);
+      })
+      .catch(() => {});
+  }, [speech, speechSelected]);
+
+  const selectStandardSpeech = useCallback(() => {
+    if (!speechSelected) return;
+    void setSpeechMode("standard")
+      .then(() => {
+        if (mounted.current) setSpeechSelected(false);
+      })
+      .catch(() => {});
+  }, [speechSelected]);
+
+  const steps = lookupSteps({
+    lookup,
+    mediaPause,
+    mediaPauseDeclined,
+    medium,
+    mediumSelected,
+    mediumDeclined,
+    speech,
+    speechSelected,
+  });
+  const active =
+    steps.step1 === "current"
+      ? 1
+      : steps.step2 === "current"
+        ? 2
+        : steps.step3 === "current"
+          ? 3
+          : 4;
 
   const primary: Action =
     active === 2
@@ -2155,31 +2312,30 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         ? {label: "Checking", onPress: () => {}, disabled: true}
         : {label: "Allow notification access", onPress: openMediaPauseSettings}
       : active === 3
-        ? // Done stays available while a download runs: the transfer is native state, so leaving the
-          // flow neither waits for it nor cancels it — only this row's explicit Cancel does.
-          {label: "Done", onPress: () => onAdvance(nextStep(step))}
-        : lookup === "checking"
-          ? {label: "Checking", onPress: () => {}, disabled: true}
-          : lookup === "failed"
-            ? {label: "Try again", onPress: () => read(true)}
-            : {label: "Turn on lookup mode", onPress: () => request()};
+        ? {label: "Continue", onPress: () => setMediumDeclined(true)}
+        : active === 4
+          ? {label: "Done", onPress: () => onAdvance(nextStep(step))}
+          : lookup === "checking"
+            ? {label: "Checking", onPress: () => {}, disabled: true}
+            : lookup === "failed"
+              ? {label: "Try again", onPress: () => read(true)}
+              : {label: "Turn on lookup mode", onPress: () => request()};
 
   const visual: StepVisual = {
     primary,
-    // The page verifies only when the grant is on, notification access is allowed, *and* the better
-    // reader is installed and selected; the disclosure dialog and every read or write in flight hold
-    // the beat.
     done:
       steps.verified &&
       !dialogOpen &&
       !confirmingDownload &&
+      !confirmingSpeechDownload &&
       !revalidating &&
       !mediaPauseRevalidating &&
       !modeSettling &&
+      !speechModeSettling &&
       medium !== "checking" &&
-      medium !== "downloading",
-    // On the notification row the secondary action moves past that row alone; anywhere else it skips
-    // the page.
+      medium !== "downloading" &&
+      speech !== "checking" &&
+      speech !== "downloading",
     ...(active === 2
       ? {
           skipLabel: "Not now",
@@ -2216,6 +2372,22 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       ? null
       : engineReadyLine("medium", medium === "installed", false);
 
+  const speechProgressShown: SpeechProgress =
+    speechProgress ?? {engine: "enhanced", phase: "downloading", bytesDone: 0, bytesTotal: speechBytes};
+  const speechFailureLine =
+    speechFailure != null && speech !== "downloading" ? speechFailureText(speechFailure) : null;
+  const speechUnavailable = !canDownloadSpeech && speech !== "installed" && speech !== "downloading";
+  const enhancedSpeechSummary =
+    speech === "downloading"
+      ? downloadProgressText(speechProgressShown)
+      : speechUnavailable
+        ? ENHANCED_SPEECH_UNAVAILABLE
+        : (speechFailureLine ?? ENHANCED_SPEECH_SUMMARY);
+  const enhancedSpeechStatus =
+    speech === "downloading" || speechFailureLine != null || speechUnavailable
+      ? null
+      : speechReadyLine("enhanced", speech === "installed", false);
+
   return (
     <>
       {dialog}
@@ -2226,10 +2398,19 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
           onConfirm={confirmedDownload}
         />
       )}
+      {confirmingSpeechDownload && (
+        <DownloadConfirmDialog
+          name={ENHANCED_SPEECH_NAME}
+          bytes={speechBytes}
+          reason="Recognizes Japanese speech better in videos and background music, then works offline."
+          onCancel={() => setConfirmingSpeechDownload(false)}
+          onConfirm={confirmedSpeechDownload}
+        />
+      )}
       <StepList style={{marginTop: spacing.l}}>
         <StepRow
           index={1}
-          total={3}
+          total={4}
           status={steps.step1}
           title={steps.step1 === "done" ? "Lookup mode is on" : "Turn on lookup mode"}
           detail="Android needs Gaten as an accessibility service."
@@ -2242,7 +2423,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         </StepRow>
         <StepRow
           index={2}
-          total={3}
+          total={4}
           status={steps.step2}
           previousStatus={steps.step1}
           title={steps.step2 === "done" ? "Videos pause correctly" : "Pause videos correctly"}
@@ -2257,7 +2438,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         </StepRow>
         <StepRow
           index={3}
-          total={3}
+          total={4}
           status={steps.step3}
           previousStatus={steps.step2}
           title="Choose text recognition"
@@ -2305,6 +2486,52 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
                   variant="text"
                   label={failure === "cancelled" ? "Download" : "Try again"}
                   onPress={requestDownload}
+                  fullWidth
+                />
+              </View>
+            )}
+          </View>
+        </StepRow>
+        <StepRow
+          index={4}
+          total={4}
+          status={steps.step4}
+          previousStatus={steps.step3}
+          title="Choose speech recognition"
+          summary="Standard or Enhanced"
+        >
+          <View>
+            <ReaderRow
+              title={STANDARD_SPEECH_NAME}
+              summary={STANDARD_SPEECH_SUMMARY}
+              hint={STANDARD_SPEECH_SUMMARY}
+              selected={!speechSelected}
+              disabled={speech === "downloading"}
+              onPress={selectStandardSpeech}
+            />
+            <ReaderRow
+              title={ENHANCED_SPEECH_NAME}
+              badge="Recommended"
+              summary={enhancedSpeechSummary}
+              summaryLive={speech === "downloading" || speechFailureLine != null}
+              summaryTone={speechFailureLine != null || speechUnavailable ? "error" : "neutral"}
+              status={enhancedSpeechStatus}
+              hint={enhancedSpeechStatus ?? ENHANCED_SPEECH_SUMMARY}
+              selected={speechSelected}
+              disabled={speech === "downloading" || speechUnavailable}
+              onPress={speech === "installed" ? selectEnhancedSpeech : requestSpeechDownload}
+            />
+            {speech === "downloading" && (
+              <View style={{gap: spacing.s, paddingBottom: spacing.s}}>
+                <DownloadBar progress={speechProgressShown} />
+              </View>
+            )}
+            {speechFailure != null && speechFailure !== "unavailable" && speech !== "downloading" && (
+              <View style={{gap: spacing.s, paddingBottom: spacing.s}}>
+                <Button
+                  variant="text"
+                  label={speechFailure === "cancelled" ? "Download" : "Try again"}
+                  onPress={requestSpeechDownload}
                   fullWidth
                 />
               </View>

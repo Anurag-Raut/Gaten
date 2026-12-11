@@ -51,4 +51,21 @@
     <string name="bubble_lookup_hint">Tap to look up; drag to move or drop on the X to remove</string>
     <string name="bubble_lookup_close_label">Remove floating button</string>
     <string name="bubble_lookup_close_hint">Drop the floating button here to remove it. Turn it back on in Screen lookup settings.</string>
+    <string name="bubble_tray_lookup">Screen Lookup</string>
+    <string name="bubble_tray_captions">Live Captions</string>
+    <string name="caption_tile_label">Live Captions</string>
+    <string name="caption_tile_subtitle_active">On</string>
+    <string name="caption_tile_subtitle_paused">Paused</string>
+    <string name="toast_turn_on_caption_accessibility">Turn on accessibility access in Gaten</string>
+    <string name="caption_notification_channel_name">Live captions</string>
+    <string name="caption_notification_channel_description">Shows while Gaten is captioning Japanese speech</string>
+    <string name="caption_notification_title">Live captions</string>
+    <string name="caption_notification_listening_device">Captioning device audio</string>
+    <string name="caption_notification_listening_mic">Captioning microphone</string>
+    <string name="caption_notification_paused">Paused</string>
+    <string name="caption_notification_silence_warning">This app blocks audio capture. Switch to the microphone.</string>
+    <string name="caption_notification_action_pause">Pause</string>
+    <string name="caption_notification_action_resume">Resume</string>
+    <string name="caption_notification_action_use_mic">Use Mic</string>
+    <string name="caption_notification_action_stop">Stop</string>
 </resources>

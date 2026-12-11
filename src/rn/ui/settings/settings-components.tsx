@@ -596,11 +596,13 @@ export function SettingsPageScaffold({
   title,
   onClose,
   help,
+  stickyTop,
   children,
 }: {
   title: string;
   onClose: () => void;
   help?: string[];
+  stickyTop?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const {colors} = useTheme();
@@ -615,6 +617,7 @@ export function SettingsPageScaffold({
           trailing={help != null ? <HelpAction paragraphs={help} /> : undefined}
         />
       </View>
+      {stickyTop}
       <ScrollView
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}

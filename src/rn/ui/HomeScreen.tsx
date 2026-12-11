@@ -34,6 +34,7 @@ import {useTheme} from "./theme";
 import {BOTTOM_BAR_HEIGHT, CONTENT_COLUMN, contentInsetFor, MAX_CONTENT_WIDTH, PAGE_EASING_REANIMATED, spacing} from "./tokens";
 import {HomeDashboard} from "./home/HomeDashboard";
 import {GatenWordmark, wordmarkLineHeight} from "./home/GatenWordmark";
+import {CaptionStatusButton, useCaptionStatus} from "./home/CaptionStatus";
 import {LookupStatusButton, useLookupStatus} from "./home/LookupStatus";
 import {
   SEARCH_LIST_CONTENT,
@@ -94,6 +95,7 @@ export function HomeScreen({
   const focused = useIsFocused();
   const home = useHomeDashboard(focused);
   const lookup = useLookupStatus(focused);
+  const captionState = useCaptionStatus(focused);
 
   const searchState = store.useSearchState();
   const rows = useMemo(
@@ -109,6 +111,13 @@ export function HomeScreen({
       return;
     }
     openSettingsPage(navigation, "lookup");
+  }, [navigation]);
+
+  const openCaptionSettings = useCallback(() => {
+    if (navigation == null) {
+      return;
+    }
+    openSettingsPage(navigation, "captions");
   }, [navigation]);
 
   const searchInput = useRef<TextInput>(null);
@@ -320,6 +329,10 @@ export function HomeScreen({
                   <GatenWordmark />
                 </View>
                 <View style={styles.brandSpacer} />
+                <CaptionStatusButton
+                  sessionState={captionState}
+                  onOpenSettings={openCaptionSettings}
+                />
                 <LookupStatusButton
                   state={lookup.state}
                   onOpenSettings={openLookupSettings}

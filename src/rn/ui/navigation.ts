@@ -79,6 +79,7 @@ export type SettingsStackParamList = {
 export const SETTINGS_PAGES = [
   "lookup",
   "recognition",
+  "captions",
   "anki",
   "wanikani",
   "reference",

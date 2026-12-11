@@ -152,9 +152,9 @@ function stepSet(step1Done: boolean, step2Done: boolean): StepSet {
   };
 }
 
-/** Page 1's facts: the accessibility grant, notification access, and Enhanced's install and selection. */
 export type LookupFact = "checking" | "on" | "off" | "failed";
 export type MediumFact = "checking" | "absent" | "downloading" | "installed";
+export type SpeechFact = "checking" | "absent" | "downloading" | "installed";
 /** Notification access, as the device reports it: what lets Gaten read each player's own state. */
 export type MediaPauseFact = "checking" | "allowed" | "notAllowed";
 
@@ -166,25 +166,24 @@ export interface LookupFacts {
   medium: MediumFact;
   /** True when the selected recognition mode is the downloaded reader. */
   mediumSelected: boolean;
+  mediumDeclined?: boolean;
+  speech?: SpeechFact;
+  speechSelected?: boolean;
 }
 
-/** Page 1's three rows: lookup mode, notification access, then the reader. */
 export interface LookupStepSet extends StepSet {
   step3: StepStatus;
+  step4: StepStatus;
 }
 
-/**
- * Page 1: lookup mode is the step that advances it. Notification access comes next, and is done only
- * when the device reports it allowed -- "Not now" leaves the row open but no longer the reader's
- * current step, so the reader row takes over. The reader row is verified only when the better reader
- * is installed *and* selected. The bundled Standard default alone is never enough -- otherwise
- * choosing or downloading Enhanced would be unreachable -- so the reader resolves this page's last
- * row either by installing and selecting the better reader, or by the page's own "Done".
- */
 export function lookupSteps(facts: LookupFacts): LookupStepSet {
   const lookupOn = facts.lookup === "on";
   const allowed = facts.mediaPause === "allowed";
   const readerDone = facts.medium === "installed" && facts.mediumSelected;
+  const readerDeclined = facts.mediumDeclined === true;
+  const speechDone = facts.speech === "installed" && facts.speechSelected === true;
+  const step3Ready = lookupOn && (allowed || facts.mediaPauseDeclined);
+  const step4Ready = step3Ready && (readerDone || readerDeclined);
   return {
     step1: lookupOn ? "done" : "current",
     step2: allowed
@@ -196,10 +195,17 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
           : "current",
     step3: readerDone
       ? "done"
-      : lookupOn && (allowed || facts.mediaPauseDeclined)
+      : !step3Ready
+        ? "todo"
+        : readerDeclined
+          ? "available"
+          : "current",
+    step4: speechDone
+      ? "done"
+      : step4Ready
         ? "current"
         : "todo",
-    verified: lookupOn && allowed && readerDone,
+    verified: lookupOn && allowed && readerDone && speechDone,
   };
 }
 

@@ -19,11 +19,14 @@ import {useIsFocused} from "@react-navigation/native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import * as GatenAppInfo from "../../native/GatenAppInfo";
 import * as GatenAnki from "../../native/GatenAnki";
+import * as GatenCaptions from "../../native/GatenCaptions";
 import * as GatenRecognition from "../../native/GatenRecognition";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import type {AnkiStatus} from "../../native/GatenAnki";
+import type {CaptionSettingsPayload} from "../../native/GatenCaptions";
 import type {RecognitionEngine, RecognitionSettings} from "../../native/GatenRecognition";
 import type {SettingsPageName} from "../navigation";
+import {sessionStateLabel, speechModeName} from "../captions-copy";
 import {useKanjiReferenceSource} from "../kanjiReference";
 import {useTheme} from "../theme";
 import {TabHeading} from "../TabHeading";
@@ -65,6 +68,7 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
 
   const [lookupMode, setLookupMode] = useState(false);
   const [recognitionSettings, setRecognitionSettings] = useState<RecognitionSettings | null>(null);
+  const [captionSettings, setCaptionSettings] = useState<CaptionSettingsPayload | null>(null);
   const [ankiStatus, setAnkiStatus] = useState<AnkiStatus>("notInstalled");
   const [ankiDeck, setAnkiDeck] = useState<string | null>(null);
   const [wanikaniConnected, setWanikaniConnected] = useState(false);
@@ -91,6 +95,9 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
       });
       void GatenRecognition.getRecognitionSettings().then((v) => {
         if (!cancelled) setRecognitionSettings(v);
+      });
+      void GatenCaptions.getCaptionSettings().then((v) => {
+        if (!cancelled) setCaptionSettings(v);
       });
       void GatenAnki.status().then((v) => {
         if (!cancelled) setAnkiStatus(v);
@@ -125,6 +132,20 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
   const recognitionSummary =
     selectedEngine != null && !selectedEngine.installed ? "Not downloaded · ML Kit reads" : undefined;
 
+  const captionValue =
+    captionSettings != null &&
+    (captionSettings.sessionState === "listening" ||
+      captionSettings.sessionState === "starting" ||
+      captionSettings.sessionState === "paused")
+      ? sessionStateLabel(captionSettings.sessionState)
+      : speechModeName(captionSettings?.speechMode ?? "standard");
+  const captionSummary =
+    captionSettings != null &&
+    captionSettings.speechMode === "enhanced" &&
+    !captionSettings.speechPackInstalled
+      ? "Not downloaded · Standard active"
+      : undefined;
+
   return (
     <View style={{flex: 1, backgroundColor: colors.background}}>
       {/* Keep the title below the status bar. Bottom padding lets rows scroll above the floating
@@ -158,6 +179,14 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
               summary={recognitionSummary}
               value={recognitionModeLabel(recognitionMode)}
               onPress={() => onOpenPage("recognition")}
+            />
+            <SettingsRow
+              icon="subtitles"
+              inkIcon="captions"
+              title="Live captions"
+              summary={captionSummary}
+              value={captionValue}
+              onPress={() => onOpenPage("captions")}
             />
           </SettingsGroup>
           <SettingsGroup title="Study" style={{marginTop: 22}}>
