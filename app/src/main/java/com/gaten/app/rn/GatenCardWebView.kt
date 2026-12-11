@@ -19,6 +19,10 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.events.Event
 import com.gaten.app.R
+import com.gaten.app.anki.AnkiMediaCache
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.URLConnection
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -88,11 +92,10 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
                 request: WebResourceRequest
             ): WebResourceResponse? {
                 val url = request.url ?: return null
-                if (url.scheme != "https" || url.host != FONT_HOST) return null
+                if (url.scheme != "https") return null
+                if (url.host == MEDIA_HOST) return mediaResponse(url.pathSegments.singleOrNull())
+                if (url.host != FONT_HOST) return null
                 val resource = FONT_RESOURCES[url.path] ?: return null
-                // The document is loaded with no base URL, so its origin is opaque and the font
-                // fetch is cross-origin: `@font-face` is refused unless the response allows it, even
-                // though the bytes never leave the process.
                 return WebResourceResponse(
                     "font/ttf",
                     null,
@@ -117,6 +120,24 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
             override fun onPageFinished(view: WebView, url: String?) {
                 reportContentHeight(view)
             }
+        }
+    }
+
+    private fun mediaResponse(filename: String?): WebResourceResponse {
+        val file = filename
+            ?.takeIf { '/' !in it && it != ".." }
+            ?.let { AnkiMediaCache.cachedFile(context, it) }
+        val stream = try {
+            file?.inputStream()
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not open a cached card image", e)
+            null
+        }
+        return if (file == null || stream == null) {
+            WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        } else {
+            val mimeType = URLConnection.guessContentTypeFromName(file.name) ?: "image/jpeg"
+            WebResourceResponse(mimeType, null, stream)
         }
     }
 
@@ -146,7 +167,7 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
         loadedDocument = document
         reportedDp = 0f
         webView.setBackgroundColor(lastColor)
-        webView.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
+        webView.loadDataWithBaseURL(MEDIA_BASE_URL, document, "text/html", "utf-8", null)
     }
 
     /**
@@ -252,6 +273,10 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
          * [FONT_RESOURCES]. `.invalid` is reserved by RFC 2606 and can never be a real host.
          */
         private const val FONT_HOST = "fonts.gaten.invalid"
+
+        private const val MEDIA_HOST = "media.gaten.invalid"
+
+        private const val MEDIA_BASE_URL = "https://$MEDIA_HOST/"
 
         /**
          * The face each path the card asks for is: the four bundled IBM Plex Sans JP weights, in the

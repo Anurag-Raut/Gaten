@@ -6,6 +6,8 @@
 
 package com.gaten.app.dict
 
+import com.gaten.app.ocr.Box
+
 /**
  * A dictionary word found inside a scanned text.
  *
@@ -20,7 +22,8 @@ data class ScannedWord(
     val end: Int,
     val baseForm: String,
     val entries: List<DictEntry>,
-    val context: String = ""
+    val context: String = "",
+    val sentenceBoxes: List<Box> = emptyList()
 )
 
 /**

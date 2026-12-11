@@ -21,10 +21,16 @@ enum class AnkiField {
     EXPRESSION,
     READING,
     MEANING,
+    SENTENCE,
+    IMAGE,
 
     /** Leave the field empty on every note Gaten adds. */
     EMPTY
 }
+
+enum class AnkiCardStyle { WORD, SENTENCE }
+
+enum class AnkiImageMode { NONE, SPOTLIGHT, FULL }
 
 /** Why [AnkiSettings.validationError] refused a configuration; the customise screen shows one message per value. */
 enum class AnkiSettingsError { DECK, TAGS, FRONT, BACK, CSS, MAPPING }
@@ -53,17 +59,26 @@ data class AnkiSettings(
     val fieldSources: List<AnkiField> = emptyList(),
     val front: String = DEFAULT_FRONT,
     val back: String = DEFAULT_BACK,
-    val css: String = DEFAULT_CSS
+    val css: String = DEFAULT_CSS,
+    val cardStyle: AnkiCardStyle = AnkiCardStyle.WORD,
+    val imageMode: AnkiImageMode = AnkiImageMode.NONE
 ) {
     companion object {
         /** Deck name — and note type name, while the layout is untouched — Gaten creates on first use. */
         const val DEFAULT_DECK_NAME = "Gaten"
 
-        /** Front of Gaten's note type: the word alone. */
-        const val DEFAULT_FRONT = "{{Expression}}"
+        const val DEFAULT_FRONT =
+            "{{#SentenceFront}}{{#Sentence}}<div class=\"sentence\">{{Sentence}}</div>{{/Sentence}}" +
+                "{{^Sentence}}{{Expression}}{{/Sentence}}{{/SentenceFront}}" +
+                "{{^SentenceFront}}{{Expression}}{{/SentenceFront}}"
 
-        /** Back: reading and meaning, under the front's own rendering. */
-        const val DEFAULT_BACK = "{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}"
+        const val DEFAULT_BACK =
+            "{{FrontSide}}<hr id=answer>" +
+                "{{#SentenceFront}}<div class=\"expression\">{{Expression}}</div>{{/SentenceFront}}" +
+                "{{#Reading}}<div class=\"reading\">{{Reading}}</div>{{/Reading}}" +
+                "<div class=\"meaning\">{{Meaning}}</div>" +
+                "{{^SentenceFront}}{{#Sentence}}<div class=\"sentence\">{{Sentence}}</div>{{/Sentence}}{{/SentenceFront}}" +
+                "{{#Image}}<div class=\"image\">{{Image}}</div>{{/Image}}"
 
         /**
          * Centred and sized, never coloured: the text colour follows the theme of whichever app
@@ -72,11 +87,27 @@ data class AnkiSettings(
          */
         val DEFAULT_CSS = """
             .card { font-family: sans-serif; font-size: 24px; text-align: center; }
+            .expression { font-size: 32px; }
+            .reading { margin-top: 4px; }
+            .meaning { margin-top: 8px; }
+            .sentence { margin-top: 12px; line-height: 1.6; }
+            .sentence b { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+            .image img { max-width: 100%; max-height: 280px; border-radius: 8px; margin-top: 12px; }
             small { font-size: 16px; }
         """.trimIndent()
 
-        /** The fields Gaten's own note type is created with, in Anki's order. */
-        val NOTE_FIELDS = listOf("Expression", "Reading", "Meaning")
+        const val LEGACY_DEFAULT_FRONT = "{{Expression}}"
+
+        const val LEGACY_DEFAULT_BACK = "{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}"
+
+        val LEGACY_DEFAULT_CSS = """
+            .card { font-family: sans-serif; font-size: 24px; text-align: center; }
+            small { font-size: 16px; }
+        """.trimIndent()
+
+        val NOTE_FIELDS = listOf("Expression", "Reading", "Meaning", "Sentence", "Image", "SentenceFront")
+
+        val LEGACY_NOTE_FIELDS = listOf("Expression", "Reading", "Meaning")
 
         /** Limits the customise screen tells the user about; Anki itself is far more permissive. */
         private const val MAX_DECK_NAME = 200
@@ -118,17 +149,16 @@ data class AnkiSettings(
     /** The tags AnkiDroid gets: whitespace separated, without blanks and without repeats. */
     fun tagSet(): Set<String> = tags.split(TAG_SEPARATOR).filterTo(LinkedHashSet()) { it.isNotEmpty() }
 
-    /**
-     * [card]'s values in the order the target note type expects them: Gaten's three fields in Anki's
-     * order, or one value per mapped field of a chosen note type.
-     *
-     * The duplicate check and the added note both serialize this same array, so both see the same
-     * values, and the character AnkiDroid joins note fields with cannot survive inside a value —
-     * dictionary text read off a scanned line may still contain one.
-     */
     fun fields(card: AnkiCard): Array<String> {
         val values = if (modelId == null) {
-            listOf(card.expression, card.reading, card.meaning)
+            listOf(
+                card.expression,
+                card.reading,
+                card.meaning,
+                card.sentence,
+                card.image,
+                if (card.sentenceFront) "1" else ""
+            )
         } else {
             fieldSources.map { source -> fieldValue(source, card) }
         }
@@ -150,6 +180,8 @@ data class AnkiSettings(
         AnkiField.EXPRESSION -> card.expression
         AnkiField.READING -> card.reading
         AnkiField.MEANING -> card.meaning
+        AnkiField.SENTENCE -> card.sentence
+        AnkiField.IMAGE -> card.image
         AnkiField.EMPTY -> ""
     }
 
@@ -203,6 +235,7 @@ data class AnkiSettings(
         modelFields.isNotEmpty() &&
             fieldSources.size == modelFields.size &&
             fieldSources.first() != AnkiField.EMPTY &&
+            fieldSources.first() != AnkiField.IMAGE &&
             AnkiField.EXPRESSION in fieldSources &&
             modelFields.none { it.isBlank() }
 
@@ -258,21 +291,30 @@ object AnkiPreferences {
     private const val KEY_BACK = "anki_back"
     private const val KEY_CSS = "anki_css"
     private const val KEY_STUDY_DECK_IDS = "anki_study_deck_ids"
+    private const val KEY_CARD_STYLE = "anki_card_style"
+    private const val KEY_IMAGE_MODE = "anki_image_mode"
 
     /** Sentinel for "no note type chosen": AnkiDroid's model ids are positive. */
     private const val NO_MODEL = -1L
 
     fun load(context: Context): AnkiSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val templates = currentTemplates(
+            front = prefs.getString(KEY_FRONT, null),
+            back = prefs.getString(KEY_BACK, null),
+            css = prefs.getString(KEY_CSS, null)
+        )
         return AnkiSettings(
             deckName = prefs.getString(KEY_DECK_NAME, null) ?: AnkiSettings.DEFAULT_DECK_NAME,
             tags = prefs.getString(KEY_TAGS, null).orEmpty(),
             modelId = prefs.getLong(KEY_MODEL_ID, NO_MODEL).takeIf { it != NO_MODEL },
             modelFields = splitFieldNames(prefs.getString(KEY_MODEL_FIELDS, null).orEmpty()),
             fieldSources = splitFieldSources(prefs.getString(KEY_FIELD_SOURCES, null).orEmpty()),
-            front = prefs.getString(KEY_FRONT, null) ?: AnkiSettings.DEFAULT_FRONT,
-            back = prefs.getString(KEY_BACK, null) ?: AnkiSettings.DEFAULT_BACK,
-            css = prefs.getString(KEY_CSS, null) ?: AnkiSettings.DEFAULT_CSS
+            front = templates.first,
+            back = templates.second,
+            css = templates.third,
+            cardStyle = parseCardStyle(prefs.getString(KEY_CARD_STYLE, null)),
+            imageMode = parseImageMode(prefs.getString(KEY_IMAGE_MODE, null))
         )
     }
 
@@ -284,6 +326,8 @@ object AnkiPreferences {
             putString(KEY_FRONT, settings.front)
             putString(KEY_BACK, settings.back)
             putString(KEY_CSS, settings.css)
+            putString(KEY_CARD_STYLE, settings.cardStyle.name)
+            putString(KEY_IMAGE_MODE, settings.imageMode.name)
             if (modelId == null) {
                 remove(KEY_MODEL_ID)
                 remove(KEY_MODEL_FIELDS)
@@ -317,6 +361,28 @@ object AnkiPreferences {
     }
 }
 
+internal fun currentTemplates(front: String?, back: String?, css: String?): Triple<String, String, String> {
+    val untouchedLegacy =
+        (front == null || front == AnkiSettings.LEGACY_DEFAULT_FRONT) &&
+            (back == null || back == AnkiSettings.LEGACY_DEFAULT_BACK) &&
+            (css == null || css == AnkiSettings.LEGACY_DEFAULT_CSS)
+    return if (untouchedLegacy) {
+        Triple(AnkiSettings.DEFAULT_FRONT, AnkiSettings.DEFAULT_BACK, AnkiSettings.DEFAULT_CSS)
+    } else {
+        Triple(
+            front ?: AnkiSettings.DEFAULT_FRONT,
+            back ?: AnkiSettings.DEFAULT_BACK,
+            css ?: AnkiSettings.DEFAULT_CSS
+        )
+    }
+}
+
+internal fun parseCardStyle(name: String?): AnkiCardStyle =
+    AnkiCardStyle.entries.firstOrNull { it.name == name } ?: AnkiCardStyle.WORD
+
+internal fun parseImageMode(name: String?): AnkiImageMode =
+    AnkiImageMode.entries.firstOrNull { it.name == name } ?: AnkiImageMode.NONE
+
 /** Keeps only valid Anki deck ids and removes duplicates while preserving selection order. */
 internal fun normalizeStudyDeckIds(ids: Collection<Long>): Set<Long> =
     ids.filterTo(LinkedHashSet()) { it in 1..MAX_SAFE_JS_DECK_ID }
@@ -329,7 +395,7 @@ private fun splitFieldNames(names: String): List<String> =
 
 /**
  * The mapping as persisted: [AnkiField] names. A name this build does not know — a downgrade, a
- * hand-edited file, or a source this build no longer offers like the removed sentence — drops out and
+ * hand-edited file, or a source this build no longer offers — drops out and
  * leaves the mapping shorter than the field list, which [AnkiSettings.validationError] reports
  * instead of papering over. Nothing is rewritten: a note goes out under the mapping the user saved, or
  * under none at all.

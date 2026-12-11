@@ -29,7 +29,9 @@ import {
 } from "react-native";
 import * as GatenAnki from "../../native/GatenAnki";
 import type {
+  AnkiCardStyle,
   AnkiDeckResult,
+  AnkiImageMode,
   AnkiPreferencesResult,
   AnkiSettingsError,
   AnkiStatus,
@@ -57,19 +59,55 @@ import {
 } from "./settings-components";
 import {
   ANKI_FIELD_LABELS,
+  DEFAULT_BACK,
+  DEFAULT_CSS,
+  DEFAULT_FRONT,
   VALIDATION_MESSAGES,
   draftsEqual,
   validationError,
   type AnkiField,
 } from "./anki-validation";
 
+const CARD_STYLE_OPTIONS: {value: AnkiCardStyle; title: string; summary: string}[] = [
+  {
+    value: "WORD",
+    title: "Word card",
+    summary: "Word on front; reading, meaning, and sentence on back",
+  },
+  {
+    value: "SENTENCE",
+    title: "Sentence card",
+    summary: "Sentence on front when captured; word and meaning on back",
+  },
+];
+
+const IMAGE_MODE_OPTIONS: {value: AnkiImageMode; title: string; summary: string}[] = [
+  {
+    value: "NONE",
+    title: "Off",
+    summary: "Do not attach a screenshot automatically",
+  },
+  {
+    value: "SPOTLIGHT",
+    title: "Focused screenshot",
+    summary: "Dimmed background around the sentence",
+  },
+  {
+    value: "FULL",
+    title: "Full screenshot",
+    summary: "Attach the full lookup screenshot",
+  },
+];
+
 const HELP_PARAGRAPHS = [
   "Without Anki access, Add to Anki is unavailable. Grant access here to add cards.",
   "Choose a deck or enter a new name. New decks are created on export.",
   "Separate tags with spaces. Leave blank for none.",
-  "Map Expression to at least one field. Duplicates check the first mapped field across all decks for this note type. Select a note type again to reload its fields.",
+  "Default card style chooses whether new cards show the word or captured sentence on the front. Sentence cards fall back to the word when no sentence is present.",
+  "Default card image attaches a focused or full screenshot from screen lookups when available.",
+  "Map Expression to at least one field. Duplicates check the first mapped field across all decks for this note type, and Image cannot be mapped to the first field. Select a note type again to reload its fields.",
   "Anki note types keep their own templates and styling. Cloze note types are not supported.",
-  "Use {{Expression}}, {{Reading}}, and {{Meaning}} in HTML. {{FrontSide}} repeats the front on the back; conditional sections such as {{#Reading}}…{{/Reading}} are supported. {{Meaning}} includes glosses and part of speech. Layout edits affect future exports only; existing cards keep their note type.",
+  "Use {{Expression}}, {{Reading}}, {{Meaning}}, {{Sentence}}, {{Image}}, and {{SentenceFront}} in HTML. {{FrontSide}} repeats the front on the back; conditional sections such as {{#Sentence}}…{{/Sentence}} and {{#SentenceFront}}…{{/SentenceFront}} are supported. {{Meaning}} includes glosses and part of speech. Layout edits affect future exports only; existing cards keep their note type.",
 ];
 
 /** The AnkiDroid permission the database reads and writes live behind. */
@@ -298,12 +336,14 @@ export function AnkiSettingsScreen({
           ...draft,
           modelId,
           modelFields: fields,
-          fieldSources: fields.map((name) => {
+          fieldSources: fields.map((name, index) => {
             const previousSource = previousByName.get(name);
             if (previousSource != null) return previousSource;
             const matched = (Object.keys(ANKI_FIELD_LABELS) as AnkiField[]).find(
               (field) =>
-                field !== "EMPTY" && field.toLowerCase() === name.toLowerCase()
+                field !== "EMPTY" &&
+                (index > 0 || field !== "IMAGE") &&
+                field.toLowerCase() === name.toLowerCase()
             );
             return matched ?? "EMPTY";
           }),
@@ -475,6 +515,36 @@ export function AnkiSettingsScreen({
           </View>
         </SettingsGroup>
 
+        <View accessibilityRole="radiogroup" accessibilityLabel="Default card style">
+          <SettingsGroup title="Default card style" style={{marginTop: spacing.l}}>
+            {CARD_STYLE_OPTIONS.map((option) => (
+              <RadioOptionRow
+                key={option.value}
+                title={option.title}
+                summary={option.summary}
+                selected={draft.cardStyle === option.value}
+                disabled={saving}
+                onPress={() => setDraft({...draft, cardStyle: option.value})}
+              />
+            ))}
+          </SettingsGroup>
+        </View>
+
+        <View accessibilityRole="radiogroup" accessibilityLabel="Default card image">
+          <SettingsGroup title="Default card image" style={{marginTop: spacing.l}}>
+            {IMAGE_MODE_OPTIONS.map((option) => (
+              <RadioOptionRow
+                key={option.value}
+                title={option.title}
+                summary={option.summary}
+                selected={draft.imageMode === option.value}
+                disabled={saving}
+                onPress={() => setDraft({...draft, imageMode: option.value})}
+              />
+            ))}
+          </SettingsGroup>
+        </View>
+
         <SettingsGroup title="Card layout" style={{marginTop: spacing.l}}>
           <View style={{paddingVertical: spacing.m}}>
             <PressableScale
@@ -518,10 +588,12 @@ export function AnkiSettingsScreen({
                               (draft.fieldSources[index] ?? "EMPTY") as AnkiField
                             ]
                           }
-                          options={(Object.keys(ANKI_FIELD_LABELS) as AnkiField[]).map((field) => ({
-                            id: field,
-                            name: ANKI_FIELD_LABELS[field],
-                          }))}
+                          options={(Object.keys(ANKI_FIELD_LABELS) as AnkiField[])
+                            .filter((field) => index > 0 || field !== "IMAGE")
+                            .map((field) => ({
+                              id: field,
+                              name: ANKI_FIELD_LABELS[field],
+                            }))}
                           enabled={!loadingFields}
                           onSelect={(selected) => {
                             const mapping = draft.modelFields.map((_, position) =>
@@ -558,10 +630,9 @@ export function AnkiSettingsScreen({
                         onPress={() =>
                           setDraft({
                             ...draft,
-                            front: "{{Expression}}",
-                            back: "{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}",
-                            css:
-                              ".card { font-family: sans-serif; font-size: 24px; text-align: center; }\nsmall { font-size: 16px; }",
+                            front: DEFAULT_FRONT,
+                            back: DEFAULT_BACK,
+                            css: DEFAULT_CSS,
                           })
                         }
                       />
@@ -778,8 +849,69 @@ function DiscardDialog({
       }
     >
       <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>
-        Your deck visibility, export destination, tags, field mapping and template edits are not saved yet.
+        Your deck visibility, export destination, tags, card style, image, field mapping and template edits are not saved yet.
       </Text>
     </DialogShell>
+  );
+}
+
+function RadioOptionRow({
+  title,
+  summary,
+  selected,
+  disabled,
+  onPress,
+}: {
+  title: string;
+  summary: string;
+  selected: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const {colors} = useTheme();
+  return (
+    <PressableScale
+      accessibilityRole="radio"
+      accessibilityLabel={`${title}. ${summary}`}
+      accessibilityState={{checked: selected, disabled}}
+      disabled={disabled}
+      onPress={onPress}
+      style={{
+        minHeight: 60,
+        paddingVertical: spacing.m,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: spacing.m,
+      }}
+    >
+      <View style={{flex: 1, minWidth: 0}}>
+        <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
+        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}>
+          {summary}
+        </Text>
+      </View>
+      <View
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 11,
+          borderWidth: 2,
+          borderColor: disabled ? colors.disabled : selected ? colors.accent : colors.iconSecondary,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        {selected && (
+          <View
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: 5,
+              backgroundColor: colors.accent,
+            }}
+          />
+        )}
+      </View>
+    </PressableScale>
   );
 }

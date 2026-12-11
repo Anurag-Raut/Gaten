@@ -207,4 +207,50 @@ class AnkiExporterTest {
         assertEquals(emptyList<String>(), deckNamesOf(listOf(1L), mapOf(1L to "")))
         assertEquals(emptyList<String>(), deckNamesOf(listOf(1L), null))
     }
+
+    @Test
+    fun aLegacyGatenNoteKeepsTheDefaultsUnderANewName() {
+        assertEquals("Gaten v2", managedModelName(defaults, listOf("Basic", "Gaten")))
+        assertEquals("Gaten", managedModelName(defaults, listOf("Basic", "Gaten v2")))
+    }
+
+    @Test
+    fun onlyGatensOwnNoteTypeNamesCountAsLegacy() {
+        assertTrue(isGatenModelName("Gaten"))
+        assertTrue(isGatenModelName("Gaten+"))
+        assertTrue(isGatenModelName("Gaten 0123456789abcdef"))
+        assertFalse(isGatenModelName("Gaten v2"))
+        assertFalse(isGatenModelName("Gaten mining"))
+        assertFalse(isGatenModelName("Basic"))
+    }
+
+    @Test
+    fun theSixFieldNoteOfTheWordMayBeRemoved() {
+        val note = listOf("食べる", "たべる", "to eat", "<b>食べる</b>", "<img src=\"a.jpg\">", "1")
+
+        assertTrue(noteIsOfWord(note, taberu, defaults))
+        assertFalse(noteIsOfWord(note.dropLast(1), taberu, defaults))
+    }
+
+    @Test
+    fun mediaFilenameIsReadFromAnkiDroidsMarkup() {
+        assertEquals("gaten_12.jpg", mediaFilename("<img src=\"gaten_12.jpg\" />"))
+        assertEquals("gaten_12.jpg", mediaFilename("gaten_12.jpg"))
+        assertEquals("gaten_12.jpg", mediaFilename("/gaten_12.jpg"))
+        assertNull(mediaFilename(""))
+        assertNull(mediaFilename("<img src=\"../gaten.jpg\" />"))
+        assertEquals("<img src=\"gaten_12.jpg\">", imageMarkup("gaten_12.jpg"))
+    }
+
+    @Test
+    fun anImageIsOnlyPreparedWhenTheNoteTypeCanHoldIt() {
+        assertTrue(usesImage(defaults))
+        val mapped = defaults.copy(
+            modelId = 5L,
+            modelFields = listOf("Word", "Picture"),
+            fieldSources = listOf(AnkiField.EXPRESSION, AnkiField.EMPTY)
+        )
+        assertFalse(usesImage(mapped))
+        assertTrue(usesImage(mapped.copy(fieldSources = listOf(AnkiField.EXPRESSION, AnkiField.IMAGE))))
+    }
 }

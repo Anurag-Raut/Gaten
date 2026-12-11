@@ -1,0 +1,318 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+const root = path.resolve(__dirname, '..');
+
+function loadTypeScript(relativePath, mockedRequire = () => ({})) {
+  const source = fs.readFileSync(path.join(root, relativePath), 'utf8');
+  const javascript = ts.transpileModule(source, {
+    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020},
+  }).outputText;
+  let timers = [];
+  const module = {exports: {}};
+  new vm.Script(`(function (require, module, exports, setTimeout) { ${javascript}\n})`, {
+    filename: relativePath,
+  }).runInThisContext()(mockedRequire, module, module.exports, (run) => {
+    timers.push(run);
+  });
+  return {exports: module.exports, finishTimers: () => timers.splice(0).forEach((run) => run())};
+}
+
+const validation = loadTypeScript('src/rn/ui/settings/anki-validation.ts').exports;
+
+test('NOTE_FIELDS, ANKI_FIELD_LABELS, and default templates support 6-field sentence cards', () => {
+  assert.deepEqual(validation.NOTE_FIELDS, [
+    'Expression',
+    'Reading',
+    'Meaning',
+    'Sentence',
+    'Image',
+    'SentenceFront',
+  ]);
+  assert.equal(validation.ANKI_FIELD_LABELS.SENTENCE, 'Sentence');
+  assert.equal(validation.ANKI_FIELD_LABELS.IMAGE, 'Image');
+  assert.equal(
+    validation.validationError({
+      deckName: 'Gaten',
+      tags: '',
+      modelId: null,
+      modelFields: [],
+      fieldSources: [],
+      front: validation.DEFAULT_FRONT,
+      back: validation.DEFAULT_BACK,
+      css: validation.DEFAULT_CSS,
+    }),
+    null,
+  );
+});
+
+test('validMapping rejects IMAGE as first field but allows it in later positions', () => {
+  const base = {
+    deckName: 'Gaten',
+    tags: '',
+    modelId: 42,
+    modelFields: ['First', 'Second', 'Third'],
+    front: validation.DEFAULT_FRONT,
+    back: validation.DEFAULT_BACK,
+    css: validation.DEFAULT_CSS,
+  };
+  assert.equal(
+    validation.validationError({
+      ...base,
+      fieldSources: ['IMAGE', 'EXPRESSION', 'MEANING'],
+    }),
+    'MAPPING',
+  );
+  assert.equal(
+    validation.validationError({
+      ...base,
+      fieldSources: ['SENTENCE', 'EXPRESSION', 'IMAGE'],
+    }),
+    null,
+  );
+});
+
+test('draftsEqual detects changes in cardStyle and imageMode', () => {
+  const draft = {
+    deckName: 'Gaten',
+    tags: '',
+    modelId: null,
+    modelFields: [],
+    fieldSources: [],
+    front: validation.DEFAULT_FRONT,
+    back: validation.DEFAULT_BACK,
+    css: validation.DEFAULT_CSS,
+    cardStyle: 'WORD',
+    imageMode: 'NONE',
+  };
+  assert.equal(validation.draftsEqual(draft, {...draft}), true);
+  assert.equal(validation.draftsEqual(draft, {...draft, cardStyle: 'SENTENCE'}), false);
+  assert.equal(validation.draftsEqual(draft, {...draft, imageMode: 'SPOTLIGHT'}), false);
+});
+
+function loadExportStore({
+  cardStyle = 'WORD',
+  imageMode = 'NONE',
+  hasScreenshot = false,
+} = {}) {
+  const calls = {
+    addNote: [],
+    isDuplicate: [],
+    removalPlan: [],
+    removeNotes: [],
+  };
+  const bridge = {
+    status: async () => 'ready',
+    getPreferences: async () => ({
+      deckName: 'Gaten',
+      tags: '',
+      modelId: null,
+      modelFields: [],
+      fieldSources: [],
+      front: '',
+      back: '',
+      css: '',
+      cardStyle,
+      imageMode,
+      validationError: null,
+    }),
+    hasScreenshot: async () => hasScreenshot,
+    isDuplicate: async (card) => {
+      calls.isDuplicate.push(card);
+      return false;
+    },
+    addNote: async (card) => {
+      calls.addNote.push(card);
+      return 'added';
+    },
+    removalPlan: async (card) => {
+      calls.removalPlan.push(card);
+      return {notes: [{noteId: 101, cardCount: 1}], decks: ['Gaten'], keptMatches: 0};
+    },
+    removeNotes: async (card, ids) => {
+      calls.removeNotes.push({card, ids});
+      return null;
+    },
+  };
+  const loaded = loadTypeScript('src/rn/ui/search/useAnkiExport.ts', (name) => {
+    if (name === 'react') return {useSyncExternalStore: () => undefined};
+    if (name === './frequentLookups') return loadTypeScript('src/rn/ui/search/frequentLookups.ts').exports;
+    if (name === '../../native/GatenAnki') return bridge;
+    if (name === '../../native/GatenDict') {
+      return {displayHeadword: (item) => item.headword || item.primary};
+    }
+    if (name === '../../native/GatenHaptics') return {play: async () => {}};
+    throw new Error(`Unexpected import: ${name}`);
+  });
+  return {store: loaded.exports, finishTimers: loaded.finishTimers, calls};
+}
+
+const sampleEntry = {
+  id: 1,
+  primary: '食べる',
+  kana: ['たべる'],
+  glosses: ['to eat'],
+  pos: ['Ichidan verb'],
+};
+
+test('formatSentenceHtml escapes HTML and highlights exact span or surface fallback', () => {
+  const {store} = loadExportStore();
+  assert.equal(store.formatSentenceHtml('   ', '食べる'), '');
+  assert.equal(
+    store.formatSentenceHtml('A&B <食べる> 食べる!', '食べる', 5, 8),
+    'A&amp;B &lt;<b>食べる</b>&gt; 食べる!',
+  );
+  assert.equal(
+    store.formatSentenceHtml('A&B <食べる> 食べる!', '食べる', 10, 13),
+    'A&amp;B &lt;食べる&gt; <b>食べる</b>!',
+  );
+  assert.equal(
+    store.formatSentenceHtml('昨日食べたよ', '食べた'),
+    '昨日<b>食べた</b>よ',
+  );
+  assert.equal(
+    store.formatSentenceHtml('別の<文>', '食べる'),
+    '別の&lt;文&gt;',
+  );
+});
+
+test('resolveEditedHighlight and sentenceHighlightSegments preserve trimmed highlight spans', () => {
+  const {store} = loadExportStore();
+  const initial = '今日、食べるし明日も食べる。';
+  const edited = '明日も食べる。';
+  const resolved = store.resolveEditedHighlight(edited, initial, '食べる', 10, 13);
+  assert.deepEqual(resolved, {start: 3, end: 6, surface: '食べる'});
+  assert.deepEqual(
+    store.sentenceHighlightSegments(edited, resolved.surface, resolved.start, resolved.end),
+    [
+      {text: '明日も', bold: false},
+      {text: '食べる', bold: true},
+      {text: '。', bold: false},
+    ],
+  );
+});
+
+test('addToAnki applies saved sentence/image defaults and forces imageMode to none without screenshot', async () => {
+  const withShot = loadExportStore({
+    cardStyle: 'SENTENCE',
+    imageMode: 'SPOTLIGHT',
+    hasScreenshot: true,
+  });
+  const boxes = [{left: 10, top: 20, right: 200, bottom: 80}];
+  await withShot.store.addToAnki(sampleEntry, {
+    sentence: '毎日食べる',
+    surface: '食べる',
+    start: 2,
+    end: 5,
+    sentenceBoxes: boxes,
+  });
+  assert.equal(withShot.calls.addNote.length, 1);
+  assert.equal(withShot.calls.addNote[0].sentence, '毎日<b>食べる</b>');
+  assert.equal(withShot.calls.addNote[0].sentenceFront, true);
+  assert.equal(withShot.calls.addNote[0].imageMode, 'spotlight');
+  assert.deepEqual(withShot.calls.addNote[0].sentenceBoxes, boxes);
+
+  const withoutShot = loadExportStore({
+    cardStyle: 'SENTENCE',
+    imageMode: 'SPOTLIGHT',
+    hasScreenshot: false,
+  });
+  await withoutShot.store.addToAnki(sampleEntry, {sentence: '   '});
+  assert.equal(withoutShot.calls.addNote[0].sentence, '');
+  assert.equal(withoutShot.calls.addNote[0].sentenceFront, false);
+  assert.equal(withoutShot.calls.addNote[0].imageMode, 'none');
+});
+
+test('addToAnki supports uri image override and passes sentence to duplicate/removal bridges', async () => {
+  const {store, finishTimers, calls} = loadExportStore({cardStyle: 'WORD', imageMode: 'NONE'});
+  const context = {
+    sentence: 'りんごを食べた',
+    surface: '食べた',
+    start: 4,
+    end: 7,
+    cardStyle: 'SENTENCE',
+    imageMode: 'uri',
+    imageUri: 'content://media/external/images/1',
+  };
+  await store.prepareExport(sampleEntry, context);
+  assert.equal(calls.isDuplicate[0].sentence, 'りんごを<b>食べた</b>');
+
+  await store.addToAnki(sampleEntry, context);
+  assert.equal(calls.addNote[0].imageMode, 'uri');
+  assert.equal(calls.addNote[0].imageUri, 'content://media/external/images/1');
+  assert.equal(calls.addNote[0].sentenceFront, true);
+
+  finishTimers();
+  await store.requestRemoval(sampleEntry, context);
+  assert.equal(calls.removalPlan[0].sentence, 'りんごを<b>食べた</b>');
+  await store.confirmRemoval(sampleEntry, context);
+  assert.equal(calls.removeNotes[0].card.sentence, 'りんごを<b>食べた</b>');
+});
+
+test('answerFieldsFor handles 6-field Gaten cards cleanly', () => {
+  const local = (file) => loadTypeScript(`src/rn/ui/review/${file}.ts`, () => ({})).exports;
+  const {answerFieldsFor} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
+    if (
+      name === './wanikani-romaji' ||
+      name === './wanikani-lesson-steps' ||
+      name === './review-session' ||
+      name === './meaning-match'
+    ) {
+      return loadTypeScript(`src/rn/ui/review/${name.slice(2)}.ts`, (inner) => local(inner.slice(2))).exports;
+    }
+    if (name === '../../native/GatenAnki') return {};
+    if (name === '../anki/useAnkiDecks') return {loadAnkiDecks: async () => {}, getAnkiDecks: () => ({})};
+    if (name === '../support/support-moments') return {noteSupportMoment: () => {}};
+    if (name === '../../native/GatenWaniKani') return {};
+    if (name === '../analytics/useWaniKaniStats') return {};
+    if (name === '../wanikani/useLookupProgressSync') return {};
+    throw new Error(`Unexpected import: ${name}`);
+  }).exports;
+
+  const sixFieldNames = ['Expression', 'Reading', 'Meaning', 'Sentence', 'Image', 'SentenceFront'];
+  const baseCard = {
+    noteId: 1,
+    modelId: 99,
+    ord: 0,
+    deckName: 'Gaten',
+    question: '',
+    answer: '',
+    css: '',
+    fieldNames: sixFieldNames,
+    typedAnswer: false,
+  };
+
+  assert.deepEqual(
+    answerFieldsFor({...baseCard, fields: ['食べる', 'たべる', 'to eat<br><small>v1</small>', '', '', '']}, null),
+    {expression: '食べる', reading: 'たべる', meaning: 'to eat<br><small>v1</small>'},
+  );
+  assert.equal(
+    answerFieldsFor(
+      {...baseCard, fields: ['食べる', 'たべる', 'to eat', '毎日<b>食べる</b>', '', '1']},
+      null,
+    ),
+    null,
+  );
+  assert.equal(
+    answerFieldsFor(
+      {...baseCard, fields: ['食べる', 'たべる', 'to eat', '', '<img src="gaten.jpg">', '']},
+      null,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    answerFieldsFor(
+      {
+        ...baseCard,
+        fieldNames: ['Expression', 'Reading', 'Meaning'],
+        fields: ['猫', 'ねこ', 'cat'],
+      },
+      null,
+    ),
+    {expression: '猫', reading: 'ねこ', meaning: 'cat'},
+  );
+});

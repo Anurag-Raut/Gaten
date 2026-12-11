@@ -670,6 +670,22 @@ function AnkiSession({
   // The same choice the reference pages read: a kanji tapped during review opens whichever
   // reference the reader selected, with no account needed for Remembering the Kanji.
   const kanjiReference = useKanjiReferenceSource();
+  const [cachedMediaToken, setCachedMediaToken] = useState<number | null>(null);
+  useEffect(() => {
+    if (session.mediaFiles.length === 0) return;
+    let cancelled = false;
+    void Anki.hasAllCachedMedia(session.mediaFiles)
+      .then((cached) => {
+        if (!cancelled) setCachedMediaToken(cached ? session.token : null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.token, session.mediaFiles]);
+  const drawsOwnMedia = !(session.revealed && card.answerFields != null);
+  const showMediaNote =
+    session.mediaFiles.length > 0 && !(drawsOwnMedia && cachedMediaToken === session.token);
   // The note's own sentence is the example source: it is already on the device, so the answer never
   // waits on a network and stays readable with no connection at all.
   // The corpus is the example source; the note's own sentence is the fallback for a word the
@@ -919,7 +935,7 @@ function AnkiSession({
         )}
         {/* A card this app cannot draw — one whose content is media — is complete in AnkiDroid, so
             the way there is offered exactly when there is something Gaten is not showing. */}
-        {session.mediaFiles.length > 0 && (
+        {showMediaNote && (
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Open in Anki"
