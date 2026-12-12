@@ -245,7 +245,6 @@ class GatenAccessibilityService : AccessibilityService() {
             captionController = CaptionWindowController(
                 service = this,
                 windowManager = windowManager,
-                mediaPauser = mediaPauser,
                 onOpenSettings = { openCaptionSettings() }
             ).also { it.start() }
         }

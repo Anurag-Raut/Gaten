@@ -55,7 +55,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,10 +71,12 @@ import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.CaptionStyleConfig
 import com.gaten.app.captions.CaptionUiState
 import com.gaten.app.ui.theme.Typography
+import kotlin.math.ceil
 
 internal const val CaptionLineHeightFactor = 1.38f
 internal const val CaptionVerticalPaddingDp = 8
-internal const val CaptionHorizontalPaddingDp = 14
+// Clears the 18dp edge-handle strip so the accent resize bars never crowd the text.
+internal const val CaptionHorizontalPaddingDp = 26
 internal const val CaptionMaxHeightDp = 480
 
 private const val InterimAlpha = 0.68f
@@ -101,11 +107,11 @@ internal fun CaptionBoxContent(
     onGestureStart: (CaptionGesture) -> Unit,
     onGestureMove: () -> Unit,
     onGestureEnd: () -> Unit,
-    onTapWord: (String, Int) -> Unit
+    onTapWord: (String, Int) -> Unit,
+    onTextBounds: (android.graphics.Rect?) -> Unit = {}
 ) {
     FixedFontScale {
         val locked = style.boxLocked
-        val paused = uiState.sessionState == CaptionSessionState.PAUSED
         val shape = RoundedCornerShape(12.dp)
         val accent = MaterialTheme.colorScheme.primary
         val boxBackground = Color(style.boxColor).copy(alpha = style.boxOpacity)
@@ -137,9 +143,12 @@ internal fun CaptionBoxContent(
             CaptionLines(
                 uiState = uiState,
                 style = style,
-                tapEnabled = !locked || paused,
-                scrollEnabled = !locked || paused,
+                // Locking only stops moving and resizing: words stay tappable, and scrolling back
+                // through the transcript still works while paused.
+                tapEnabled = true,
+                scrollEnabled = true,
                 onTapWord = onTapWord,
+                onTextBounds = onTextBounds,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
@@ -183,6 +192,7 @@ private fun CaptionLines(
     tapEnabled: Boolean,
     scrollEnabled: Boolean,
     onTapWord: (String, Int) -> Unit,
+    onTextBounds: (android.graphics.Rect?) -> Unit,
     modifier: Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -193,37 +203,46 @@ private fun CaptionLines(
         }
     }
     val paused = uiState.sessionState == CaptionSessionState.PAUSED
+    val finals = uiState.lines
+    val interim = uiState.interimText
+    val transcript = remember(finals, interim) {
+        buildCaptionTranscript(finals.map { it.text }, interim)
+    }
+    val currentOnTextBounds by rememberUpdatedState(onTextBounds)
     Column(
         modifier = modifier.verticalScroll(scrollState, enabled = scrollEnabled && paused),
         verticalArrangement = Arrangement.Bottom
     ) {
-        val empty = uiState.lines.isEmpty() && uiState.interimText.isBlank()
-        if (empty) {
+        if (transcript.text.isEmpty()) {
+            LaunchedEffect(Unit) { currentOnTextBounds(null) }
             val status = when (uiState.sessionState) {
                 CaptionSessionState.STARTING -> "Starting captions…"
                 CaptionSessionState.PAUSED -> "Captions paused"
                 CaptionSessionState.ERROR -> uiState.errorMessage ?: "Captions stopped"
                 else -> "Listening…"
             }
-            CaptionText(text = status, style = style, alphaFactor = StatusAlpha, tapEnabled = false, onTap = {})
-        }
-        uiState.lines.forEach { line ->
             CaptionText(
-                text = line.text,
+                text = status,
+                interimStart = status.length,
+                style = style,
+                alphaFactor = StatusAlpha,
+                tapEnabled = false,
+                onTap = {},
+                onBounds = {}
+            )
+        } else {
+            // One paragraph: finals run on into the interim text, which keeps its lower alpha, so
+            // a revised partial result grows the transcript instead of replacing a separate block.
+            CaptionText(
+                text = transcript.text,
+                interimStart = transcript.interimStart,
                 style = style,
                 alphaFactor = 1f,
                 tapEnabled = tapEnabled,
-                onTap = { offset -> onTapWord(line.text, offset) }
-            )
-        }
-        if (uiState.interimText.isNotBlank()) {
-            val interim = uiState.interimText
-            CaptionText(
-                text = interim,
-                style = style,
-                alphaFactor = InterimAlpha,
-                tapEnabled = tapEnabled,
-                onTap = { offset -> onTapWord(interim, offset) }
+                onTap = { offset ->
+                    transcript.segmentAt(offset)?.let { (segment, local) -> onTapWord(segment, local) }
+                },
+                onBounds = { currentOnTextBounds(it) }
             )
         }
     }
@@ -232,14 +251,17 @@ private fun CaptionLines(
 @Composable
 private fun CaptionText(
     text: String,
+    interimStart: Int,
     style: CaptionStyleConfig,
     alphaFactor: Float,
     tapEnabled: Boolean,
-    onTap: (Int) -> Unit
+    onTap: (Int) -> Unit,
+    onBounds: (android.graphics.Rect?) -> Unit
 ) {
     val opacity = style.textOpacity * alphaFactor
-    val shadow = if (style.textShadow) {
-        Shadow(color = Color.Black.copy(alpha = 0.85f * opacity), offset = Offset(0f, 2f), blurRadius = 6f)
+    val interimOpacity = opacity * InterimAlpha
+    fun shadowFor(alpha: Float): Shadow? = if (style.textShadow) {
+        Shadow(color = Color.Black.copy(alpha = 0.85f * alpha), offset = Offset(0f, 2f), blurRadius = 6f)
     } else {
         null
     }
@@ -250,39 +272,92 @@ private fun CaptionText(
         fontSize = style.fontSizeSp.sp,
         lineHeight = captionLineHeightSp(style.fontSizeSp).sp
     )
+    val textColor = Color(style.textColor)
+    val hasInterim = interimStart in 0 until text.length
+    val fillText = remember(text, interimStart, textColor, interimOpacity, outlined, style.textShadow) {
+        buildAnnotatedString {
+            append(text)
+            if (hasInterim) {
+                addStyle(
+                    SpanStyle(
+                        color = textColor.copy(alpha = interimOpacity),
+                        shadow = if (outlined) null else shadowFor(interimOpacity)
+                    ),
+                    interimStart,
+                    text.length
+                )
+            }
+        }
+    }
     val fill = base.copy(
-        color = Color(style.textColor).copy(alpha = opacity),
-        shadow = if (outlined) null else shadow
+        color = textColor.copy(alpha = opacity),
+        shadow = if (outlined) null else shadowFor(opacity)
     )
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnBounds by rememberUpdatedState(onBounds)
     Box(modifier = Modifier.fillMaxWidth()) {
         if (outlined) {
             val strokeWidth = if (style.textOutline == CaptionOutline.THICK) 8f else 4f
+            val outlineText = remember(text, interimStart, interimOpacity, style.textShadow) {
+                buildAnnotatedString {
+                    append(text)
+                    if (hasInterim) {
+                        addStyle(
+                            SpanStyle(
+                                color = Color.Black.copy(alpha = interimOpacity),
+                                shadow = shadowFor(interimOpacity)
+                            ),
+                            interimStart,
+                            text.length
+                        )
+                    }
+                }
+            }
             Text(
-                text = text,
+                text = outlineText,
                 style = base.copy(
                     color = Color.Black.copy(alpha = opacity),
-                    shadow = shadow,
+                    shadow = shadowFor(opacity),
                     drawStyle = Stroke(width = strokeWidth, join = StrokeJoin.Round)
                 )
             )
         }
         Text(
-            text = text,
+            text = fillText,
             style = fill,
             onTextLayout = { layout = it },
-            modifier = if (tapEnabled) {
-                Modifier.pointerInput(text) {
-                    detectTapGestures { position ->
-                        val result = layout ?: return@detectTapGestures
-                        val offset = result.getOffsetForPosition(position)
-                        currentOnTap(offset.coerceIn(0, (text.length - 1).coerceAtLeast(0)))
-                    }
+            modifier = Modifier
+                .onGloballyPositioned { coordinates ->
+                    // Clipped to the scroll viewport, in the box window's own pixels: the locked
+                    // box takes touches only here (see CaptionWindowController.applyBoxTouchRegion).
+                    val bounds = coordinates.boundsInWindow()
+                    currentOnBounds(
+                        if (bounds.isEmpty) {
+                            null
+                        } else {
+                            android.graphics.Rect(
+                                bounds.left.toInt(),
+                                bounds.top.toInt(),
+                                ceil(bounds.right).toInt(),
+                                ceil(bounds.bottom).toInt()
+                            )
+                        }
+                    )
                 }
-            } else {
-                Modifier
-            }
+                .then(
+                    if (tapEnabled) {
+                        Modifier.pointerInput(text) {
+                            detectTapGestures { position ->
+                                val result = layout ?: return@detectTapGestures
+                                val offset = result.getOffsetForPosition(position)
+                                currentOnTap(offset.coerceIn(0, (text.length - 1).coerceAtLeast(0)))
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         )
     }
 }
