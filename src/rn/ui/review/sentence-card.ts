@@ -42,6 +42,28 @@ export function headwordPieces(text: string): Array<{text: string; kanji: boolea
   return Array.from(text, (ch) => ({text: ch, kanji: HAN_CODE_POINT.test(ch)}));
 }
 
+export function headwordRuns(text: string): Array<Array<{text: string; kanji: boolean}>> {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const runs: Array<{text: string; kanji: boolean}> = [];
+      for (const ch of line) {
+        if (HAN_CODE_POINT.test(ch)) {
+          runs.push({text: ch, kanji: true});
+        } else {
+          const prev = runs[runs.length - 1];
+          if (prev != null && !prev.kanji) {
+            prev.text += ch;
+          } else {
+            runs.push({text: ch, kanji: false});
+          }
+        }
+      }
+      return runs;
+    });
+}
+
 export function isRubyNode(node: SentenceNode): node is SentenceRuby {
   return "reading" in node;
 }

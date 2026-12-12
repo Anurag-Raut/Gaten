@@ -30,7 +30,7 @@
  * Gaten's own sentence cards are the exception: they are drawn from the note's fields, because
  * AnkiDroid's answer-only HTML leaves out the question side, which is where the sentence lives.
  */
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import React, {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from "react";
 import {
   Animated,
   BackHandler,
@@ -87,7 +87,7 @@ import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
 import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
 import {
-  headwordPieces,
+  headwordRuns,
   isRubyNode,
   layoutSentenceLines,
   layoutSentenceLinesWithFurigana,
@@ -1244,12 +1244,11 @@ function SentenceCardView({
     if (kanjiInteractive && piece.kanji) {
       const isSelected = selectedKanji === piece.text;
       return (
-        <Pressable
+        <KanjiButton
           key={pieceKey}
-          accessibilityRole="button"
-          accessibilityLabel={`${piece.text}, open kanji details`}
-          accessibilityState={{selected: isSelected}}
-          onPress={() => onKanji(piece.text)}
+          character={piece.text}
+          selected={isSelected}
+          onPress={onKanji}
         >
           <Text
             numberOfLines={1}
@@ -1269,7 +1268,7 @@ function SentenceCardView({
           >
             {piece.text}
           </Text>
-        </Pressable>
+        </KanjiButton>
       );
     }
     return (
@@ -1504,6 +1503,30 @@ function ExampleSentences({
   );
 }
 
+/** One kanji as its own TalkBack button; the sentence and the headword share it so they read alike. */
+function KanjiButton({
+  character,
+  selected,
+  onPress,
+  children,
+}: {
+  character: string;
+  selected: boolean;
+  onPress: (character: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${character}, open kanji details`}
+      accessibilityState={{selected}}
+      onPress={() => onPress(character)}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
 function StructuredAnkiAnswer({
   theme,
   fields,
@@ -1525,53 +1548,93 @@ function StructuredAnkiAnswer({
   const reading = displayAnkiField(fields.reading);
   // A kana word's reading is the word itself, which is not said twice.
   const showReading = reading !== "" && reading !== expression;
+  const headwordLines = useMemo(() => headwordRuns(expression), [expression]);
+  const hasKanji = headwordLines.some((line) => line.some((run) => run.kanji));
+  const interactiveHeadword = kanjiInteractive && hasKanji;
   return (
     <View>
-      <View
-        accessible={!kanjiInteractive}
-        accessibilityLabel={showReading ? `${expression}, ${reading}` : expression}
-      >
-        <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
-          {kanjiInteractive
-            ? // Each kanji is tappable like a sentence's: the same toggle opens the same details.
-              headwordPieces(expression).map((piece, index) =>
-                piece.kanji ? (
-                  <Text
-                    key={index}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${piece.text}, open kanji details`}
-                    accessibilityState={{selected: selectedKanji === piece.text}}
-                    onPress={() => onKanji(piece.text)}
-                    style={
-                      selectedKanji === piece.text
-                        ? {
-                            backgroundColor: colors.primaryContainer,
-                            color: colors.onPrimaryContainer,
-                          }
-                        : null
-                    }
+      {interactiveHeadword ? (
+        <View>
+          {headwordLines.map((line, lineIndex) => (
+            <View
+              key={lineIndex}
+              style={[
+                styles.answerHeadwordRow,
+                line.length === 0 ? {minHeight: typeScale.displayMedium.lineHeight} : null,
+              ]}
+            >
+              {line.map((run, runIndex) =>
+                run.kanji ? (
+                  <KanjiButton
+                    key={runIndex}
+                    character={run.text}
+                    selected={selectedKanji === run.text}
+                    onPress={onKanji}
                   >
-                    {piece.text}
-                  </Text>
+                    <Text
+                      style={[
+                        typeScale.displayMedium,
+                        {color: colors.onSurface},
+                        selectedKanji === run.text
+                          ? {
+                              backgroundColor: colors.primaryContainer,
+                              color: colors.onPrimaryContainer,
+                            }
+                          : null,
+                      ]}
+                    >
+                      {run.text}
+                    </Text>
+                  </KanjiButton>
                 ) : (
-                  piece.text
+                  <Text
+                    key={runIndex}
+                    importantForAccessibility={showReading ? "no" : "auto"}
+                    accessibilityElementsHidden={showReading}
+                    style={[typeScale.displayMedium, {color: colors.onSurface}]}
+                  >
+                    {run.text}
+                  </Text>
                 )
-              )
-            : expression}
-        </Text>
-        {showReading && (
-          <Text
-            style={[
-              typeScale.readingLine,
-              styles.answerHeadword,
-              styles.answerReading,
-              {color: colors.onSurfaceVariant},
-            ]}
-          >
-            {reading}
+              )}
+            </View>
+          ))}
+          {showReading && (
+            <Text
+              accessibilityLabel={`${expression}, ${reading}`}
+              style={[
+                typeScale.readingLine,
+                styles.answerHeadword,
+                styles.answerReading,
+                {color: colors.onSurfaceVariant},
+              ]}
+            >
+              {reading}
+            </Text>
+          )}
+        </View>
+      ) : (
+        <View
+          accessible
+          accessibilityLabel={showReading ? `${expression}, ${reading}` : expression}
+        >
+          <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
+            {expression}
           </Text>
-        )}
-      </View>
+          {showReading && (
+            <Text
+              style={[
+                typeScale.readingLine,
+                styles.answerHeadword,
+                styles.answerReading,
+                {color: colors.onSurfaceVariant},
+              ]}
+            >
+              {reading}
+            </Text>
+          )}
+        </View>
+      )}
       {/* The card holds a dictionary word, so its meanings are the word page's own section. */}
       {senseLines(senses).length > 0 && (
         <View style={styles.answerMeanings}>
@@ -1791,6 +1854,12 @@ const styles = StyleSheet.create({
   // The answer's headword block mirrors the question side, which centres the front word: the
   // expression and its reading are centred together, and the meaning below stays left-aligned.
   answerHeadword: {textAlign: "center"},
+  answerHeadwordRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    alignItems: "center",
+  },
   answerReading: {marginTop: spacing.s},
   answerMeanings: {marginTop: spacing.l},
   sentenceLines: {width: "100%"},

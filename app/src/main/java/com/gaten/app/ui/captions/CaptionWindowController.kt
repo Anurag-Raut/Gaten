@@ -244,9 +244,8 @@ class CaptionWindowController(
 
         val currentBox = boxWindow
         if (currentBox == null) {
-            val created = attachBoxWindow(boxRect, style.boxLocked)
-            if (created == null) return
-            boxWindow = created
+            // A failed attach throws; syncWindows turns that into the overlay failure path.
+            boxWindow = attachBoxWindow(boxRect, style.boxLocked)
         } else {
             val baseFlags = baseWindowFlags()
             val nextFlags = if (style.boxLocked) {
@@ -283,7 +282,7 @@ class CaptionWindowController(
         }
     }
 
-    private fun attachBoxWindow(boxRect: Rect, locked: Boolean): AttachedWindow? {
+    private fun attachBoxWindow(boxRect: Rect, locked: Boolean): AttachedWindow {
         val host = CaptionOverlayHost()
         val root = CaptionTouchRoot(service)
         root.setViewTreeLifecycleOwner(host)
@@ -338,13 +337,13 @@ class CaptionWindowController(
         } catch (e: Exception) {
             Log.w(TAG, "Could not add caption box window", e)
             host.onDestroy()
-            return null
+            throw e
         }
         host.onResume()
         return AttachedWindow(root, params, host)
     }
 
-    private fun attachHandleWindow(boxRect: Rect, usable: Rect): AttachedWindow? {
+    private fun attachHandleWindow(boxRect: Rect, usable: Rect): AttachedWindow {
         val host = CaptionOverlayHost()
         val root = FrameLayout(service)
         root.setViewTreeLifecycleOwner(host)
@@ -414,7 +413,7 @@ class CaptionWindowController(
         } catch (e: Exception) {
             Log.w(TAG, "Could not add caption handle window", e)
             host.onDestroy()
-            return null
+            throw e
         }
         host.onResume()
         return AttachedWindow(root, params, host)
@@ -750,6 +749,7 @@ private class CaptionOverlayHost :
 
     fun onCreate() {
         savedState.performRestore(null)
+        registry.currentState = Lifecycle.State.CREATED
     }
 
     fun onResume() {
@@ -757,7 +757,9 @@ private class CaptionOverlayHost :
     }
 
     fun onDestroy() {
-        registry.currentState = Lifecycle.State.DESTROYED
+        if (registry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
         store.clear()
     }
 }

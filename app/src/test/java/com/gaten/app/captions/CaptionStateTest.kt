@@ -25,6 +25,22 @@ class CaptionStateTest {
     }
 
     @Test
+    fun failedKeepsLinesButClearsLiveFieldsAndShowsTheMessage() {
+        CaptionBus.appendFinal("こんにちは")
+        CaptionBus.setInterim("途中")
+        CaptionBus.update { it.copy(silenceDetected = true) }
+
+        CaptionBus.update { it.failed(CaptionFailure.OVERLAY_MESSAGE) }
+
+        val state = CaptionBus.state.value
+        assertEquals(CaptionSessionState.ERROR, state.sessionState)
+        assertEquals("", state.interimText)
+        assertFalse(state.silenceDetected)
+        assertEquals(CaptionFailure.OVERLAY_MESSAGE, state.errorMessage)
+        assertEquals(1, state.lines.size)
+    }
+
+    @Test
     fun appendFinalTrimsClearsInterimAndAssignsIncreasingIds() {
         CaptionBus.setInterim("途中の文字")
         assertEquals("途中の文字", CaptionBus.state.value.interimText)

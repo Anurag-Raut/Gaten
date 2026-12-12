@@ -7,8 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.speech.ModelDownloadListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
@@ -40,6 +43,7 @@ import com.gaten.app.captions.SpeechModel
 import com.gaten.app.captions.SpeechPack
 import com.gaten.app.captions.SpeechPackState
 import com.gaten.app.captions.SpeechPreference
+import com.gaten.app.captions.SpeechRecognizerPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -278,18 +282,15 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                     false
                 } else {
-                    downloadRecognizer?.destroy()
+                    releaseDownloadRecognizer()
                     val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                     downloadRecognizer = recognizer
-                    recognizer.triggerModelDownload(
-                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
-                    )
+                    triggerDownload(context, recognizer)
                     true
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "triggerModelDownload failed", e)
+                releaseDownloadRecognizer()
                 false
             }
             if (prompted) {
@@ -310,6 +311,42 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    private fun triggerDownload(context: Context, recognizer: SpeechRecognizer) {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            recognizer.triggerModelDownload(
+                intent,
+                context.mainExecutor,
+                object : ModelDownloadListener {
+                    override fun onProgress(completedPercent: Int) {}
+
+                    override fun onSuccess() = releaseDownloadRecognizer(recognizer)
+
+                    override fun onScheduled() = releaseDownloadRecognizer(recognizer)
+
+                    override fun onError(error: Int) = releaseDownloadRecognizer(recognizer)
+                }
+            )
+        } else {
+            recognizer.triggerModelDownload(intent)
+            // API 33 has no completion callback; the system prompt owns the download from here.
+            Handler(Looper.getMainLooper()).postDelayed(
+                { releaseDownloadRecognizer(recognizer) },
+                DOWNLOAD_RECOGNIZER_TTL_MS
+            )
+        }
+    }
+
+    /** Destroys the download recognizer; with [only] set, just when it is still that instance. */
+    private fun releaseDownloadRecognizer(only: SpeechRecognizer? = null) {
+        val current = downloadRecognizer
+        if (only != null && current !== only) return
+        downloadRecognizer = null
+        if (current != null) runCatching { current.destroy() }
+    }
+
     @ReactMethod
     fun addListener(eventName: String) {}
 
@@ -318,8 +355,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
 
     override fun invalidate() {
         UiThreadUtil.runOnUiThread {
-            downloadRecognizer?.destroy()
-            downloadRecognizer = null
+            releaseDownloadRecognizer()
         }
         scope.cancel()
         super.invalidate()
@@ -348,6 +384,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                     } else {
                         putNull("errorMessage")
                     }
+                    putBoolean(
+                        "speechPackMissing",
+                        SpeechRecognizerPolicy.isPackMissingMessage(snapshot.errorMessage)
+                    )
                 }
                 emitEvent(EVENT_CAPTION_STATE_CHANGED, payload)
             }
@@ -468,6 +508,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
             } else {
                 putNull("errorMessage")
             }
+            putBoolean(
+                "speechPackMissing",
+                SpeechRecognizerPolicy.isPackMissingMessage(busState.errorMessage)
+            )
             putBoolean("speechPackInstalled", installed)
             putBoolean("speechPackDownloading", isDownloading)
             putDouble("speechPackDownloadBytes", packState.bytesDownloaded.toDouble())
@@ -616,6 +660,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
 
         private const val TAG = "GatenCaptions"
         private const val PROGRESS_INTERVAL_MS = 200L
+        private const val DOWNLOAD_RECOGNIZER_TTL_MS = 15_000L
         private const val EVENT_SPEECH_DOWNLOAD_PROGRESS = "GatenSpeechDownloadProgress"
         private const val EVENT_CAPTION_STATE_CHANGED = "GatenCaptionStateChanged"
 

@@ -35,6 +35,8 @@ export interface CaptionSettingsPayload {
   audioSource: AudioSource;
   silenceDetected: boolean;
   errorMessage: string | null;
+  /** The session stopped because the on-device recognizer lacks the Japanese pack. */
+  speechPackMissing: boolean;
   speechPackInstalled: boolean;
   speechPackDownloading: boolean;
   speechPackDownloadBytes: number;
@@ -58,6 +60,7 @@ export interface CaptionStateChangedEvent {
   audioSource: string;
   silenceDetected: boolean;
   errorMessage: string | null;
+  speechPackMissing: boolean;
 }
 
 interface GatenCaptionsNative {
@@ -76,9 +79,6 @@ interface GatenCaptionsNative {
 
 /** "prompted": Android's own download prompt was requested. "settings": its speech settings opened. */
 export type JapaneseSpeechDownloadResult = "prompted" | "settings";
-
-/** Error shown when the on-device recognizer lacks the Japanese pack; keep in sync with `SpeechRecognizerPolicy.MSG_PACK_MISSING`. */
-export const JAPANESE_SPEECH_MISSING_MESSAGE = "Japanese offline speech isn't downloaded";
 
 const nativeCaptions = NativeModules.GatenCaptions as GatenCaptionsNative | undefined;
 
@@ -103,6 +103,7 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettingsPayload = {
   audioSource: "device",
   silenceDetected: false,
   errorMessage: null,
+  speechPackMissing: false,
   speechPackInstalled: false,
   speechPackDownloading: false,
   speechPackDownloadBytes: 0,

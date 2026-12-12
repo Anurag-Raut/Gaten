@@ -124,6 +124,11 @@ class LiveCaptionService : Service() {
                 errorMessage = null
             )
         }
+        val stateAfterStart = CaptionBus.state.value
+        if (stateAfterStart.sessionState == CaptionSessionState.ERROR) {
+            shutdown(CaptionSessionState.ERROR, stateAfterStart.errorMessage)
+            return
+        }
         if (source == CaptionAudioSource.DEVICE_AUDIO) {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val created = try {
@@ -584,21 +589,21 @@ class LiveCaptionService : Service() {
         /** Ends the session and leaves [message] where the Live captions screen shows it. */
         fun stopWithError(context: Context, message: String) {
             if (!running) {
-                CaptionBus.update {
-                    it.copy(
-                        sessionState = CaptionSessionState.ERROR,
-                        interimText = "",
-                        silenceDetected = false,
-                        errorMessage = message
-                    )
-                }
+                publishError(message)
                 return
             }
             val intent = Intent(context, LiveCaptionService::class.java)
                 .setAction(ACTION_STOP)
                 .putExtra(EXTRA_ERROR_MESSAGE, message)
             runCatching { context.startService(intent) }
-                .onFailure { Log.w(TAG, "Could not deliver the stop request", it) }
+                .onFailure {
+                    Log.w(TAG, "Could not deliver the stop request", it)
+                    publishError(message)
+                }
+        }
+
+        private fun publishError(message: String) {
+            CaptionBus.update { it.failed(message) }
         }
 
         fun pause(context: Context) {
