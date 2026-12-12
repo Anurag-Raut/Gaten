@@ -97,7 +97,16 @@ class ReazonSpeechRecognizer(context: Context) : CaptionRecognizer {
 
     private fun submit(task: () -> Unit): Boolean {
         return try {
-            executor.execute(task)
+            executor.execute {
+                try {
+                    task()
+                } catch (t: Throwable) {
+                    // An uncaught throw on this worker thread would take the whole app down; the
+                    // service falls back to standard recognition when told about the error.
+                    Log.e(TAG, "Enhanced recognition task failed", t)
+                    reportError("Enhanced speech recognition stopped unexpectedly")
+                }
+            }
             true
         } catch (_: RejectedExecutionException) {
             false

@@ -56,6 +56,16 @@ class LiveCaptionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            dispatch(intent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Live captions command failed", t)
+            failAndStop(CaptionFailure.startMessage(t, audioSource))
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun dispatch(intent: Intent?) {
         when (intent?.action) {
             ACTION_START_PROJECTION -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
@@ -70,10 +80,12 @@ class LiveCaptionService : Service() {
             ACTION_SWITCH_MICROPHONE -> startSession(CaptionAudioSource.MICROPHONE, 0, null)
             ACTION_PAUSE -> pauseSession()
             ACTION_RESUME -> resumeSession()
-            ACTION_STOP -> shutdown(CaptionSessionState.IDLE, null)
+            ACTION_STOP -> {
+                val reason = intent.getStringExtra(EXTRA_ERROR_MESSAGE)
+                shutdown(if (reason == null) CaptionSessionState.IDLE else CaptionSessionState.ERROR, reason)
+            }
             else -> if (!foregroundStarted) shutdown(CaptionSessionState.IDLE, null)
         }
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -87,15 +99,9 @@ class LiveCaptionService : Service() {
         audioSource = source
         paused = false
         generation++
-        CaptionBus.update {
-            it.copy(
-                sessionState = CaptionSessionState.STARTING,
-                audioSource = source,
-                interimText = "",
-                silenceDetected = false,
-                errorMessage = null
-            )
-        }
+        // Enter the foreground before anything else: startForegroundService() gives the service a
+        // few seconds to do it, and the state update below drives the overlay windows
+        // synchronously on this thread.
         val type = if (source == CaptionAudioSource.DEVICE_AUDIO) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         } else {
@@ -106,8 +112,17 @@ class LiveCaptionService : Service() {
             foregroundStarted = true
         } catch (t: Throwable) {
             Log.e(TAG, "Could not enter the foreground", t)
-            failAndStop("Live captions could not start in the foreground")
+            failAndStop(CaptionFailure.startMessage(t, source))
             return
+        }
+        CaptionBus.update {
+            it.copy(
+                sessionState = CaptionSessionState.STARTING,
+                audioSource = source,
+                interimText = "",
+                silenceDetected = false,
+                errorMessage = null
+            )
         }
         if (source == CaptionAudioSource.DEVICE_AUDIO) {
             val manager = getSystemService(MediaProjectionManager::class.java)
@@ -510,6 +525,7 @@ class LiveCaptionService : Service() {
         private const val ACTION_RESUME = "com.gaten.app.captions.action.RESUME"
         private const val ACTION_STOP = "com.gaten.app.captions.action.STOP"
         private const val EXTRA_RESULT_CODE = "com.gaten.app.captions.extra.RESULT_CODE"
+        private const val EXTRA_ERROR_MESSAGE = "com.gaten.app.captions.extra.ERROR_MESSAGE"
         private const val EXTRA_RESULT_DATA = "com.gaten.app.captions.extra.RESULT_DATA"
 
         private const val REQUEST_CONTENT = 1
@@ -563,6 +579,26 @@ class LiveCaptionService : Service() {
                 return
             }
             send(context, ACTION_STOP)
+        }
+
+        /** Ends the session and leaves [message] where the Live captions screen shows it. */
+        fun stopWithError(context: Context, message: String) {
+            if (!running) {
+                CaptionBus.update {
+                    it.copy(
+                        sessionState = CaptionSessionState.ERROR,
+                        interimText = "",
+                        silenceDetected = false,
+                        errorMessage = message
+                    )
+                }
+                return
+            }
+            val intent = Intent(context, LiveCaptionService::class.java)
+                .setAction(ACTION_STOP)
+                .putExtra(EXTRA_ERROR_MESSAGE, message)
+            runCatching { context.startService(intent) }
+                .onFailure { Log.w(TAG, "Could not deliver the stop request", it) }
         }
 
         fun pause(context: Context) {

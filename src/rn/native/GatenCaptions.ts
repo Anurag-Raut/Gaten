@@ -71,7 +71,14 @@ interface GatenCaptionsNative {
   toggleCaptions(): Promise<void>;
   resetCaptionLayout(): Promise<CaptionSettingsPayload>;
   requestAddCaptionTile(): Promise<TileRequestResult>;
+  requestJapaneseSpeechDownload(): Promise<JapaneseSpeechDownloadResult>;
 }
+
+/** "prompted": Android's own download prompt was requested. "settings": its speech settings opened. */
+export type JapaneseSpeechDownloadResult = "prompted" | "settings";
+
+/** Error shown when the on-device recognizer lacks the Japanese pack; keep in sync with `SpeechRecognizerPolicy.MSG_PACK_MISSING`. */
+export const JAPANESE_SPEECH_MISSING_MESSAGE = "Japanese offline speech isn't downloaded";
 
 const nativeCaptions = NativeModules.GatenCaptions as GatenCaptionsNative | undefined;
 
@@ -156,6 +163,9 @@ export const resetCaptionLayout = (): Promise<CaptionSettingsPayload> =>
 
 export const requestAddCaptionTile = (): Promise<TileRequestResult> =>
   nativeCaptions != null ? nativeCaptions.requestAddCaptionTile() : Promise.resolve("unsupported");
+
+export const requestJapaneseSpeechDownload = (): Promise<JapaneseSpeechDownloadResult> =>
+  nativeCaptions != null ? nativeCaptions.requestJapaneseSpeechDownload() : unavailable();
 
 export function onSpeechDownloadProgress(
   listener: (event: SpeechDownloadProgressEvent) => void,

@@ -401,6 +401,12 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
       });
   };
 
+  const handleDownloadJapaneseSpeech = () => {
+    void GatenCaptions.requestJapaneseSpeechDownload().catch(() => {
+      void GatenPlatform.toast("Could not open speech settings.");
+    });
+  };
+
   const activeProgress: DownloadProgressLike | null = isDownloading
     ? (downloadProgress ?? {
         phase: "downloading",
@@ -467,6 +473,14 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               >
                 {statusLine}
               </Text>
+              {hasError && settings.errorMessage === GatenCaptions.JAPANESE_SPEECH_MISSING_MESSAGE && (
+                <Button
+                  variant="text"
+                  label="Download"
+                  onPress={handleDownloadJapaneseSpeech}
+                  style={{marginEnd: -spacing.m}}
+                />
+              )}
             </View>
           )}
         </View>

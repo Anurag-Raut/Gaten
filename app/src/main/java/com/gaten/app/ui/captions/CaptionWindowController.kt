@@ -35,6 +35,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.gaten.app.captions.CaptionBoxLayout
 import com.gaten.app.captions.CaptionBus
+import com.gaten.app.captions.CaptionFailure
 import com.gaten.app.captions.CaptionPreferences
 import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.CaptionStyleConfig
@@ -79,6 +80,8 @@ class CaptionWindowController(
     private var destroyed = false
     private var observeJob: Job? = null
     private var temporarilyHidden = false
+    private var overlayFailed = false
+    private var lastSessionState = CaptionSessionState.IDLE
     private var hideFinishRunnable: Runnable? = null
 
     private var boxWindow: AttachedWindow? = null
@@ -196,8 +199,31 @@ class CaptionWindowController(
         accentHolder.value = ThemePreferences.accent(service)
     }
 
+    // The overlay runs inside the caption state collector, which the service drives synchronously
+    // from its own start command. A failure here must not take the app down: drop the windows,
+    // tell the user, and stop the session that has nothing to show.
     private fun syncWindows(ui: CaptionUiState, style: CaptionStyleConfig) {
         if (destroyed) return
+        val previousState = lastSessionState
+        lastSessionState = ui.sessionState
+        if (overlayFailed) {
+            val restarted = ui.sessionState == CaptionSessionState.STARTING &&
+                previousState != CaptionSessionState.STARTING
+            if (ui.sessionState == CaptionSessionState.IDLE || restarted) overlayFailed = false else return
+        }
+        try {
+            syncWindowsUnchecked(ui, style)
+        } catch (e: Exception) {
+            Log.e(TAG, "Caption overlay failed", e)
+            overlayFailed = true
+            activeGesture = null
+            liveBoxRect = null
+            runCatching { detachAll() }
+            LiveCaptionService.stopWithError(service, CaptionFailure.OVERLAY_MESSAGE)
+        }
+    }
+
+    private fun syncWindowsUnchecked(ui: CaptionUiState, style: CaptionStyleConfig) {
         if (ui.sessionState == CaptionSessionState.IDLE) {
             activeGesture = null
             liveBoxRect = null
