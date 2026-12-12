@@ -17,6 +17,11 @@ export function deleteModelActionLabel(bytes: number): string {
   return size === "" ? "Delete" : `Delete (${size})`;
 }
 
+export function deleteModelDownloadLabel(bytes: number): string {
+  const size = formatDeleteMegabytes(bytes);
+  return size === "" ? "Delete download" : `Delete download (${size})`;
+}
+
 export function deleteModelConfirmCopy(
   kind: DeletableModelKind,
   bytes: number,

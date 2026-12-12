@@ -379,6 +379,7 @@ export function IconButton({
   accessibilityLabel,
   onPress,
   compact = false,
+  disabled = false,
   color,
   size = 24,
 }: {
@@ -386,6 +387,7 @@ export function IconButton({
   accessibilityLabel: string;
   onPress: () => void;
   compact?: boolean;
+  disabled?: boolean;
   color?: string;
   size?: number;
 }) {
@@ -394,8 +396,10 @@ export function IconButton({
   return (
     <PressableScale
       onPress={onPress}
+      disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{disabled}}
       hitSlop={compact ? 6 : undefined}
       style={{
         width: target,
@@ -403,6 +407,7 @@ export function IconButton({
         borderRadius: target / 2,
         alignItems: "center",
         justifyContent: "center",
+        opacity: disabled ? 0.5 : 1,
       }}
     >
       <Icon name={name} size={size} color={color ?? colors.iconSecondary} />

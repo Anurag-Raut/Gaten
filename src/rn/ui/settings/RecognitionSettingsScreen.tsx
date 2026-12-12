@@ -29,7 +29,7 @@ import type {
   RecognitionSettings,
 } from "../../native/GatenRecognition";
 import {Button, Icon} from "../components";
-import {deleteModelActionLabel} from "../delete-model-confirm";
+import {ModelOptionsMenu} from "../ModelOptionsMenu";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
@@ -40,7 +40,6 @@ import {
   engineReadyLine,
   engineSummary,
 } from "../recognition-copy";
-import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {
@@ -83,6 +82,7 @@ function ModeRow({
   badge,
   selected,
   disabled,
+  trailing,
   onPress,
 }: {
   title: string;
@@ -93,51 +93,56 @@ function ModeRow({
   badge?: string;
   selected: boolean;
   disabled?: boolean;
+  trailing?: React.ReactNode;
   onPress: () => void;
 }) {
   const {colors} = useTheme();
   return (
-    <PressableScale
-      accessibilityRole="radio"
-      accessibilityState={{selected, disabled}}
-      accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
-      accessibilityHint={summary}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.m,
-        minHeight: 60,
-        paddingVertical: spacing.m,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <RowIcon name="text_snippet" />
-      <View style={{flex: 1, minWidth: 0}}>
-        <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
-          <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
-          {badge != null && <RecommendedBadge label={badge} />}
-        </View>
-        <Text
-          accessibilityLiveRegion={summaryLive ? "polite" : undefined}
-          style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
-        >
-          {summary}
-        </Text>
-        {status != null && (
+    <View style={{flexDirection: "row", alignItems: "center"}}>
+      <PressableScale
+        accessibilityRole="radio"
+        accessibilityState={{selected, disabled}}
+        accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
+        accessibilityHint={summary}
+        disabled={disabled}
+        onPress={onPress}
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.m,
+          minHeight: 60,
+          paddingVertical: spacing.m,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        <RowIcon name="text_snippet" />
+        <View style={{flex: 1, minWidth: 0}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
+            <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
+            {badge != null && <RecommendedBadge label={badge} />}
+          </View>
           <Text
-            style={[
-              typeScale.labelMedium,
-              {color: colors.onSurfaceVariant, marginTop: spacing.xs},
-            ]}
+            accessibilityLiveRegion={summaryLive ? "polite" : undefined}
+            style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
           >
-            {status}
+            {summary}
           </Text>
-        )}
-      </View>
-      {selected && <Icon name="check" size={20} color={colors.accent} />}
-    </PressableScale>
+          {status != null && (
+            <Text
+              style={[
+                typeScale.labelMedium,
+                {color: colors.onSurfaceVariant, marginTop: spacing.xs},
+              ]}
+            >
+              {status}
+            </Text>
+          )}
+        </View>
+        {selected && <Icon name="check" size={20} color={colors.accent} />}
+      </PressableScale>
+      {trailing}
+    </View>
   );
 }
 
@@ -186,19 +191,18 @@ function EngineRow({
         badge={engine.recommended ? "Recommended" : undefined}
         selected={selected}
         disabled={disabled}
+        trailing={
+          !engine.bundled && engine.installed && !downloading && onDelete != null ? (
+            <ModelOptionsMenu
+              bytes={engine.downloadBytes}
+              deleting={deleting}
+              disabled={disabled}
+              onDelete={onDelete}
+            />
+          ) : undefined
+        }
         onPress={onPress}
       />
-      {!engine.bundled && engine.installed && !downloading && onDelete != null && (
-        <View style={{alignItems: "flex-start", marginStart: 22, marginTop: -spacing.s, marginBottom: spacing.xs}}>
-          <Button
-            variant="text"
-            label={deleting ? "Deleting" : deleteModelActionLabel(engine.downloadBytes)}
-            disabled={disabled || deleting}
-            leading={deleting ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
-            onPress={onDelete}
-          />
-        </View>
-      )}
       {!engine.installed && progressShown != null && (
         <View style={{marginBottom: spacing.m, marginStart: 22 + spacing.m, gap: spacing.xs}}>
           <DownloadBar progress={progressShown} />

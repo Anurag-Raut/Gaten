@@ -36,6 +36,14 @@ test('formats delete action label with rounded megabytes when size is known', ()
   assert.equal(deleteConfirm.deleteModelActionLabel(-5), 'Delete');
 });
 
+test('formats delete download menu label with rounded megabytes when size is known', () => {
+  assert.equal(deleteConfirm.deleteModelDownloadLabel(162_685_301), 'Delete download (155 MB)');
+  assert.equal(deleteConfirm.deleteModelDownloadLabel(76_833_688), 'Delete download (73 MB)');
+  assert.equal(deleteConfirm.deleteModelDownloadLabel(100_000), 'Delete download (1 MB)');
+  assert.equal(deleteConfirm.deleteModelDownloadLabel(0), 'Delete download');
+  assert.equal(deleteConfirm.deleteModelDownloadLabel(-5), 'Delete download');
+});
+
 test('builds speech and ocr confirmation copy with freed space and redownload note', () => {
   assert.deepEqual(deleteConfirm.deleteModelConfirmCopy('speech', 162_685_301), {
     title: 'Delete Enhanced speech model?',
