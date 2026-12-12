@@ -1,6 +1,6 @@
 import {DeviceEventEmitter, NativeModules} from "react-native";
 
-export type SpeechMode = "standard" | "enhanced";
+export type SpeechMode = "standard" | "enhanced" | "gemini";
 export type CaptionSessionState = "idle" | "starting" | "listening" | "paused" | "error";
 export type TextOutline = "none" | "thin" | "thick";
 export type TileRequestResult = "added" | "already_added" | "declined" | "unsupported";
@@ -41,6 +41,7 @@ export interface CaptionSettingsPayload {
   speechPackTotalBytes: number;
   speechPackApproxBytes: number;
   canDownloadSpeechPack: boolean;
+  hasGeminiKey: boolean;
   accessibilityEnabled: boolean;
   tileAdded: boolean;
   style: CaptionStylePayload;
@@ -66,6 +67,8 @@ interface GatenCaptionsNative {
   setSpeechMode(mode: SpeechMode): Promise<CaptionSettingsPayload>;
   downloadSpeechEngine(engineId: "enhanced"): Promise<CaptionSettingsPayload>;
   deleteSpeechPack(): Promise<CaptionSettingsPayload>;
+  setGeminiApiKey(apiKey: string): Promise<CaptionSettingsPayload>;
+  clearGeminiApiKey(): Promise<CaptionSettingsPayload>;
   startCaptions(): Promise<void>;
   stopCaptions(): Promise<void>;
   toggleCaptions(): Promise<void>;
@@ -106,6 +109,7 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettingsPayload = {
   speechPackTotalBytes: 0,
   speechPackApproxBytes: 155 * 1024 * 1024,
   canDownloadSpeechPack: false,
+  hasGeminiKey: false,
   accessibilityEnabled: false,
   tileAdded: false,
   style: {
@@ -145,6 +149,12 @@ export const downloadSpeechEngine = (engineId: "enhanced"): Promise<CaptionSetti
 
 export const deleteSpeechPack = (): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.deleteSpeechPack() : unavailable();
+
+export const setGeminiApiKey = (apiKey: string): Promise<CaptionSettingsPayload> =>
+  nativeCaptions != null ? nativeCaptions.setGeminiApiKey(apiKey) : unavailable();
+
+export const clearGeminiApiKey = (): Promise<CaptionSettingsPayload> =>
+  nativeCaptions != null ? nativeCaptions.clearGeminiApiKey() : unavailable();
 
 export const startCaptions = (): Promise<void> =>
   nativeCaptions != null ? nativeCaptions.startCaptions() : unavailable();

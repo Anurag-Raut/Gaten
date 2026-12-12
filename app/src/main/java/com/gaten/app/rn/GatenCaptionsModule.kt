@@ -33,6 +33,9 @@ import com.gaten.app.captions.CaptionPreferences
 import com.gaten.app.captions.CaptionProjectionActivity
 import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.CaptionStyleConfig
+import com.gaten.app.captions.GeminiApiKeyStore
+import com.gaten.app.captions.GeminiApiKeyValidator
+import com.gaten.app.captions.GeminiKeyValidationResult
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.captions.SpeechAutoSelect
 import com.gaten.app.captions.SpeechDownloadFailure
@@ -117,12 +120,71 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         }
         scope.launch {
             try {
-                SpeechPreference.setMode(reactApplicationContext, mode)
-                promise.resolve(settings(reactApplicationContext))
+                val context = reactApplicationContext
+                if (mode == SpeechMode.GEMINI && !GeminiApiKeyStore(context).hasKey()) {
+                    promise.reject(CODE_GEMINI_KEY_MISSING, "Add a Gemini API key first.")
+                    return@launch
+                }
+                SpeechPreference.setMode(context, mode)
+                promise.resolve(settings(context))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not save speech recognition mode.", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun setGeminiApiKey(apiKey: String, promise: Promise) {
+        scope.launch {
+            try {
+                val context = reactApplicationContext
+                val trimmed = apiKey.trim()
+                when (val result = GeminiApiKeyValidator.validate(trimmed)) {
+                    is GeminiKeyValidationResult.Invalid -> {
+                        promise.reject(result.code, result.message)
+                        return@launch
+                    }
+                    GeminiKeyValidationResult.Valid -> Unit
+                }
+                if (!GeminiApiKeyStore(context).save(trimmed)) {
+                    promise.reject(CODE_SAVE_FAILED, "Could not save the Gemini API key on this device.")
+                    return@launch
+                }
+                promise.resolve(settings(context))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                promise.reject(CODE_SAVE_FAILED, "Could not save the Gemini API key.")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun clearGeminiApiKey(promise: Promise) {
+        scope.launch {
+            try {
+                val context = reactApplicationContext
+                val busState = CaptionBus.state.value
+                val shouldStop = SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
+                    serviceRunning = LiveCaptionService.isRunning(),
+                    sessionState = busState.sessionState,
+                    activeEngine = busState.activeEngine
+                )
+                GeminiApiKeyStore(context).clear()
+                SpeechPreference.fallbackAfterGeminiKeyRemoval(
+                    context = context,
+                    enhancedInstalled = SpeechModel.isInstalled(context)
+                )
+                if (shouldStop) {
+                    LiveCaptionService.stopAndAwaitRelease(context)
+                }
+                promise.resolve(settings(context))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                promise.reject(CODE_SAVE_FAILED, "Could not remove the Gemini API key.")
             }
         }
     }
@@ -487,14 +549,17 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         val packState = SpeechPack.state.value
         val speechMode = SpeechPreference.mode(context)
         val installed = SpeechModel.isInstalled(context)
+        val hasGeminiKey = GeminiApiKeyStore(context).hasKey()
         val isDownloading = downloading.isNotEmpty() || SpeechPack.isTransferring
         val running = LiveCaptionService.isRunning()
         val activeEngine = if (running) {
             busState.activeEngine
-        } else if (speechMode == SpeechMode.ENHANCED && installed) {
-            SpeechMode.ENHANCED
         } else {
-            SpeechMode.STANDARD
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = speechMode,
+                enhancedInstalled = installed,
+                hasGeminiKey = hasGeminiKey
+            )
         }
         val totalBytes = if (isDownloading) {
             packTotal(packState)
@@ -525,6 +590,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 SpeechModel.Engine.ENHANCED.approximateDownloadBytes.toDouble()
             )
             putBoolean("canDownloadSpeechPack", SpeechPack.isPlayInstall(context))
+            putBoolean("hasGeminiKey", hasGeminiKey)
             putBoolean("accessibilityEnabled", CaptionTileService.isAccessibilityServiceEnabled(context))
             putBoolean("tileAdded", CaptionTileService.isTileAdded(context))
             putMap("style", serializeStyle(style))
@@ -679,5 +745,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         private const val CODE_DELETE_FAILED = "SPEECH_DELETE_FAILED"
         private const val CODE_SESSION_FAILED = "CAPTION_SESSION_FAILED"
         private const val CODE_ADD_TILE = "E_CAPTION_ADD_TILE"
+        private const val CODE_GEMINI_KEY_MISSING = "GEMINI_KEY_MISSING"
     }
 }

@@ -10,21 +10,27 @@ import {
   ENHANCED_SPEECH_NAME,
   ENHANCED_SPEECH_PLAY_ONLY,
   ENHANCED_SPEECH_UNAVAILABLE,
+  GEMINI_SPEECH_NAME,
+  GEMINI_SPEECH_SHORT,
   SPEECH_HELP_PARAGRAPHS,
   STANDARD_SPEECH_NAME,
   STANDARD_SPEECH_SHORT,
   enhancedSpeechShort,
   sessionStateLabel,
+  speechModeName,
 } from "../captions-copy";
 import {Button, Icon, StatusDot} from "../components";
 import {ModelOptionsMenu} from "../ModelOptionsMenu";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
+import {GeminiApiKeyDialog} from "../GeminiApiKeyDialog";
+import type {IconName} from "../icons";
 import {InkIcon} from "../InkIcon";
 import {openSettingsPage, type SettingsStackParamList} from "../navigation";
 import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
+import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {captionPresetName} from "./CaptionStyleScreen";
@@ -56,6 +62,7 @@ function RecommendedBadge({label}: {label: string}) {
 }
 
 function SpeechModeRow({
+  icon,
   title,
   summary,
   summaryLive = false,
@@ -65,6 +72,7 @@ function SpeechModeRow({
   trailing,
   onPress,
 }: {
+  icon: IconName;
   title: string;
   summary: string;
   summaryLive?: boolean;
@@ -94,7 +102,7 @@ function SpeechModeRow({
           opacity: disabled ? 0.5 : 1,
         }}
       >
-        <RowIcon name="mic" />
+        <RowIcon name={icon} />
         <View style={{flex: 1, minWidth: 0}}>
           <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
             <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
@@ -162,6 +170,10 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgressLike | null>(null);
   const [confirmingDownload, setConfirmingDownload] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [addingGeminiKey, setAddingGeminiKey] = useState(false);
+  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
+  const [removingGeminiKey, setRemovingGeminiKey] = useState(false);
+  const [geminiKeyError, setGeminiKeyError] = useState<string | null>(null);
   const [downloadRequested, setDownloadRequested] = useState(false);
   const [deletingPack, setDeletingPack] = useState(false);
   const [savingEngine, setSavingEngine] = useState(false);
@@ -208,7 +220,12 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           event.sessionState === "error"
             ? event.sessionState
             : prev.sessionState,
-        activeEngine: event.activeEngine === "enhanced" ? "enhanced" : "standard",
+        activeEngine:
+          event.activeEngine === "gemini"
+            ? "gemini"
+            : event.activeEngine === "enhanced"
+              ? "enhanced"
+              : "standard",
         silenceDetected: event.silenceDetected,
         errorMessage: event.errorMessage,
         speechPackMissing: event.speechPackMissing === true,
@@ -328,6 +345,54 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
     }
   };
 
+  const handleSaveGeminiKey = (apiKey: string) => {
+    if (!mounted.current || savingGeminiKey) return;
+    readSeq.current += 1;
+    setSavingGeminiKey(true);
+    setGeminiKeyError(null);
+    void GatenCaptions.setGeminiApiKey(apiKey)
+      .then((next) => {
+        if (mounted.current) {
+          setSettings(next);
+          setAddingGeminiKey(false);
+          setGeminiKeyError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (mounted.current) {
+          const message =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save the Gemini API key.";
+          setGeminiKeyError(message);
+        }
+      })
+      .finally(() => {
+        if (mounted.current) setSavingGeminiKey(false);
+      });
+  };
+
+  const handleRemoveGeminiKey = () => {
+    if (!mounted.current || removingGeminiKey || savingEngine) return;
+    readSeq.current += 1;
+    setRemovingGeminiKey(true);
+    void GatenCaptions.clearGeminiApiKey()
+      .then((next) => {
+        if (mounted.current) setSettings(next);
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "Could not remove the Gemini API key.";
+        void GatenPlatform.toast(message);
+        refresh();
+      })
+      .finally(() => {
+        if (mounted.current) setRemovingGeminiKey(false);
+      });
+  };
+
   const isSessionActive =
     settings.sessionState === "listening" ||
     settings.sessionState === "starting" ||
@@ -391,7 +456,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
         : enhancedSpeechShort(settings.speechPackInstalled, speechBytes);
 
   const hasError = settings.sessionState === "error";
-  const engineName = settings.activeEngine === "enhanced" ? ENHANCED_SPEECH_NAME : STANDARD_SPEECH_NAME;
+  const engineName = speechModeName(settings.activeEngine);
   const statusLine = hasError
     ? settings.errorMessage != null && settings.errorMessage !== ""
       ? settings.errorMessage
@@ -455,26 +520,28 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
 
         <SettingsGroup title="Speech recognition" style={{marginTop: spacing.xl}}>
           <SpeechModeRow
+            icon="mic"
             title={STANDARD_SPEECH_NAME}
             summary={STANDARD_SPEECH_SHORT}
             selected={settings.speechMode === "standard"}
-            disabled={savingEngine || deletingPack}
+            disabled={savingEngine || deletingPack || removingGeminiKey}
             onPress={() => selectSpeechMode("standard")}
           />
           <View>
             <SpeechModeRow
+              icon="memory"
               title={ENHANCED_SPEECH_NAME}
               badge="Recommended"
               summary={enhancedSummary}
               summaryLive={activeProgress != null}
               selected={settings.speechMode === "enhanced"}
-              disabled={savingEngine || deletingPack}
+              disabled={savingEngine || deletingPack || removingGeminiKey}
               trailing={
                 settings.speechPackInstalled && !isDownloading ? (
                   <ModelOptionsMenu
                     bytes={speechBytes}
                     deleting={deletingPack}
-                    disabled={savingEngine}
+                    disabled={savingEngine || removingGeminiKey}
                     onDelete={() => setConfirmingDelete(true)}
                   />
                 ) : undefined
@@ -498,6 +565,37 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
                   {ENHANCED_SPEECH_FALLBACK_NOTE}
                 </Text>
               )}
+          </View>
+          <View>
+            <SpeechModeRow
+              icon="cloud"
+              title={GEMINI_SPEECH_NAME}
+              summary={GEMINI_SPEECH_SHORT}
+              selected={settings.speechMode === "gemini"}
+              disabled={savingEngine || deletingPack || removingGeminiKey || !settings.hasGeminiKey}
+              onPress={() => selectSpeechMode("gemini")}
+            />
+            <View style={{alignItems: "flex-start", marginStart: 24, marginTop: -spacing.s, marginBottom: spacing.xs}}>
+              {settings.hasGeminiKey ? (
+                <Button
+                  variant="text"
+                  label={removingGeminiKey ? "Removing" : "Remove key"}
+                  disabled={removingGeminiKey || savingEngine || deletingPack}
+                  leading={removingGeminiKey ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
+                  onPress={handleRemoveGeminiKey}
+                />
+              ) : (
+                <Button
+                  variant="text"
+                  label="Add API key"
+                  disabled={savingEngine || deletingPack || removingGeminiKey}
+                  onPress={() => {
+                    setGeminiKeyError(null);
+                    setAddingGeminiKey(true);
+                  }}
+                />
+              )}
+            </View>
           </View>
         </SettingsGroup>
 
@@ -538,6 +636,19 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             setConfirmingDelete(false);
             startDeleteSpeechPack();
           }}
+        />
+      )}
+
+      {addingGeminiKey && (
+        <GeminiApiKeyDialog
+          saving={savingGeminiKey}
+          error={geminiKeyError}
+          onClearError={() => setGeminiKeyError(null)}
+          onCancel={() => {
+            setAddingGeminiKey(false);
+            setGeminiKeyError(null);
+          }}
+          onSave={handleSaveGeminiKey}
         />
       )}
     </>
