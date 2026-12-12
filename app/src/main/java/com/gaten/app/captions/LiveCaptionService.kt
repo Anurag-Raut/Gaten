@@ -28,6 +28,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.gaten.app.R
+import com.gaten.app.update.InAppUpdates
 
 class LiveCaptionService : Service() {
 
@@ -92,6 +93,7 @@ class LiveCaptionService : Service() {
         tearDownSession()
         running = false
         super.onDestroy()
+        InAppUpdates.onBusyCleared()
     }
 
     private fun startSession(source: CaptionAudioSource, resultCode: Int, data: Intent?) {
@@ -581,6 +583,7 @@ class LiveCaptionService : Service() {
                         errorMessage = null
                     )
                 }
+                InAppUpdates.onBusyCleared()
                 return
             }
             send(context, ACTION_STOP)
@@ -604,6 +607,7 @@ class LiveCaptionService : Service() {
 
         private fun publishError(message: String) {
             CaptionBus.update { it.failed(message) }
+            InAppUpdates.onBusyCleared()
         }
 
         fun pause(context: Context) {
