@@ -133,12 +133,6 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
     selectedEngine != null && !selectedEngine.installed ? "Not downloaded · ML Kit reads" : undefined;
 
   const captionValue = sessionStateLabel(captionSettings?.sessionState ?? "idle");
-  const captionSummary =
-    captionSettings != null &&
-    captionSettings.speechMode === "enhanced" &&
-    !captionSettings.speechPackInstalled
-      ? "Not downloaded · Standard active"
-      : undefined;
 
   return (
     <View style={{flex: 1, backgroundColor: colors.background}}>
@@ -178,7 +172,6 @@ export function SettingsHub({onOpenPage}: {onOpenPage: (page: SettingsPageName) 
               icon="subtitles"
               inkIcon="captions"
               title="Live captions"
-              summary={captionSummary}
               value={captionValue}
               onPress={() => onOpenPage("captions")}
             />

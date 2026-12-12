@@ -6,34 +6,25 @@ import * as GatenCaptions from "../../native/GatenCaptions";
 import type {CaptionSettingsPayload, SpeechMode} from "../../native/GatenCaptions";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import {
-  ENHANCED_SPEECH_FALLBACK_NOTE,
-  ENHANCED_SPEECH_NAME,
-  ENHANCED_SPEECH_PLAY_ONLY,
-  ENHANCED_SPEECH_UNAVAILABLE,
   GEMINI_SPEECH_NAME,
   GEMINI_SPEECH_SHORT,
   SPEECH_HELP_PARAGRAPHS,
   STANDARD_SPEECH_NAME,
   STANDARD_SPEECH_SHORT,
-  enhancedSpeechShort,
   sessionStateLabel,
   speechModeName,
 } from "../captions-copy";
 import {Button, Icon, StatusDot} from "../components";
-import {ModelOptionsMenu} from "../ModelOptionsMenu";
-import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
-import {DownloadBar} from "../DownloadBar";
-import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
+import {RowOptionsMenu} from "../ModelOptionsMenu";
 import {GeminiApiKeyDialog} from "../GeminiApiKeyDialog";
 import type {IconName} from "../icons";
 import {InkIcon} from "../InkIcon";
 import {openSettingsPage, type SettingsStackParamList} from "../navigation";
-import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
-import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {captionPresetName} from "./CaptionStyleScreen";
+import {HeroToggleButton, type HeroStatusTone} from "./HeroToggleButton";
 import {
   RowIcon,
   SettingsGroup,
@@ -41,9 +32,6 @@ import {
   SettingsRow,
   useLookupModeRequest,
 } from "./settings-components";
-
-const SPEECH_DOWNLOAD_REASON =
-  "Recognizes Japanese speech better in videos and background music, then works offline.";
 
 function RecommendedBadge({label}: {label: string}) {
   const {colors} = useTheme();
@@ -167,15 +155,10 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
   const [settings, setSettings] = useState<CaptionSettingsPayload>(
     GatenCaptions.DEFAULT_CAPTION_SETTINGS,
   );
-  const [downloadProgress, setDownloadProgress] = useState<DownloadProgressLike | null>(null);
-  const [confirmingDownload, setConfirmingDownload] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [addingGeminiKey, setAddingGeminiKey] = useState(false);
   const [savingGeminiKey, setSavingGeminiKey] = useState(false);
   const [removingGeminiKey, setRemovingGeminiKey] = useState(false);
   const [geminiKeyError, setGeminiKeyError] = useState<string | null>(null);
-  const [downloadRequested, setDownloadRequested] = useState(false);
-  const [deletingPack, setDeletingPack] = useState(false);
   const [savingEngine, setSavingEngine] = useState(false);
   const [togglingSession, setTogglingSession] = useState(false);
   const readSeq = useRef(0);
@@ -220,42 +203,19 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           event.sessionState === "error"
             ? event.sessionState
             : prev.sessionState,
-        activeEngine:
-          event.activeEngine === "gemini"
-            ? "gemini"
-            : event.activeEngine === "enhanced"
-              ? "enhanced"
-              : "standard",
+        activeEngine: event.activeEngine === "gemini" ? "gemini" : "standard",
         silenceDetected: event.silenceDetected,
         errorMessage: event.errorMessage,
         speechPackMissing: event.speechPackMissing === true,
       }));
-    });
-    const unsubProgress = GatenCaptions.onSpeechDownloadProgress((event) => {
-      if (!mounted.current) return;
-      const complete = event.total > 0 && event.bytes >= event.total;
-      setDownloadProgress({
-        phase: complete ? "verifying" : "downloading",
-        bytesDone: event.bytes,
-        bytesTotal: event.total,
-      });
     });
     return () => {
       readSeq.current += 1;
       appSub.remove();
       focusSub();
       unsubState();
-      unsubProgress();
     };
   }, [navigation, refresh]);
-
-  const isDownloading = downloadRequested || settings.speechPackDownloading;
-
-  useEffect(() => {
-    if (!isDownloading) return;
-    const timer = setInterval(refresh, 2000);
-    return () => clearInterval(timer);
-  }, [isDownloading, refresh]);
 
   const selectSpeechMode = (mode: SpeechMode) => {
     if (savingEngine || settings.speechMode === mode) return;
@@ -273,76 +233,6 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
       .finally(() => {
         if (mounted.current) setSavingEngine(false);
       });
-  };
-
-  const speechBytes =
-    settings.speechPackTotalBytes > 0 ? settings.speechPackTotalBytes : settings.speechPackApproxBytes;
-
-  const startEnhancedDownload = () => {
-    if (!mounted.current || isDownloading) return;
-    setDownloadRequested(true);
-    setDownloadProgress({
-      phase: "downloading",
-      bytesDone: settings.speechPackDownloadBytes,
-      bytesTotal: speechBytes,
-    });
-    void GatenCaptions.downloadSpeechEngine("enhanced")
-      .then((next) => {
-        if (mounted.current) {
-          setSettings(next);
-          setDownloadProgress(null);
-        }
-      })
-      .catch((error: unknown) => {
-        const message =
-          error instanceof Error && error.message
-            ? error.message
-            : "Enhanced speech model could not be downloaded.";
-        void GatenPlatform.toast(message);
-        refresh();
-      })
-      .finally(() => {
-        if (mounted.current) setDownloadRequested(false);
-      });
-  };
-
-  const startDeleteSpeechPack = () => {
-    if (!mounted.current || deletingPack || isDownloading) return;
-    readSeq.current += 1;
-    setDeletingPack(true);
-    void GatenCaptions.deleteSpeechPack()
-      .then((next) => {
-        if (mounted.current) {
-          setSettings(next);
-          setDownloadProgress(null);
-        }
-      })
-      .catch((error: unknown) => {
-        const message =
-          error instanceof Error && error.message
-            ? error.message
-            : "Enhanced speech model could not be deleted.";
-        void GatenPlatform.toast(message);
-        refresh();
-      })
-      .finally(() => {
-        if (mounted.current) setDeletingPack(false);
-      });
-  };
-
-  const handleEnhancedPress = () => {
-    if (deletingPack) return;
-    if (settings.speechPackInstalled) {
-      selectSpeechMode("enhanced");
-      return;
-    }
-    if (!settings.canDownloadSpeechPack) {
-      void GatenPlatform.toast(ENHANCED_SPEECH_UNAVAILABLE);
-      return;
-    }
-    if (!isDownloading && !savingEngine) {
-      setConfirmingDownload(true);
-    }
   };
 
   const handleSaveGeminiKey = (apiKey: string) => {
@@ -440,73 +330,56 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
     });
   };
 
-  const activeProgress: DownloadProgressLike | null = isDownloading
-    ? (downloadProgress ?? {
-        phase: "downloading",
-        bytesDone: settings.speechPackDownloadBytes,
-        bytesTotal: speechBytes,
-      })
-    : null;
-
-  const enhancedSummary =
-    activeProgress != null
-      ? downloadProgressText(activeProgress)
-      : !settings.speechPackInstalled && !settings.canDownloadSpeechPack
-        ? ENHANCED_SPEECH_PLAY_ONLY
-        : enhancedSpeechShort(settings.speechPackInstalled, speechBytes);
+  const openGeminiKeyDialog = () => {
+    setGeminiKeyError(null);
+    setAddingGeminiKey(true);
+  };
 
   const hasError = settings.sessionState === "error";
-  const engineName = speechModeName(settings.activeEngine);
-  const statusLine = hasError
-    ? settings.errorMessage != null && settings.errorMessage !== ""
+  const errorLine =
+    settings.errorMessage != null && settings.errorMessage !== ""
       ? settings.errorMessage
-      : sessionStateLabel("error")
+      : sessionStateLabel("error");
+  const engineName = speechModeName(settings.activeEngine);
+  // The line under the circle. An error has its own row below instead, so its Download action can
+  // sit at the row's end like every other row action.
+  const heroStatus = hasError
+    ? null
     : settings.sessionState === "listening"
       ? settings.silenceDetected
         ? "Listening · Waiting for audio"
         : `Listening · ${engineName}`
       : isSessionActive
-        ? sessionStateLabel(settings.sessionState)
-        : null;
+        ? `${sessionStateLabel(settings.sessionState)} · ${engineName}`
+        : `Off · ${engineName}`;
+  const heroTone: HeroStatusTone =
+    settings.sessionState === "listening" && !settings.silenceDetected ? "connected" : "neutral";
+  const geminiDisabled = savingEngine || removingGeminiKey;
 
   return (
     <>
       <SettingsPageScaffold title="Live captions" onClose={onClose} help={SPEECH_HELP_PARAGRAPHS}>
         <View style={{marginTop: spacing.m, gap: spacing.m}}>
-          {!settings.accessibilityEnabled && <AccessibilityNotice onTurnOn={requestLookupMode} />}
-
-          <Button
-            variant={isSessionActive ? "outlined" : "filled"}
-            label={isSessionActive ? "Stop live captions" : "Start live captions"}
-            leading={(ink) => <Icon name={isSessionActive ? "stop" : "play_arrow"} size={20} color={ink} />}
-            disabled={togglingSession}
+          <HeroToggleButton
+            on={isSessionActive}
+            label={isSessionActive ? "Stop" : "Start"}
+            accessibilityLabel={isSessionActive ? "Stop live captions" : "Start live captions"}
+            busy={togglingSession}
+            status={heroStatus}
+            statusTone={heroTone}
             onPress={handleToggleSession}
-            fullWidth
           />
 
-          {statusLine != null && (
+          {!settings.accessibilityEnabled && <AccessibilityNotice onTurnOn={requestLookupMode} />}
+
+          {hasError && (
             <View
               accessibilityLiveRegion="polite"
-              style={{flexDirection: "row", alignItems: "center", gap: spacing.s, marginTop: -spacing.xs}}
+              style={{flexDirection: "row", alignItems: "center", gap: spacing.s, minHeight: 48}}
             >
-              <StatusDot
-                tone={
-                  hasError
-                    ? "warning"
-                    : settings.sessionState === "listening" && !settings.silenceDetected
-                      ? "connected"
-                      : "neutral"
-                }
-              />
-              <Text
-                style={[
-                  typeScale.description,
-                  {color: hasError ? colors.error : colors.onSurfaceVariant, flex: 1},
-                ]}
-              >
-                {statusLine}
-              </Text>
-              {hasError && settings.speechPackMissing && (
+              <StatusDot tone="warning" />
+              <Text style={[typeScale.description, {color: colors.error, flex: 1}]}>{errorLine}</Text>
+              {settings.speechPackMissing && (
                 <Button
                   variant="text"
                   label="Download"
@@ -524,79 +397,54 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             title={STANDARD_SPEECH_NAME}
             summary={STANDARD_SPEECH_SHORT}
             selected={settings.speechMode === "standard"}
-            disabled={savingEngine || deletingPack || removingGeminiKey}
+            disabled={savingEngine || removingGeminiKey}
             onPress={() => selectSpeechMode("standard")}
           />
-          <View>
-            <SpeechModeRow
-              icon="memory"
-              title={ENHANCED_SPEECH_NAME}
-              badge="Recommended"
-              summary={enhancedSummary}
-              summaryLive={activeProgress != null}
-              selected={settings.speechMode === "enhanced"}
-              disabled={savingEngine || deletingPack || removingGeminiKey}
-              trailing={
-                settings.speechPackInstalled && !isDownloading ? (
-                  <ModelOptionsMenu
-                    bytes={speechBytes}
-                    deleting={deletingPack}
-                    disabled={savingEngine || removingGeminiKey}
-                    onDelete={() => setConfirmingDelete(true)}
-                  />
-                ) : undefined
+          <SpeechModeRow
+            icon="cloud"
+            title={GEMINI_SPEECH_NAME}
+            summary={GEMINI_SPEECH_SHORT}
+            selected={settings.speechMode === "gemini"}
+            disabled={geminiDisabled}
+            onPress={() => {
+              if (settings.hasGeminiKey) {
+                selectSpeechMode("gemini");
+              } else {
+                openGeminiKeyDialog();
               }
-              onPress={handleEnhancedPress}
-            />
-            {!settings.speechPackInstalled && activeProgress != null && (
-              <View style={{marginBottom: spacing.m, marginStart: 24 + spacing.m}}>
-                <DownloadBar progress={activeProgress} />
-              </View>
-            )}
-            {!settings.speechPackInstalled &&
-              activeProgress == null &&
-              settings.speechMode === "enhanced" && (
-                <Text
-                  style={[
-                    typeScale.bodySmall,
-                    {color: colors.onSurfaceVariant, marginStart: 24 + spacing.m, marginBottom: spacing.m},
+            }}
+            trailing={
+              settings.hasGeminiKey ? (
+                <RowOptionsMenu
+                  accessibilityLabel="Gemini API key options"
+                  busy={removingGeminiKey}
+                  busyLabel="Removing key"
+                  disabled={savingEngine}
+                  items={[
+                    {
+                      icon: "key",
+                      label: "Change key",
+                      onPress: openGeminiKeyDialog,
+                    },
+                    {
+                      icon: "delete",
+                      label: "Remove key",
+                      destructive: true,
+                      onPress: handleRemoveGeminiKey,
+                    },
                   ]}
-                >
-                  {ENHANCED_SPEECH_FALLBACK_NOTE}
-                </Text>
-              )}
-          </View>
-          <View>
-            <SpeechModeRow
-              icon="cloud"
-              title={GEMINI_SPEECH_NAME}
-              summary={GEMINI_SPEECH_SHORT}
-              selected={settings.speechMode === "gemini"}
-              disabled={savingEngine || deletingPack || removingGeminiKey || !settings.hasGeminiKey}
-              onPress={() => selectSpeechMode("gemini")}
-            />
-            <View style={{alignItems: "flex-start", marginStart: 24, marginTop: -spacing.s, marginBottom: spacing.xs}}>
-              {settings.hasGeminiKey ? (
-                <Button
-                  variant="text"
-                  label={removingGeminiKey ? "Removing" : "Remove key"}
-                  disabled={removingGeminiKey || savingEngine || deletingPack}
-                  leading={removingGeminiKey ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
-                  onPress={handleRemoveGeminiKey}
                 />
               ) : (
                 <Button
                   variant="text"
-                  label="Add API key"
-                  disabled={savingEngine || deletingPack || removingGeminiKey}
-                  onPress={() => {
-                    setGeminiKeyError(null);
-                    setAddingGeminiKey(true);
-                  }}
+                  label="Add key"
+                  disabled={geminiDisabled}
+                  onPress={openGeminiKeyDialog}
+                  style={{marginEnd: -spacing.m}}
                 />
-              )}
-            </View>
-          </View>
+              )
+            }
+          />
         </SettingsGroup>
 
         <SettingsGroup title="Appearance & shortcuts" style={{marginTop: spacing.xl}}>
@@ -613,31 +461,6 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
       </SettingsPageScaffold>
 
       {lookupDialog}
-
-      {confirmingDownload && (
-        <DownloadConfirmDialog
-          name={ENHANCED_SPEECH_NAME}
-          bytes={speechBytes}
-          reason={SPEECH_DOWNLOAD_REASON}
-          onCancel={() => setConfirmingDownload(false)}
-          onConfirm={() => {
-            setConfirmingDownload(false);
-            startEnhancedDownload();
-          }}
-        />
-      )}
-
-      {confirmingDelete && (
-        <DeleteModelConfirmDialog
-          kind="speech"
-          bytes={speechBytes}
-          onCancel={() => setConfirmingDelete(false)}
-          onConfirm={() => {
-            setConfirmingDelete(false);
-            startDeleteSpeechPack();
-          }}
-        />
-      )}
 
       {addingGeminiKey && (
         <GeminiApiKeyDialog
