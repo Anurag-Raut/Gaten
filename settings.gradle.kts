@@ -35,22 +35,6 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
-        ivy {
-            url = uri("https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar")
-            patternLayout {
-                artifact("[revision]/[module]-[revision].[ext]")
-            }
-            metadataSources { artifact() }
-            content { includeGroup("com.k2fsa.sherpa") }
-        }
-        ivy {
-            url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
-            patternLayout {
-                artifact("v[revision]/[module]-[revision].[ext]")
-            }
-            metadataSources { artifact() }
-            content { includeGroup("com.k2fsa.sherpa") }
-        }
     }
 }
 
@@ -64,7 +48,6 @@ include(":app")
 val playBundle = providers.gradleProperty("playBundle").map(String::toBoolean).getOrElse(false)
 if (playBundle) {
     include(":ppocr")
-    include(":speech")
 }
 
 // React Native autolinking: any npm module that ships an android/ Gradle project is included

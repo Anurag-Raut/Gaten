@@ -115,12 +115,11 @@ android {
     // ever wanted with the pack declared, the split flag needs its own condition first.
     if (playBundle) {
         assetPacks += ":ppocr"
-        assetPacks += ":speech"
     }
 
     packaging {
         jniLibs {
-            excludes += setOf("lib/x86/libonnxruntime.so", "lib/x86/libsherpa-onnx-jni.so")
+            excludes += setOf("lib/x86/libonnxruntime.so")
         }
     }
 
@@ -151,7 +150,6 @@ android {
 if (playBundle) {
     tasks.matching { it.name.startsWith("createBundle") }.configureEach {
         mustRunAfter(":ppocr:stagePpOcrAssets")
-        mustRunAfter(":speech:stageSpeechAssets")
     }
 }
 
@@ -349,7 +347,6 @@ dependencies {
     // fast-follow asset pack or the in-app downloader, and is verified either way (ocr/PpOcrPack.kt,
     // ocr/PpOcrModel.kt).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
-    implementation("com.k2fsa.sherpa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
 
     // Play Asset Delivery, for the `:ppocr` fast-follow pack that carries the optional PP-OCRv6
     // Medium model on a Play install (ocr/PpOcrPack.kt). Its API is a no-op where the pack does not

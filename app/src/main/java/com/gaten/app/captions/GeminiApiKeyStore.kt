@@ -88,10 +88,7 @@ class GeminiApiKeyStore(context: Context) : GeminiCredentials {
 
     private fun clearAndFallback() {
         clear()
-        SpeechPreference.fallbackAfterGeminiKeyRemoval(
-            context = appContext,
-            enhancedInstalled = SpeechModel.isInstalled(appContext)
-        )
+        SpeechPreference.fallbackAfterGeminiKeyRemoval(appContext)
     }
 
     private fun encryptAndWrite(key: String, secretKey: SecretKey): Boolean {

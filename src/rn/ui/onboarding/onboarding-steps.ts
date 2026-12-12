@@ -154,7 +154,6 @@ function stepSet(step1Done: boolean, step2Done: boolean): StepSet {
 
 export type LookupFact = "checking" | "on" | "off" | "failed";
 export type MediumFact = "checking" | "absent" | "downloading" | "installed";
-export type SpeechFact = "checking" | "absent" | "downloading" | "installed";
 /** Notification access, as the device reports it: what lets Gaten read each player's own state. */
 export type MediaPauseFact = "checking" | "allowed" | "notAllowed";
 
@@ -167,14 +166,10 @@ export interface LookupFacts {
   /** True when the selected recognition mode is the downloaded reader. */
   mediumSelected: boolean;
   mediumDeclined?: boolean;
-  speech?: SpeechFact;
-  speechSelected?: boolean;
-  speechAvailable?: boolean;
 }
 
 export interface LookupStepSet extends StepSet {
   step3: StepStatus;
-  step4: StepStatus;
 }
 
 export function lookupSteps(facts: LookupFacts): LookupStepSet {
@@ -182,16 +177,7 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
   const allowed = facts.mediaPause === "allowed";
   const readerDone = facts.medium === "installed" && facts.mediumSelected;
   const readerDeclined = facts.mediumDeclined === true;
-  const hasSpeech = facts.speech != null;
-  const speechDone = facts.speech === "installed" && facts.speechSelected === true;
-  const speechUnavailable =
-    facts.speechAvailable === false &&
-    facts.speech !== "installed" &&
-    facts.speech !== "downloading" &&
-    facts.speech !== "checking";
   const step3Ready = lookupOn && (allowed || facts.mediaPauseDeclined);
-  const step4Ready = step3Ready && (readerDone || readerDeclined);
-  const step4Verified = !hasSpeech || speechDone || speechUnavailable;
   return {
     step1: lookupOn ? "done" : "current",
     step2: allowed
@@ -208,14 +194,7 @@ export function lookupSteps(facts: LookupFacts): LookupStepSet {
         : readerDeclined
           ? "available"
           : "current",
-    step4: !hasSpeech
-      ? "todo"
-      : speechDone
-        ? "done"
-        : !step4Ready
-          ? "todo"
-          : "current",
-    verified: lookupOn && allowed && readerDone && step4Verified,
+    verified: lookupOn && allowed && readerDone,
   };
 }
 

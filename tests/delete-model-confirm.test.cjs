@@ -44,13 +44,7 @@ test('formats delete download menu label with rounded megabytes when size is kno
   assert.equal(deleteConfirm.deleteModelDownloadLabel(-5), 'Delete download');
 });
 
-test('builds speech and ocr confirmation copy with freed space and redownload note', () => {
-  assert.deepEqual(deleteConfirm.deleteModelConfirmCopy('speech', 162_685_301), {
-    title: 'Delete Enhanced speech model?',
-    body: 'Frees 155 MB. You can download it again later.',
-    cancelLabel: 'Cancel',
-    confirmLabel: 'Delete',
-  });
+test('builds ocr confirmation copy with freed space and redownload note', () => {
   assert.deepEqual(deleteConfirm.deleteModelConfirmCopy('ocr', 76_833_688), {
     title: 'Delete Enhanced text recognition model?',
     body: 'Frees 73 MB. You can download it again later.',
@@ -77,11 +71,11 @@ test('delete dialog uses DialogShell with Cancel before destructive Delete', () 
   assert.match(dialog, /variant="destructive"[\s\S]*label=\{copy\.confirmLabel\}/);
 });
 
-test('both settings screens wire DeleteModelConfirmDialog and native delete bridges', () => {
+test('the recognition screen wires DeleteModelConfirmDialog and its native delete bridge', () => {
   const captions = read('src/rn/ui/settings/CaptionSettingsScreen.tsx');
   const recognition = read('src/rn/ui/settings/RecognitionSettingsScreen.tsx');
-  assert.match(captions, /<DeleteModelConfirmDialog/);
-  assert.match(captions, /GatenCaptions\.deleteSpeechPack\(\)/);
+  // Live captions no longer has a downloadable speech model to delete.
+  assert.doesNotMatch(captions, /deleteSpeechPack/);
   assert.doesNotMatch(captions, /Alert\.alert/);
   assert.match(recognition, /<DeleteModelConfirmDialog/);
   assert.match(recognition, /GatenRecognition\.deleteOcrPack\(\)/);

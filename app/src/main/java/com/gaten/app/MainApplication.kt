@@ -17,6 +17,7 @@ import com.facebook.react.common.assets.ReactFontManager
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.runtime.ReactHostImpl
 import com.gaten.app.anki.AnkiMediaCache
+import com.gaten.app.captions.LegacySpeechCleanup
 import com.gaten.app.rn.GatenBridgePackage
 import com.gaten.app.rn.GatenScrollPackage
 import com.gaten.app.ui.theme.LauncherIcon
@@ -74,5 +75,8 @@ class MainApplication : Application(), ReactApplication {
         // Moves an older build's card image copies into the compact, backed-up store and keeps the
         // store inside its backup budget; off the main thread, once per process.
         AnkiMediaCache.startMaintenance(this)
+        // Rewrites a stored "enhanced" speech mode to Standard and frees the removed Enhanced
+        // engine's Play asset pack; once, off the main thread, best effort.
+        LegacySpeechCleanup.start(this)
     }
 }

@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.IOException
 
 class CaptionStateTest {
 
@@ -79,14 +78,14 @@ class CaptionStateTest {
         CaptionBus.update {
             it.copy(
                 sessionState = CaptionSessionState.LISTENING,
-                activeEngine = SpeechMode.ENHANCED,
+                activeEngine = SpeechMode.GEMINI,
                 silenceDetected = true,
                 errorMessage = "test error"
             )
         }
         val updated = CaptionBus.state.value
         assertEquals(CaptionSessionState.LISTENING, updated.sessionState)
-        assertEquals(SpeechMode.ENHANCED, updated.activeEngine)
+        assertEquals(SpeechMode.GEMINI, updated.activeEngine)
         assertTrue(updated.silenceDetected)
         assertEquals("test error", updated.errorMessage)
 
@@ -97,46 +96,5 @@ class CaptionStateTest {
         assertFalse(reset.silenceDetected)
         assertNull(reset.errorMessage)
         assertTrue(reset.lines.isEmpty())
-    }
-
-    @Test
-    fun speechAutoSelectAndFailureClassification() {
-        assertTrue(
-            SpeechAutoSelect.shouldSelectEnhanced(
-                downloadCompleted = true,
-                downloadWindowOpen = true,
-                manualChoiceSinceDownloadBegan = false,
-                currentMode = SpeechMode.STANDARD
-            )
-        )
-        assertFalse(
-            SpeechAutoSelect.shouldSelectEnhanced(
-                downloadCompleted = true,
-                downloadWindowOpen = true,
-                manualChoiceSinceDownloadBegan = true,
-                currentMode = SpeechMode.STANDARD
-            )
-        )
-        assertFalse(
-            SpeechAutoSelect.shouldSelectEnhanced(
-                downloadCompleted = true,
-                downloadWindowOpen = true,
-                manualChoiceSinceDownloadBegan = false,
-                currentMode = SpeechMode.ENHANCED
-            )
-        )
-
-        assertEquals(
-            SpeechDownloadFailure.NO_SPACE,
-            SpeechDownloadFailure.code(IOException("ENOSPC (No space left on device)"))
-        )
-        assertEquals(
-            SpeechDownloadFailure.OFFLINE,
-            SpeechDownloadFailure.code(IOException("network down"))
-        )
-        assertEquals(
-            SpeechDownloadFailure.GENERIC,
-            SpeechDownloadFailure.code(SpeechModel.DownloadException("not from play"))
-        )
     }
 }
