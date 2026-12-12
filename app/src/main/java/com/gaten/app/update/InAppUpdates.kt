@@ -7,6 +7,7 @@
 package com.gaten.app.update
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -19,8 +20,13 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.gaten.app.GatenAccessibilityService
 import com.gaten.app.PlayInstall
+import com.gaten.app.captions.CaptionBus
+import com.gaten.app.captions.CaptionSessionState
+import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.rn.GatenBridgeEmitter
+import com.gaten.app.ui.lookup.LookupSheetHost
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -52,6 +58,10 @@ internal class UpdateSession {
     var restartDismissals = 0
     var restartCompleting = false
     var restartAttempted = false
+    var foreground = false
+    var silentCompleting = false
+    @Volatile
+    var pendingSilentComplete = false
 }
 
 internal var processUpdateSession = UpdateSession()
@@ -68,12 +78,14 @@ internal class UpdateCandidate(
 
 internal interface UpdatePlatform {
     fun requestCandidate(onCandidate: (UpdateCandidate) -> Unit)
-    fun completeUpdate(onFailure: (Exception) -> Unit)
+    fun completeUpdate(onSuccess: () -> Unit = {}, onFailure: (Exception) -> Unit)
     fun scheduleRestartTimeout(delayMs: Long, onTimeout: () -> Unit)
     fun cancelRestartTimeout()
     fun openStoreListing()
     fun promptChanged()
     fun warn(message: String, error: Throwable? = null)
+    fun log(message: String) = Unit
+    fun busyReason(): String? = null
 }
 
 internal class UpdateController(
@@ -95,10 +107,28 @@ internal class UpdateController(
     }
 
     fun onResume() {
+        session.foreground = true
+        session.silentCompleting = false
         val now = monotonicClock()
-        if (!UpdateCheckThrottle.shouldCheck(session.lastCheckAt, now, session.flowInFlight)) return
-        session.lastCheckAt = now
-        platform.requestCandidate(::act)
+        val bypassThrottle = session.flowInFlight || store.flexibleStartedVersionCode != null
+        if (!UpdateCheckThrottle.shouldCheck(session.lastCheckAt, now, bypassThrottle)) return
+        platform.requestCandidate { candidate ->
+            session.lastCheckAt = monotonicClock()
+            act(candidate)
+        }
+    }
+
+    fun onStop(changingConfigurations: Boolean = false) {
+        if (changingConfigurations) return
+        session.foreground = false
+        if (session.prompt == UpdatePrompt.READY || session.pendingSilentComplete) {
+            trySilentComplete()
+        }
+    }
+
+    fun onBusyCleared() {
+        if (session.foreground || !session.pendingSilentComplete) return
+        trySilentComplete()
     }
 
     fun accept() {
@@ -121,6 +151,7 @@ internal class UpdateController(
     }
 
     fun onInstallState(status: Int, errorCode: Int) {
+        platform.log("install status=$status err=$errorCode fg=${session.foreground}")
         when (status) {
             InstallStatus.PENDING, InstallStatus.DOWNLOADING -> onDownloading()
             InstallStatus.INSTALLING -> onInstalling()
@@ -133,8 +164,12 @@ internal class UpdateController(
 
     fun onFlowResult(resultCode: Int) {
         when (resultCode) {
-            Activity.RESULT_OK -> session.flowInFlight = true
+            Activity.RESULT_OK -> {
+                platform.log("flow result=ok")
+                session.flowInFlight = true
+            }
             Activity.RESULT_CANCELED -> {
+                platform.log("flow result=canceled")
                 recordOfferDismissal()
                 endFlow()
             }
@@ -151,16 +186,19 @@ internal class UpdateController(
     }
 
     private fun onInstalling() {
+        if (session.silentCompleting && !session.foreground) return
         session.restartCompleting = true
         if (session.prompt == UpdatePrompt.READY) {
             show(UpdatePrompt.RESTARTING)
+        }
+        if (session.prompt == UpdatePrompt.RESTARTING) {
             scheduleRestartTimeout()
         }
     }
 
     private fun onDownloaded() {
         session.flowInFlight = false
-        if (session.restartCompleting) return
+        if (session.restartCompleting || session.silentCompleting) return
         if (session.restartAttempted) {
             showRestartFailed()
             return
@@ -170,13 +208,21 @@ internal class UpdateController(
             session.downloadedVersionCode = version
             session.restartDismissals = 0
         }
+        if (!session.foreground) {
+            trySilentComplete()
+            return
+        }
         if (session.restartDismissals < UpdateDecider.MAX_RESTART_DISMISSALS) show(UpdatePrompt.READY)
     }
 
     private fun onInstallFailed(errorCode: Int) {
         platform.warn("Update install failed with error $errorCode")
         platform.cancelRestartTimeout()
-        if (session.restartCompleting) {
+        if (session.silentCompleting) {
+            session.silentCompleting = false
+            session.pendingSilentComplete = false
+            session.flowInFlight = false
+        } else if (session.restartCompleting) {
             session.restartCompleting = false
             session.restartAttempted = true
             session.flowInFlight = false
@@ -192,6 +238,8 @@ internal class UpdateController(
     private fun onInstallCanceled() {
         platform.cancelRestartTimeout()
         session.restartCompleting = false
+        session.silentCompleting = false
+        session.pendingSilentComplete = false
         endFlow()
         show(UpdatePrompt.NONE)
     }
@@ -199,6 +247,8 @@ internal class UpdateController(
     private fun onInstalled() {
         platform.cancelRestartTimeout()
         session.restartCompleting = false
+        session.silentCompleting = false
+        session.pendingSilentComplete = false
         session.restartAttempted = false
         session.restartDismissals = 0
         session.downloadedVersionCode = null
@@ -218,11 +268,40 @@ internal class UpdateController(
 
     private fun restart() {
         if (session.restartCompleting) return
+        session.silentCompleting = false
+        session.pendingSilentComplete = false
         session.restartCompleting = true
         session.restartAttempted = true
         show(UpdatePrompt.RESTARTING)
         scheduleRestartTimeout()
-        platform.completeUpdate(::onCompleteUpdateFailed)
+        platform.completeUpdate(onFailure = ::onCompleteUpdateFailed)
+    }
+
+    private fun trySilentComplete() {
+        if (session.restartCompleting || session.silentCompleting || session.restartAttempted) return
+        val reason = platform.busyReason()
+        if (reason != null) {
+            session.pendingSilentComplete = true
+            platform.log("silent complete deferred: $reason active")
+            return
+        }
+        session.pendingSilentComplete = false
+        session.silentCompleting = true
+        platform.log("silent completeUpdate")
+        platform.completeUpdate(
+            onSuccess = { platform.log("silent completeUpdate ok") },
+            onFailure = ::onSilentCompleteFailed,
+        )
+    }
+
+    private fun onSilentCompleteFailed(error: Exception) {
+        platform.warn("Silent completeUpdate failed", error)
+        session.silentCompleting = false
+        session.pendingSilentComplete = false
+        if (error is InstallException && error.errorCode in UNRECOVERABLE_ERRORS) {
+            endFlow()
+            show(UpdatePrompt.NONE)
+        }
     }
 
     private fun scheduleRestartTimeout() {
@@ -248,6 +327,7 @@ internal class UpdateController(
     }
 
     private fun leaveForStore() {
+        session.pendingSilentComplete = false
         session.restartDismissals = UpdateDecider.MAX_RESTART_DISMISSALS
         show(UpdatePrompt.NONE)
         platform.openStoreListing()
@@ -255,7 +335,19 @@ internal class UpdateController(
 
     private fun act(candidate: UpdateCandidate) {
         when (UpdateDecider.decide(inputs(candidate))) {
-            UpdateAction.None -> if (!session.restartCompleting) show(UpdatePrompt.NONE)
+            UpdateAction.None -> {
+                when {
+                    candidate.installStatus == UpdateInstallState.BUSY ||
+                        candidate.availability == UpdateAvailabilityState.IN_PROGRESS -> {
+                        session.flowInFlight = true
+                    }
+                    candidate.availability == UpdateAvailabilityState.NONE &&
+                        candidate.installStatus == UpdateInstallState.IDLE -> {
+                        endFlow()
+                    }
+                }
+                if (!session.restartCompleting) show(UpdatePrompt.NONE)
+            }
             UpdateAction.PromptFlexible -> {
                 session.flowInFlight = false
                 session.offeredVersionCode = candidate.versionCode
@@ -268,7 +360,11 @@ internal class UpdateController(
             UpdateAction.PromptRestart -> {
                 session.flowInFlight = false
                 session.downloadedVersionCode = candidate.versionCode
-                show(UpdatePrompt.READY)
+                if (!session.foreground) {
+                    trySilentComplete()
+                } else {
+                    show(UpdatePrompt.READY)
+                }
             }
             UpdateAction.PromptRestartFallback -> {
                 session.flowInFlight = false
@@ -301,6 +397,8 @@ internal class UpdateController(
         session.downloadedVersionCode = null
         session.restartDismissals = 0
         session.restartCompleting = false
+        session.silentCompleting = false
+        session.pendingSilentComplete = false
         session.restartAttempted = false
         if (type == AppUpdateType.FLEXIBLE) {
             store.recordFlexibleStart(candidate.versionCode, wallClock())
@@ -317,6 +415,7 @@ internal class UpdateController(
 
     private fun endFlow() {
         session.flowInFlight = false
+        session.pendingSilentComplete = false
         store.clearFlexibleStart()
     }
 
@@ -337,7 +436,7 @@ internal class UpdateController(
     }
 
     companion object {
-        const val RESTART_TIMEOUT_MS = 6_000L
+        const val RESTART_TIMEOUT_MS = 30_000L
 
         private val UNRECOVERABLE_ERRORS = setOf(
             InstallErrorCode.ERROR_DOWNLOAD_NOT_PRESENT,
@@ -348,31 +447,36 @@ internal class UpdateController(
     }
 }
 
-class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleObserver {
-    private val manager: AppUpdateManager? = quietly {
-        debugAppUpdateManager(activity)
-            ?: if (PlayInstall.isPlayInstall(activity)) {
-                AppUpdateManagerFactory.create(activity.applicationContext)
-            } else {
-                null
-            }
-    }
-
+private object ProcessAppUpdates {
+    private var manager: AppUpdateManager? = null
+    private var controller: UpdateController? = null
+    private var activeActivity: ComponentActivity? = null
+    private var activeLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     private val handler = Handler(Looper.getMainLooper())
     private var restartTimeout: Runnable? = null
+
+    private val installListener = InstallStateUpdatedListener { state ->
+        controller?.onInstallState(state.installStatus(), state.installErrorCode())
+    }
 
     private val platform: UpdatePlatform = object : UpdatePlatform {
         override fun requestCandidate(onCandidate: (UpdateCandidate) -> Unit) {
             quietly {
-                manager?.appUpdateInfo?.addOnSuccessListener { info ->
-                    if (!activity.isDestroyed) quietly { onCandidate(candidate(info)) }
-                }?.addOnFailureListener {}
+                manager?.appUpdateInfo
+                    ?.addOnSuccessListener { info ->
+                        quietly { onCandidate(candidate(info)) }
+                    }
+                    ?.addOnFailureListener { error ->
+                        warn("appUpdateInfo failed", error)
+                    }
             }
         }
 
-        override fun completeUpdate(onFailure: (Exception) -> Unit) {
+        override fun completeUpdate(onSuccess: () -> Unit, onFailure: (Exception) -> Unit) {
             try {
-                manager?.completeUpdate()?.addOnFailureListener { onFailure(it) }
+                manager?.completeUpdate()
+                    ?.addOnSuccessListener { onSuccess() }
+                    ?.addOnFailureListener { onFailure(it) }
             } catch (e: Exception) {
                 onFailure(e)
             }
@@ -389,9 +493,10 @@ class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleOb
         }
 
         override fun openStoreListing() {
+            val activity = activeActivity ?: return
             val id = activity.packageName
-            if (!view("market://details?id=$id")) {
-                view("https://play.google.com/store/apps/details?id=$id")
+            if (!view(activity, "market://details?id=$id")) {
+                view(activity, "https://play.google.com/store/apps/details?id=$id")
             }
         }
 
@@ -402,51 +507,97 @@ class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleOb
         override fun warn(message: String, error: Throwable?) {
             Log.w(TAG, message, error)
         }
-    }
 
-    private val controller: UpdateController = UpdateController(
-        session = processUpdateSession,
-        store = UpdatePreferences(activity),
-        platform = platform,
-        wallClock = System::currentTimeMillis,
-        monotonicClock = SystemClock::elapsedRealtime,
-    )
+        override fun log(message: String) {
+            Log.w(TAG, message)
+        }
 
-    private val launcher: ActivityResultLauncher<IntentSenderRequest> = activity.registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result -> controller.onFlowResult(result.resultCode) }
-
-    private val installListener = InstallStateUpdatedListener { state ->
-        controller.onInstallState(state.installStatus(), state.installErrorCode())
-    }
-
-    init {
-        if (manager != null) {
-            quietly { manager.registerListener(installListener) }
-            activity.lifecycle.addObserver(this)
-            controller.attach()
+        override fun busyReason(): String? = when {
+            LiveCaptionService.isRunning() || CaptionBus.state.value.sessionState in ACTIVE_CAPTION_STATES ->
+                "captions"
+            GatenAccessibilityService.isLookupActive() || LookupSheetHost.currentView() != null ->
+                "lookup"
+            else -> null
         }
     }
 
-    val prompt: UpdatePrompt
-        get() = if (manager == null) UpdatePrompt.NONE else controller.prompt
+    fun attach(
+        activity: ComponentActivity,
+        launcher: ActivityResultLauncher<IntentSenderRequest>,
+    ): Boolean {
+        val resolved = quietly {
+            debugAppUpdateManager(activity)
+                ?: manager
+                ?: if (PlayInstall.isPlayInstall(activity)) {
+                    AppUpdateManagerFactory.create(activity.applicationContext)
+                } else {
+                    null
+                }
+        } ?: return false
 
-    override fun onResume(owner: LifecycleOwner) {
-        controller.onResume()
+        if (resolved !== manager) {
+            quietly { manager?.unregisterListener(installListener) }
+            manager = resolved
+            controller = UpdateController(
+                session = processUpdateSession,
+                store = UpdatePreferences(activity.applicationContext),
+                platform = platform,
+                wallClock = System::currentTimeMillis,
+                monotonicClock = SystemClock::elapsedRealtime,
+            )
+            quietly { resolved.registerListener(installListener) }
+        }
+
+        activeActivity = activity
+        activeLauncher = launcher
+        controller?.attach()
+        return true
     }
 
-    override fun onDestroy(owner: LifecycleOwner) {
-        quietly { manager?.unregisterListener(installListener) }
-        controller.detach()
+    fun detach(activity: ComponentActivity) {
+        if (activeActivity !== activity) return
+        activeActivity = null
+        activeLauncher = null
+        controller?.detach()
+    }
+
+    fun onResume() {
+        controller?.onResume()
+    }
+
+    fun onStop(changingConfigurations: Boolean) {
+        controller?.onStop(changingConfigurations)
+    }
+
+    fun onBusyCleared() {
+        if (!processUpdateSession.pendingSilentComplete) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            controller?.onBusyCleared()
+        } else {
+            handler.post { controller?.onBusyCleared() }
+        }
+    }
+
+    fun onFlowResult(resultCode: Int) {
+        controller?.onFlowResult(resultCode)
     }
 
     fun accept() {
-        if (manager != null) controller.accept()
+        controller?.accept()
     }
 
     fun dismiss() {
-        if (manager != null) controller.dismiss()
+        controller?.dismiss()
     }
+
+    val prompt: UpdatePrompt
+        get() = controller?.prompt ?: UpdatePrompt.NONE
+
+    fun currentPrompt(context: Context): UpdatePrompt =
+        if (isEnabled(context)) processUpdateSession.prompt else UpdatePrompt.NONE
+
+    private fun isEnabled(context: Context): Boolean =
+        manager != null || hasDebugAppUpdateManager() || PlayInstall.isPlayInstall(context)
 
     private fun candidate(info: AppUpdateInfo) = UpdateCandidate(
         availability = when (info.updateAvailability()) {
@@ -464,13 +615,18 @@ class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleOb
             else -> UpdateInstallState.IDLE
         },
         startFlow = { type ->
-            quietly {
-                manager?.startUpdateFlowForResult(info, launcher, AppUpdateOptions.newBuilder(type).build())
-            } == true
+            val launcher = activeLauncher
+            if (launcher == null) {
+                false
+            } else {
+                quietly {
+                    manager?.startUpdateFlowForResult(info, launcher, AppUpdateOptions.newBuilder(type).build())
+                } == true
+            }
         },
     )
 
-    private fun view(uri: String): Boolean = quietly {
+    private fun view(activity: Activity, uri: String): Boolean = quietly {
         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
         true
     } == true
@@ -479,5 +635,56 @@ class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleOb
         block()
     } catch (_: Exception) {
         null
+    }
+
+    private val ACTIVE_CAPTION_STATES = setOf(
+        CaptionSessionState.STARTING,
+        CaptionSessionState.LISTENING,
+        CaptionSessionState.PAUSED,
+    )
+}
+
+class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleObserver {
+    private val launcher: ActivityResultLauncher<IntentSenderRequest> = activity.registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result -> ProcessAppUpdates.onFlowResult(result.resultCode) }
+
+    private val enabled: Boolean = ProcessAppUpdates.attach(activity, launcher)
+
+    init {
+        if (enabled) {
+            activity.lifecycle.addObserver(this)
+        }
+    }
+
+    val prompt: UpdatePrompt
+        get() = if (enabled) ProcessAppUpdates.prompt else UpdatePrompt.NONE
+
+    override fun onResume(owner: LifecycleOwner) {
+        ProcessAppUpdates.onResume()
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        ProcessAppUpdates.onStop(activity.isChangingConfigurations)
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        ProcessAppUpdates.detach(activity)
+    }
+
+    fun accept() {
+        if (enabled) ProcessAppUpdates.accept()
+    }
+
+    fun dismiss() {
+        if (enabled) ProcessAppUpdates.dismiss()
+    }
+
+    companion object {
+        fun currentPrompt(context: Context): UpdatePrompt = ProcessAppUpdates.currentPrompt(context)
+
+        fun onBusyCleared() {
+            ProcessAppUpdates.onBusyCleared()
+        }
     }
 }

@@ -30,7 +30,7 @@ class GatenUpdateModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun getPrompt(promise: Promise) {
         onUpdates(
-            missing = { promise.resolve(null) },
+            missing = { promise.resolve(InAppUpdates.currentPrompt(reactApplicationContext).key) },
             run = { promise.resolve(it.prompt.key) },
         )
     }

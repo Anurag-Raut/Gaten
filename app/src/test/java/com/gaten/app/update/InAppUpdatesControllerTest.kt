@@ -403,6 +403,234 @@ class InAppUpdatesControllerTest {
         assertEquals(1, platform.promptChanges)
     }
 
+    @Test
+    fun `downloaded while backgrounded completes silently without showing a banner`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        val changesBefore = platform.promptChanges
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        assertEquals(changesBefore, platform.promptChanges)
+        assertEquals(1, platform.completeCalls)
+        assertNull(platform.timeout)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(1, platform.completeCalls)
+    }
+
+    @Test
+    fun `a failed silent complete leaves the update ready on next foreground resume`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(1, platform.completeCalls)
+        platform.failCompleteUpdate(InstallException(InstallErrorCode.ERROR_INSTALL_NOT_ALLOWED))
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        assertFalse(session.restartAttempted)
+        platform.candidate = downloaded()
+        controller.onResume()
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+    }
+
+    @Test
+    fun `stopping while ready completes silently unless changing configurations`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        controller.onStop(changingConfigurations = true)
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        assertNull(platform.timeout)
+        controller.onStop(changingConfigurations = false)
+        assertEquals(1, platform.completeCalls)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `silent complete is deferred while captions are running and runs on the next stop`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.captionsRunning = true
+        controller.onStop(changingConfigurations = false)
+        assertEquals(0, platform.completeCalls)
+        platform.captionsRunning = false
+        controller.onResume()
+        controller.onStop(changingConfigurations = false)
+        assertEquals(1, platform.completeCalls)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `downloaded while backgrounded with captions running completes on the next stop after captions end`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        platform.captionsRunning = true
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        platform.captionsRunning = false
+        controller.onStop(changingConfigurations = false)
+        assertEquals(1, platform.completeCalls)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `downloaded while backgrounded with lookup open defers and completes when lookup closes`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        assertTrue(session.pendingSilentComplete)
+        assertTrue(platform.logs.any { it.contains("lookup") })
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `stopping while ready with lookup open defers and retries when lookup closes in background`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `busy cleared while foreground does not silently complete and leaves ready shown`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.candidate = downloaded()
+        controller.onResume()
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+    }
+
+    @Test
+    fun `busy cleared stays deferred while another busy reason remains active`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        platform.captionsRunning = true
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.captionsRunning = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `a new process resuming during a download keeps checking without advancing the clock`() {
+        val fresh = UpdateSession()
+        val emptyStore = FakeStore()
+        val relaunched = UpdateController(fresh, emptyStore, platform, { wallNow }, { monotonicNow })
+        platform.candidate = candidate(
+            availability = UpdateAvailabilityState.IN_PROGRESS,
+            installStatus = UpdateInstallState.BUSY,
+        )
+        relaunched.onResume()
+        assertTrue(fresh.flowInFlight)
+        assertEquals(UpdatePrompt.NONE, relaunched.prompt)
+        platform.candidate = downloaded()
+        relaunched.onResume()
+        assertEquals(UpdatePrompt.READY, relaunched.prompt)
+        assertEquals(2, platform.candidateRequests)
+    }
+
+    @Test
+    fun `a persisted flexible start bypasses the resume throttle`() {
+        store.recordFlexibleStart(42, wallNow)
+        platform.candidate = candidate(
+            availability = UpdateAvailabilityState.AVAILABLE,
+            installStatus = UpdateInstallState.IDLE,
+        )
+        controller.onResume()
+        assertEquals(1, platform.candidateRequests)
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        platform.candidate = downloaded()
+        controller.onResume()
+        assertEquals(2, platform.candidateRequests)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+    }
+
+    @Test
+    fun `none availability with idle install clears in-flight state and persisted start`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        assertTrue(session.flowInFlight)
+        assertEquals(42, store.flexibleStartedVersionCode)
+        platform.candidate = candidate(
+            availability = UpdateAvailabilityState.NONE,
+            installStatus = UpdateInstallState.IDLE,
+        )
+        controller.onResume()
+        assertFalse(session.flowInFlight)
+        assertNull(store.flexibleStartedVersionCode)
+        val requestsAfterClear = platform.candidateRequests
+        controller.onResume()
+        assertEquals(requestsAfterClear, platform.candidateRequests)
+    }
+
+    @Test
+    fun `appUpdateInfo failure does not consume the throttle window`() {
+        platform.candidate = null
+        controller.onResume()
+        assertEquals(1, platform.candidateRequests)
+        assertNull(session.lastCheckAt)
+        platform.candidate = candidate()
+        controller.onResume()
+        assertEquals(2, platform.candidateRequests)
+        assertEquals(UpdatePrompt.AVAILABLE, controller.prompt)
+    }
+
+    @Test
+    fun `installing extends the restart timeout`() {
+        assertEquals(30_000L, UpdateController.RESTART_TIMEOUT_MS)
+        downloadAndTapRestart()
+        assertEquals(1, platform.timeoutSchedules)
+        assertEquals(UpdateController.RESTART_TIMEOUT_MS, platform.timeoutDelay)
+        broadcast(InstallStatus.INSTALLING)
+        assertEquals(2, platform.timeoutSchedules)
+        assertEquals(UpdateController.RESTART_TIMEOUT_MS, platform.timeoutDelay)
+        assertEquals(UpdatePrompt.RESTARTING, controller.prompt)
+    }
+
     private class FakeStore : UpdateStore {
         override var dismissedVersionCode: Int? = null
         override var dismissedAt = 0L
@@ -427,25 +655,32 @@ class InAppUpdatesControllerTest {
 
     private class FakePlatform : UpdatePlatform {
         var candidate: UpdateCandidate? = null
+        var candidateRequests = 0
         var timeout: (() -> Unit)? = null
         var timeoutDelay = 0L
+        var timeoutSchedules = 0
         var completeCalls = 0
         var storeOpens = 0
         var promptChanges = 0
+        var captionsRunning = false
+        var lookupOpen = false
         val startedFlows = mutableListOf<Int>()
         val warnings = mutableListOf<String>()
+        val logs = mutableListOf<String>()
         private var onCompleteFailure: ((Exception) -> Unit)? = null
 
         override fun requestCandidate(onCandidate: (UpdateCandidate) -> Unit) {
+            candidateRequests++
             candidate?.let(onCandidate)
         }
 
-        override fun completeUpdate(onFailure: (Exception) -> Unit) {
+        override fun completeUpdate(onSuccess: () -> Unit, onFailure: (Exception) -> Unit) {
             completeCalls++
             onCompleteFailure = onFailure
         }
 
         override fun scheduleRestartTimeout(delayMs: Long, onTimeout: () -> Unit) {
+            timeoutSchedules++
             timeoutDelay = delayMs
             timeout = onTimeout
         }
@@ -464,6 +699,16 @@ class InAppUpdatesControllerTest {
 
         override fun warn(message: String, error: Throwable?) {
             warnings += message
+        }
+
+        override fun log(message: String) {
+            logs += message
+        }
+
+        override fun busyReason(): String? = when {
+            captionsRunning -> "captions"
+            lookupOpen -> "lookup"
+            else -> null
         }
 
         fun failCompleteUpdate(error: Exception) {
