@@ -31,6 +31,16 @@ class SpeechRecognizerPolicyTest {
     }
 
     @Test
+    fun onDeviceLanguageErrorProducesTheMessageThePackFlagKeysOn() {
+        for (code in listOf(12, 13)) {
+            val action = P.onError(code, RecognizerKind.ON_DEVICE) as SpeechErrorAction.Fatal
+            assertTrue(P.isPackMissingMessage(action.message))
+            val other = P.onError(code, RecognizerKind.DEFAULT) as SpeechErrorAction.Fatal
+            assertFalse(P.isPackMissingMessage(other.message))
+        }
+    }
+
+    @Test
     fun noMatchAndTimeoutRetryWithoutCountingFailure() {
         for (code in listOf(6, 7)) {
             assertEquals(

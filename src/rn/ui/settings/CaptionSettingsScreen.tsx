@@ -255,6 +255,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
         audioSource: event.audioSource === "mic" ? "mic" : "device",
         silenceDetected: event.silenceDetected,
         errorMessage: event.errorMessage,
+        speechPackMissing: event.speechPackMissing === true,
       }));
     });
     const unsubProgress = GatenCaptions.onSpeechDownloadProgress((event) => {
@@ -473,7 +474,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               >
                 {statusLine}
               </Text>
-              {hasError && settings.errorMessage === GatenCaptions.JAPANESE_SPEECH_MISSING_MESSAGE && (
+              {hasError && settings.speechPackMissing && (
                 <Button
                   variant="text"
                   label="Download"

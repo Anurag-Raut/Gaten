@@ -43,6 +43,7 @@ import com.gaten.app.captions.SpeechModel
 import com.gaten.app.captions.SpeechPack
 import com.gaten.app.captions.SpeechPackState
 import com.gaten.app.captions.SpeechPreference
+import com.gaten.app.captions.SpeechRecognizerPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -388,6 +389,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                     } else {
                         putNull("errorMessage")
                     }
+                    putBoolean(
+                        "speechPackMissing",
+                        SpeechRecognizerPolicy.isPackMissingMessage(snapshot.errorMessage)
+                    )
                 }
                 emitEvent(EVENT_CAPTION_STATE_CHANGED, payload)
             }
@@ -508,6 +513,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
             } else {
                 putNull("errorMessage")
             }
+            putBoolean(
+                "speechPackMissing",
+                SpeechRecognizerPolicy.isPackMissingMessage(busState.errorMessage)
+            )
             putBoolean("speechPackInstalled", installed)
             putBoolean("speechPackDownloading", isDownloading)
             putDouble("speechPackDownloadBytes", packState.bytesDownloaded.toDouble())
