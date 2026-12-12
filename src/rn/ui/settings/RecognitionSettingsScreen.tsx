@@ -29,6 +29,8 @@ import type {
   RecognitionSettings,
 } from "../../native/GatenRecognition";
 import {Button, Icon} from "../components";
+import {deleteModelActionLabel} from "../delete-model-confirm";
+import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
 import {downloadProgressText} from "../onboarding/onboarding-steps";
@@ -38,6 +40,7 @@ import {
   engineReadyLine,
   engineSummary,
 } from "../recognition-copy";
+import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {
@@ -143,18 +146,20 @@ function EngineRow({
   engine,
   selected,
   downloading,
+  deleting = false,
   progress,
   disabled,
   onPress,
+  onDelete,
 }: {
   engine: EngineStatus;
   selected: boolean;
   downloading: boolean;
-  /** The live report for this engine, or null before the first event. */
+  deleting?: boolean;
   progress: DownloadProgress | null;
   disabled?: boolean;
-  /** Selects an installed engine; for one that is not installed, asks to download it. */
   onPress: () => void;
+  onDelete?: () => void;
 }) {
   const {colors} = useTheme();
   // A running download with no event yet still says it is working: the module may be delivering
@@ -183,6 +188,17 @@ function EngineRow({
         disabled={disabled}
         onPress={onPress}
       />
+      {!engine.bundled && engine.installed && !downloading && onDelete != null && (
+        <View style={{alignItems: "flex-start", marginStart: 22, marginTop: -spacing.s, marginBottom: spacing.xs}}>
+          <Button
+            variant="text"
+            label={deleting ? "Deleting" : deleteModelActionLabel(engine.downloadBytes)}
+            disabled={disabled || deleting}
+            leading={deleting ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
+            onPress={onDelete}
+          />
+        </View>
+      )}
       {!engine.installed && progressShown != null && (
         <View style={{marginBottom: spacing.m, marginStart: 22 + spacing.m, gap: spacing.xs}}>
           <DownloadBar progress={progressShown} />
@@ -219,6 +235,8 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
   // The engine whose confirmation dialog is open. It is deliberately not the same state as
   // [requested]: the row must keep its normal not-installed state until the reader confirms.
   const [confirming, setConfirming] = useState<EngineStatus | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<EngineStatus | null>(null);
+  const [deleting, setDeleting] = useState(false);
   // One mode save at a time: the native writes run on a multi-threaded IO dispatcher, so two quick
   // taps must not race which persisted value wins.
   const [saving, setSaving] = useState(false);
@@ -351,6 +369,54 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
     if (mounted.current) startDownload(engine.id);
   };
 
+  const requestDelete = (engine: EngineStatus) => {
+    if (
+      deleting ||
+      saving ||
+      requested !== null ||
+      confirming !== null ||
+      confirmingDelete !== null ||
+      nativeDownloading.includes(engine.id)
+    ) {
+      return;
+    }
+    setConfirmingDelete(engine);
+  };
+
+  const cancelDeleteRequest = () => {
+    if (mounted.current) setConfirmingDelete(null);
+  };
+
+  const startDelete = () => {
+    if (!mounted.current || deleting || saving || requested !== null) return;
+    readSeq.current += 1;
+    setDeleting(true);
+    void GatenRecognition.deleteOcrPack()
+      .then((next) => {
+        if (mounted.current) {
+          setSettings(next);
+          setProgress(null);
+        }
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "The model could not be deleted.";
+        void GatenPlatform.toast(message);
+        refresh();
+      })
+      .finally(() => {
+        if (mounted.current) setDeleting(false);
+      });
+  };
+
+  const confirmDelete = () => {
+    if (confirmingDelete == null) return;
+    setConfirmingDelete(null);
+    if (mounted.current) startDelete();
+  };
+
   const mode = settings?.mode ?? ML_KIT;
   const engines = settings?.engines ?? [];
 
@@ -368,10 +434,14 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
               engine={engine}
               selected={mode === engine.id}
               downloading={requested === engine.id || nativeDownloading.includes(engine.id)}
+              deleting={deleting}
               progress={progress?.engine === engine.id ? progress : null}
-              disabled={saving}
+              disabled={saving || deleting}
               onPress={() =>
                 engine.installed ? selectMode(engine.id) : requestDownload(engine)
+              }
+              onDelete={
+                !engine.bundled && engine.installed ? () => requestDelete(engine) : undefined
               }
             />
           ))}
@@ -383,6 +453,14 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
           bytes={confirming.downloadBytes}
           onCancel={cancelDownloadRequest}
           onConfirm={confirmDownload}
+        />
+      )}
+      {confirmingDelete != null && (
+        <DeleteModelConfirmDialog
+          kind="ocr"
+          bytes={confirmingDelete.downloadBytes}
+          onCancel={cancelDeleteRequest}
+          onConfirm={confirmDelete}
         />
       )}
     </>

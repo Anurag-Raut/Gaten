@@ -1,0 +1,39 @@
+export type DeletableModelKind = "speech" | "ocr";
+
+export interface DeleteModelConfirmCopy {
+  title: string;
+  body: string;
+  cancelLabel: string;
+  confirmLabel: string;
+}
+
+export function formatDeleteMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
+
+export function deleteModelActionLabel(bytes: number): string {
+  const size = formatDeleteMegabytes(bytes);
+  return size === "" ? "Delete" : `Delete (${size})`;
+}
+
+export function deleteModelConfirmCopy(
+  kind: DeletableModelKind,
+  bytes: number,
+): DeleteModelConfirmCopy {
+  const title =
+    kind === "speech"
+      ? "Delete Enhanced speech model?"
+      : "Delete Enhanced text recognition model?";
+  const size = formatDeleteMegabytes(bytes);
+  const body =
+    size === ""
+      ? "You can download it again later."
+      : `Frees ${size}. You can download it again later.`;
+  return {
+    title,
+    body,
+    cancelLabel: "Cancel",
+    confirmLabel: "Delete",
+  };
+}

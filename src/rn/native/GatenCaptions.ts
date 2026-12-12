@@ -69,6 +69,7 @@ interface GatenCaptionsNative {
   setSpeechMode(mode: SpeechMode): Promise<CaptionSettingsPayload>;
   setAudioSource(source: AudioSource): Promise<CaptionSettingsPayload>;
   downloadSpeechEngine(engineId: "enhanced"): Promise<CaptionSettingsPayload>;
+  deleteSpeechPack(): Promise<CaptionSettingsPayload>;
   startCaptions(): Promise<void>;
   stopCaptions(): Promise<void>;
   toggleCaptions(): Promise<void>;
@@ -149,6 +150,9 @@ export const setAudioSource = (source: AudioSource): Promise<CaptionSettingsPayl
 
 export const downloadSpeechEngine = (engineId: "enhanced"): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.downloadSpeechEngine(engineId) : unavailable();
+
+export const deleteSpeechPack = (): Promise<CaptionSettingsPayload> =>
+  nativeCaptions != null ? nativeCaptions.deleteSpeechPack() : unavailable();
 
 export const startCaptions = (): Promise<void> =>
   nativeCaptions != null ? nativeCaptions.startCaptions() : unavailable();
