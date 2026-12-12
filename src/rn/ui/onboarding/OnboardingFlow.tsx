@@ -538,6 +538,13 @@ function NarrativeCopy({
   );
 }
 
+/**
+ * The flow's one action area, drawn by the shell outside every page: it is the same element for the
+ * whole flow, so a step change — or a swipe — only ever swaps a label, a disabled state and what the
+ * press does. The filled action and the Skip are the two slots, with the save-error line above them.
+ * The shell pins it below the scroller in one fixed position for every step, so the buttons never
+ * move with a page's height; the content scrolls above it.
+ */
 const StepActions = memo(function StepActions({
   visual,
   busy,
@@ -1257,6 +1264,16 @@ export function OnboardingFlow({
   );
 }
 
+/**
+ * The persistent frame: the back row, the progress row, the artwork scene, the scroller whose
+ * content the pages fill, and the action area pinned below that scroller. It is mounted once for the
+ * whole flow, so the scene is never rebuilt as the reader moves between pages.
+ *
+ * The artwork sits above the scroller rather than inside it, which is what lets one card survive a
+ * step change; a large text size or a short viewport still drops it entirely. The actions sit in one
+ * fixed position under the scroller for every step, and the page content scrolls above them rather
+ * than under them.
+ */
 function OnboardingShell({
   step,
   scene,
