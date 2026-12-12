@@ -417,8 +417,7 @@ class CaptionWindowController(
                             CaptionPreferences.update(service) { it.copy(boxLocked = true) }
                         },
                         onCustomize = onOpenSettings,
-                        onClose = { LiveCaptionService.stop(service) },
-                        onSwitchToMic = { LiveCaptionService.switchToMicrophone(service) }
+                        onClose = { LiveCaptionService.stop(service) }
                     )
                 }
             }

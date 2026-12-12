@@ -6,16 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class CaptionAudioSource(val id: String) {
-    DEVICE_AUDIO("device"),
-    MICROPHONE("mic");
-
-    companion object {
-        fun fromId(id: String?): CaptionAudioSource =
-            entries.firstOrNull { it.id == id } ?: DEVICE_AUDIO
-    }
-}
-
 enum class CaptionOutline(val id: String) {
     NONE("none"),
     THIN("thin"),
@@ -35,7 +25,6 @@ data class CaptionBoxLayout(
 )
 
 data class CaptionStyleConfig(
-    val audioSource: CaptionAudioSource = CaptionAudioSource.DEVICE_AUDIO,
     val maxLines: Int = 2,
     val fontSizeSp: Int = 18,
     val textColor: Int = 0xFFFFFFFF.toInt(),
@@ -53,7 +42,7 @@ data class CaptionStyleConfig(
 object CaptionPreferences {
     private const val PREFS_NAME = "gaten_settings"
 
-    private const val KEY_AUDIO_SOURCE = "caption_audio_source"
+    private const val KEY_LEGACY_AUDIO_SOURCE = "caption_audio_source"
     private const val KEY_MAX_LINES = "caption_max_lines"
     private const val KEY_FONT_SIZE = "caption_font_size_sp"
     private const val KEY_TEXT_COLOR = "caption_text_color"
@@ -96,7 +85,6 @@ object CaptionPreferences {
 
     private fun load(prefs: SharedPreferences): CaptionStyleConfig = clamp(
         CaptionStyleConfig(
-            audioSource = CaptionAudioSource.fromId(prefs.getString(KEY_AUDIO_SOURCE, null)),
             maxLines = prefs.getInt(KEY_MAX_LINES, defaults.maxLines),
             fontSizeSp = prefs.getInt(KEY_FONT_SIZE, defaults.fontSizeSp),
             textColor = prefs.getInt(KEY_TEXT_COLOR, defaults.textColor),
@@ -125,7 +113,7 @@ object CaptionPreferences {
 
     private fun save(prefs: SharedPreferences, config: CaptionStyleConfig) {
         val editor = prefs.edit()
-            .putString(KEY_AUDIO_SOURCE, config.audioSource.id)
+            .remove(KEY_LEGACY_AUDIO_SOURCE)
             .putInt(KEY_MAX_LINES, config.maxLines)
             .putInt(KEY_FONT_SIZE, config.fontSizeSp)
             .putInt(KEY_TEXT_COLOR, config.textColor)

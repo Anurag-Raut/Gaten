@@ -109,17 +109,34 @@ class CaptionPreferencesTest {
         }
 
     @Test
-    fun audioSourceAndOutlineRoundTripWithFallbacks() {
-        assertEquals(CaptionAudioSource.DEVICE_AUDIO, CaptionAudioSource.fromId("device"))
-        assertEquals(CaptionAudioSource.MICROPHONE, CaptionAudioSource.fromId("mic"))
-        assertEquals(CaptionAudioSource.DEVICE_AUDIO, CaptionAudioSource.fromId(null))
-        assertEquals(CaptionAudioSource.DEVICE_AUDIO, CaptionAudioSource.fromId("unknown"))
-
+    fun outlineRoundTripWithFallbacks() {
         assertEquals(CaptionOutline.NONE, CaptionOutline.fromId("none"))
         assertEquals(CaptionOutline.THIN, CaptionOutline.fromId("thin"))
         assertEquals(CaptionOutline.THICK, CaptionOutline.fromId("thick"))
         assertEquals(CaptionOutline.THIN, CaptionOutline.fromId(null))
         assertEquals(CaptionOutline.THIN, CaptionOutline.fromId("other"))
+    }
+
+    @Test
+    fun legacySavedMicPreferenceReadsCleanlyAndClearsOnUpdate() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit()
+            .putString("caption_audio_source", "mic")
+            .putInt("caption_max_lines", 3)
+            .apply()
+        val context = stubContext(prefs)
+
+        val read = CaptionPreferences.read(context)
+        assertEquals(3, read.maxLines)
+        assertEquals(CaptionStyleConfig(maxLines = 3), read)
+
+        prefs.edit().putString("caption_audio_source", "microphone").apply()
+        val readMicrophone = CaptionPreferences.read(context)
+        assertEquals(CaptionStyleConfig(maxLines = 3), readMicrophone)
+
+        CaptionPreferences.update(context) { it.copy(fontSizeSp = 22) }
+        assertFalse(prefs.contains("caption_audio_source"))
+        assertEquals(22, CaptionPreferences.read(context).fontSizeSp)
     }
 
     @Test
@@ -135,7 +152,6 @@ class CaptionPreferencesTest {
         val context = stubContext()
         val updated = CaptionPreferences.update(context) {
             it.copy(
-                audioSource = CaptionAudioSource.MICROPHONE,
                 maxLines = 10,
                 fontSizeSp = 60,
                 textOpacity = 0.1f,
@@ -149,7 +165,6 @@ class CaptionPreferencesTest {
             )
         }
 
-        assertEquals(CaptionAudioSource.MICROPHONE, updated.audioSource)
         assertEquals(4, updated.maxLines)
         assertEquals(36, updated.fontSizeSp)
         assertEquals(0.5f, updated.textOpacity, 1e-6f)
@@ -178,7 +193,6 @@ class CaptionPreferencesTest {
         val context = stubContext()
         CaptionPreferences.update(context) {
             it.copy(
-                audioSource = CaptionAudioSource.MICROPHONE,
                 maxLines = 3,
                 fontSizeSp = 24,
                 portraitLayout = CaptionBoxLayout(0.2f, 0.3f, 0.6f, 200),
@@ -187,7 +201,6 @@ class CaptionPreferencesTest {
         }
         val reset = CaptionPreferences.resetLayouts(context)
         val defaults = CaptionStyleConfig()
-        assertEquals(CaptionAudioSource.MICROPHONE, reset.audioSource)
         assertEquals(3, reset.maxLines)
         assertEquals(24, reset.fontSizeSp)
         assertEquals(defaults.portraitLayout, reset.portraitLayout)

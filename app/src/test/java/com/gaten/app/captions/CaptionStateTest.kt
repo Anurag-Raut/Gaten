@@ -80,7 +80,6 @@ class CaptionStateTest {
             it.copy(
                 sessionState = CaptionSessionState.LISTENING,
                 activeEngine = SpeechMode.ENHANCED,
-                audioSource = CaptionAudioSource.MICROPHONE,
                 silenceDetected = true,
                 errorMessage = "test error"
             )
@@ -88,7 +87,6 @@ class CaptionStateTest {
         val updated = CaptionBus.state.value
         assertEquals(CaptionSessionState.LISTENING, updated.sessionState)
         assertEquals(SpeechMode.ENHANCED, updated.activeEngine)
-        assertEquals(CaptionAudioSource.MICROPHONE, updated.audioSource)
         assertTrue(updated.silenceDetected)
         assertEquals("test error", updated.errorMessage)
 
@@ -96,7 +94,6 @@ class CaptionStateTest {
         val reset = CaptionBus.state.value
         assertEquals(CaptionSessionState.IDLE, reset.sessionState)
         assertEquals(SpeechMode.STANDARD, reset.activeEngine)
-        assertEquals(CaptionAudioSource.DEVICE_AUDIO, reset.audioSource)
         assertFalse(reset.silenceDetected)
         assertNull(reset.errorMessage)
         assertTrue(reset.lines.isEmpty())

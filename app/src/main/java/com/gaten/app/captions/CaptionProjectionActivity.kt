@@ -14,13 +14,11 @@ import androidx.core.content.ContextCompat
 
 class CaptionProjectionActivity : ComponentActivity() {
 
-    private var forceMicrophone = false
-
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            proceed()
+            requestProjection()
         } else {
             CaptionBus.update {
                 it.copy(
@@ -48,37 +46,17 @@ class CaptionProjectionActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        forceMicrophone = intent?.getBooleanExtra(EXTRA_FORCE_MICROPHONE, false) == true
         if (savedInstanceState != null) return
-        if (hasMicrophonePermission()) {
-            proceed()
+        if (hasAudioCapturePermission()) {
+            requestProjection()
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    private fun hasMicrophonePermission(): Boolean =
+    private fun hasAudioCapturePermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-
-    private fun proceed() {
-        if (forceMicrophone) {
-            if (LiveCaptionService.isRunning()) {
-                LiveCaptionService.switchToMicrophone(this)
-            } else {
-                LiveCaptionService.startMicrophone(this)
-            }
-            finish()
-            return
-        }
-        when (CaptionPreferences.read(this).audioSource) {
-            CaptionAudioSource.MICROPHONE -> {
-                LiveCaptionService.startMicrophone(this)
-                finish()
-            }
-            CaptionAudioSource.DEVICE_AUDIO -> requestProjection()
-        }
-    }
 
     private fun requestProjection() {
         val manager = getSystemService(MediaProjectionManager::class.java)
@@ -107,7 +85,6 @@ class CaptionProjectionActivity : ComponentActivity() {
     }
 
     companion object {
-        internal const val EXTRA_FORCE_MICROPHONE = "com.gaten.app.captions.extra.FORCE_MICROPHONE"
         private const val PERMISSION_DENIED_MESSAGE = "Microphone permission is required for audio capture"
 
         fun launchStart(context: Context) {
@@ -115,10 +92,5 @@ class CaptionProjectionActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
-
-        internal fun microphoneIntent(context: Context): Intent =
-            Intent(context, CaptionProjectionActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(EXTRA_FORCE_MICROPHONE, true)
     }
 }

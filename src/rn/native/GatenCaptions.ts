@@ -1,7 +1,6 @@
 import {DeviceEventEmitter, NativeModules} from "react-native";
 
 export type SpeechMode = "standard" | "enhanced";
-export type AudioSource = "device" | "mic";
 export type CaptionSessionState = "idle" | "starting" | "listening" | "paused" | "error";
 export type TextOutline = "none" | "thin" | "thick";
 export type TileRequestResult = "added" | "already_added" | "declined" | "unsupported";
@@ -32,7 +31,6 @@ export interface CaptionSettingsPayload {
   speechMode: SpeechMode;
   activeEngine: SpeechMode;
   sessionState: CaptionSessionState;
-  audioSource: AudioSource;
   silenceDetected: boolean;
   errorMessage: string | null;
   /** The session stopped because the on-device recognizer lacks the Japanese pack. */
@@ -57,7 +55,6 @@ export interface SpeechDownloadProgressEvent {
 export interface CaptionStateChangedEvent {
   sessionState: string;
   activeEngine: string;
-  audioSource: string;
   silenceDetected: boolean;
   errorMessage: string | null;
   speechPackMissing: boolean;
@@ -67,7 +64,6 @@ interface GatenCaptionsNative {
   getCaptionSettings(): Promise<CaptionSettingsPayload>;
   updateCaptionStyle(patch: Partial<CaptionStylePayload>): Promise<CaptionSettingsPayload>;
   setSpeechMode(mode: SpeechMode): Promise<CaptionSettingsPayload>;
-  setAudioSource(source: AudioSource): Promise<CaptionSettingsPayload>;
   downloadSpeechEngine(engineId: "enhanced"): Promise<CaptionSettingsPayload>;
   deleteSpeechPack(): Promise<CaptionSettingsPayload>;
   startCaptions(): Promise<void>;
@@ -101,7 +97,6 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettingsPayload = {
   speechMode: "standard",
   activeEngine: "standard",
   sessionState: "idle",
-  audioSource: "device",
   silenceDetected: false,
   errorMessage: null,
   speechPackMissing: false,
@@ -144,9 +139,6 @@ export const updateCaptionStyle = (
 
 export const setSpeechMode = (mode: SpeechMode): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.setSpeechMode(mode) : unavailable();
-
-export const setAudioSource = (source: AudioSource): Promise<CaptionSettingsPayload> =>
-  nativeCaptions != null ? nativeCaptions.setAudioSource(source) : unavailable();
 
 export const downloadSpeechEngine = (engineId: "enhanced"): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.downloadSpeechEngine(engineId) : unavailable();

@@ -24,9 +24,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MicNone
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
@@ -368,8 +368,7 @@ internal fun CaptionHandleContent(
     onPauseResume: () -> Unit,
     onLock: () -> Unit,
     onCustomize: () -> Unit,
-    onClose: () -> Unit,
-    onSwitchToMic: () -> Unit
+    onClose: () -> Unit
 ) {
     FixedFontScale {
         Column(
@@ -377,7 +376,7 @@ internal fun CaptionHandleContent(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (uiState.silenceDetected) {
-                CaptionSilencePill(onClick = onSwitchToMic)
+                CaptionSilencePill()
             }
             if (style.boxLocked) {
                 if (style.showLockPill) {
@@ -401,14 +400,13 @@ internal fun CaptionHandleContent(
 }
 
 @Composable
-internal fun CaptionSilencePill(onClick: () -> Unit) {
+internal fun CaptionSilencePill() {
     val colors = MaterialTheme.colorScheme
     Surface(
         color = colors.surface,
         contentColor = colors.onSurface,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(1.dp, colors.outlineVariant),
-        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick)
+        border = BorderStroke(1.dp, colors.outlineVariant)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -416,13 +414,13 @@ internal fun CaptionSilencePill(onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.MicNone,
+                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
                 contentDescription = null,
                 tint = colors.primary,
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "No audio detected — Switch to Mic",
+                text = "No audio detected — some apps block captions",
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = CaptionFont)
             )
         }

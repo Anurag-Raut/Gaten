@@ -9,14 +9,8 @@ class CaptionFailureTest {
     private class ForegroundServiceStartNotAllowedException(message: String) : IllegalStateException(message)
 
     @Test
-    fun securityExceptionOnMicrophoneNamesTheMicrophone() {
-        val message = CaptionFailure.startMessage(SecurityException("denied"), CaptionAudioSource.MICROPHONE)
-        assertTrue(message, message.contains("microphone"))
-    }
-
-    @Test
-    fun securityExceptionOnDeviceAudioNamesScreenSharing() {
-        val message = CaptionFailure.startMessage(SecurityException("denied"), CaptionAudioSource.DEVICE_AUDIO)
+    fun securityExceptionNamesScreenSharing() {
+        val message = CaptionFailure.startMessage(SecurityException("denied"))
         assertTrue(message, message.contains("screen sharing"))
     }
 
@@ -25,13 +19,13 @@ class CaptionFailureTest {
         val wrapped = RuntimeException("outer", ForegroundServiceStartNotAllowedException("bg"))
         assertEquals(
             CaptionFailure.BACKGROUND_START_MESSAGE,
-            CaptionFailure.startMessage(wrapped, CaptionAudioSource.MICROPHONE)
+            CaptionFailure.startMessage(wrapped)
         )
     }
 
     @Test
     fun unknownFailureStillGivesAReadableMessage() {
-        val message = CaptionFailure.startMessage(IllegalArgumentException("x"), CaptionAudioSource.DEVICE_AUDIO)
+        val message = CaptionFailure.startMessage(IllegalArgumentException("x"))
         assertEquals("Live captions could not start (IllegalArgumentException).", message)
     }
 }

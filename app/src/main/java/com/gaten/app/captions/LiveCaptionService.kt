@@ -14,7 +14,6 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
@@ -41,7 +40,6 @@ class LiveCaptionService : Service() {
     private var captureThread: CaptureThread? = null
     @Volatile private var recognizer: CaptionRecognizer? = null
     @Volatile private var paused = false
-    private var audioSource = CaptionAudioSource.DEVICE_AUDIO
     private var generation = 0
     private var foregroundStarted = false
 
@@ -64,7 +62,7 @@ class LiveCaptionService : Service() {
             dispatch(intent)
         } catch (t: Throwable) {
             Log.e(TAG, "Live captions command failed", t)
-            failAndStop(CaptionFailure.startMessage(t, audioSource))
+            failAndStop(CaptionFailure.startMessage(t))
         }
         return START_NOT_STICKY
     }
@@ -77,11 +75,9 @@ class LiveCaptionService : Service() {
                 if (data == null) {
                     failAndStop("Screen capture permission was not granted")
                 } else {
-                    startSession(CaptionAudioSource.DEVICE_AUDIO, resultCode, data)
+                    startSession(resultCode, data)
                 }
             }
-            ACTION_START_MICROPHONE -> startSession(CaptionAudioSource.MICROPHONE, 0, null)
-            ACTION_SWITCH_MICROPHONE -> startSession(CaptionAudioSource.MICROPHONE, 0, null)
             ACTION_PAUSE -> pauseSession()
             ACTION_RESUME -> resumeSession()
             ACTION_STOP -> {
@@ -99,31 +95,26 @@ class LiveCaptionService : Service() {
         InAppUpdates.onBusyCleared()
     }
 
-    private fun startSession(source: CaptionAudioSource, resultCode: Int, data: Intent?) {
+    private fun startSession(resultCode: Int, data: Intent) {
         tearDownSession()
-        audioSource = source
         paused = false
         generation++
-        // Enter the foreground before anything else: startForegroundService() gives the service a
-        // few seconds to do it, and the state update below drives the overlay windows
-        // synchronously on this thread.
-        val type = if (source == CaptionAudioSource.DEVICE_AUDIO) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        } else {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        }
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
             foregroundStarted = true
         } catch (t: Throwable) {
             Log.e(TAG, "Could not enter the foreground", t)
-            failAndStop(CaptionFailure.startMessage(t, source))
+            failAndStop(CaptionFailure.startMessage(t))
             return
         }
         CaptionBus.update {
             it.copy(
                 sessionState = CaptionSessionState.STARTING,
-                audioSource = source,
                 interimText = "",
                 silenceDetected = false,
                 errorMessage = null
@@ -134,31 +125,29 @@ class LiveCaptionService : Service() {
             shutdown(CaptionSessionState.ERROR, stateAfterStart.errorMessage)
             return
         }
-        if (source == CaptionAudioSource.DEVICE_AUDIO) {
-            val manager = getSystemService(MediaProjectionManager::class.java)
-            val created = try {
-                if (data == null) null else manager?.getMediaProjection(resultCode, data)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Could not obtain media projection", t)
-                null
-            }
-            if (created == null) {
-                failAndStop("Device audio capture is unavailable")
-                return
-            }
-            created.registerCallback(projectionCallback, mainHandler)
-            projection = created
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val created = try {
+            manager?.getMediaProjection(resultCode, data)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not obtain media projection", t)
+            null
         }
-        val engine = createRecognizer(source)
+        if (created == null) {
+            failAndStop("Device audio capture is unavailable")
+            return
+        }
+        created.registerCallback(projectionCallback, mainHandler)
+        projection = created
+        val engine = createRecognizer()
         installRecognizer(engine)
         CaptionBus.update {
             it.copy(sessionState = CaptionSessionState.LISTENING, activeEngine = engine.mode)
         }
         refreshNotification()
-        if (needsCapture(engine)) startCapture()
+        startCapture(created)
     }
 
-    private fun createRecognizer(source: CaptionAudioSource): CaptionRecognizer {
+    private fun createRecognizer(): CaptionRecognizer {
         if (SpeechPreference.mode(this) == SpeechMode.ENHANCED && SpeechModel.isInstalled(this)) {
             try {
                 return ReazonSpeechRecognizer(this)
@@ -166,7 +155,7 @@ class LiveCaptionService : Service() {
                 Log.w(TAG, "Enhanced recognizer unavailable", t)
             }
         }
-        return SystemSpeechRecognizer(this, source)
+        return SystemSpeechRecognizer(this)
     }
 
     private fun installRecognizer(engine: CaptionRecognizer) {
@@ -192,26 +181,21 @@ class LiveCaptionService : Service() {
             Log.w(TAG, "Falling back to standard recognition: $message")
             recognizer = null
             runCatching { engine.release() }
-            val fallback = SystemSpeechRecognizer(this, audioSource)
+            val fallback = SystemSpeechRecognizer(this)
             installRecognizer(fallback)
             if (paused) fallback.pause()
             CaptionBus.update { it.copy(activeEngine = fallback.mode) }
-            if (needsCapture(fallback)) {
-                if (captureThread == null) startCapture()
-            } else {
-                stopCapture()
+            if (captureThread == null) {
+                projection?.let { startCapture(it) }
             }
             return
         }
         shutdown(CaptionSessionState.ERROR, message)
     }
 
-    private fun needsCapture(engine: CaptionRecognizer): Boolean =
-        engine.usesExternalPcm || audioSource == CaptionAudioSource.DEVICE_AUDIO
-
-    private fun startCapture() {
+    private fun startCapture(activeProjection: MediaProjection) {
         stopCapture()
-        val thread = CaptureThread(audioSource, projection, generation)
+        val thread = CaptureThread(activeProjection, generation)
         captureThread = thread
         thread.start()
     }
@@ -320,12 +304,10 @@ class LiveCaptionService : Service() {
 
     private fun buildNotification(): Notification {
         val state = CaptionBus.state.value
-        val sourceLabel = if (audioSource == CaptionAudioSource.DEVICE_AUDIO) "device audio" else "microphone"
         val text = when {
             paused -> "Paused"
-            state.silenceDetected && audioSource == CaptionAudioSource.DEVICE_AUDIO ->
-                "This app blocks audio capture. Switch to the microphone."
-            else -> "Captioning $sourceLabel"
+            state.silenceDetected -> "No audio detected. Some apps block captions."
+            else -> "Captioning device audio"
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -348,18 +330,6 @@ class LiveCaptionService : Service() {
         } else {
             builder.addAction(0, "Pause", servicePendingIntent(ACTION_PAUSE, REQUEST_PAUSE))
         }
-        if (state.silenceDetected && audioSource == CaptionAudioSource.DEVICE_AUDIO) {
-            builder.addAction(
-                0,
-                "Use Mic",
-                PendingIntent.getActivity(
-                    this,
-                    REQUEST_MICROPHONE,
-                    CaptionProjectionActivity.microphoneIntent(this),
-                    PENDING_FLAGS
-                )
-            )
-        }
         builder.addAction(0, "Stop", servicePendingIntent(ACTION_STOP, REQUEST_STOP))
         return builder.build()
     }
@@ -373,8 +343,7 @@ class LiveCaptionService : Service() {
         )
 
     private inner class CaptureThread(
-        private val source: CaptionAudioSource,
-        private val activeProjection: MediaProjection?,
+        private val activeProjection: MediaProjection,
         private val token: Int
     ) : Thread("gaten-caption-capture") {
 
@@ -431,23 +400,21 @@ class LiveCaptionService : Service() {
                     continue
                 }
                 if (count == 0) continue
-                if (source == CaptionAudioSource.DEVICE_AUDIO) {
-                    val peak = peakAmplitude(buffer, count)
-                    if (peak > 0) {
-                        zeroSince = 0L
-                        if (silent) {
-                            silent = false
-                            mainHandler.post { handleSilenceChanged(token, false) }
-                        }
-                    } else if (paused || audioManager?.isMusicActive != true) {
-                        zeroSince = 0L
-                    } else {
-                        val now = SystemClock.elapsedRealtime()
-                        if (zeroSince == 0L) zeroSince = now
-                        if (!silent && now - zeroSince >= SILENCE_THRESHOLD_MS) {
-                            silent = true
-                            mainHandler.post { handleSilenceChanged(token, true) }
-                        }
+                val peak = peakAmplitude(buffer, count)
+                if (peak > 0) {
+                    zeroSince = 0L
+                    if (silent) {
+                        silent = false
+                        mainHandler.post { handleSilenceChanged(token, false) }
+                    }
+                } else if (paused || audioManager?.isMusicActive != true) {
+                    zeroSince = 0L
+                } else {
+                    val now = SystemClock.elapsedRealtime()
+                    if (zeroSince == 0L) zeroSince = now
+                    if (!silent && now - zeroSince >= SILENCE_THRESHOLD_MS) {
+                        silent = true
+                        mainHandler.post { handleSilenceChanged(token, true) }
                     }
                 }
                 if (paused) continue
@@ -465,27 +432,20 @@ class LiveCaptionService : Service() {
             ) {
                 return null
             }
-            return if (source == CaptionAudioSource.DEVICE_AUDIO) {
-                val captureProjection = activeProjection ?: return null
-                val config = try {
-                    AudioPlaybackCaptureConfiguration.Builder(captureProjection)
-                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                        .build()
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Playback capture configuration failed", t)
-                    return null
-                }
-                PLAYBACK_SAMPLE_RATES.firstNotNullOfOrNull { rate ->
-                    if (!active) return null
-                    buildRecord(rate) { builder -> builder.setAudioPlaybackCaptureConfig(config) }
-                        ?.let { it to rate }
-                }
-            } else {
-                buildRecord(TARGET_SAMPLE_RATE) { builder ->
-                    builder.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                }?.let { it to TARGET_SAMPLE_RATE }
+            val config = try {
+                AudioPlaybackCaptureConfiguration.Builder(activeProjection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Playback capture configuration failed", t)
+                return null
+            }
+            return PLAYBACK_SAMPLE_RATES.firstNotNullOfOrNull { rate ->
+                if (!active) return null
+                buildRecord(rate) { builder -> builder.setAudioPlaybackCaptureConfig(config) }
+                    ?.let { it to rate }
             }
         }
 
@@ -529,8 +489,6 @@ class LiveCaptionService : Service() {
         private const val NOTIFICATION_ID = 0x6A70
 
         private const val ACTION_START_PROJECTION = "com.gaten.app.captions.action.START_PROJECTION"
-        private const val ACTION_START_MICROPHONE = "com.gaten.app.captions.action.START_MICROPHONE"
-        private const val ACTION_SWITCH_MICROPHONE = "com.gaten.app.captions.action.SWITCH_MICROPHONE"
         private const val ACTION_PAUSE = "com.gaten.app.captions.action.PAUSE"
         private const val ACTION_RESUME = "com.gaten.app.captions.action.RESUME"
         private const val ACTION_STOP = "com.gaten.app.captions.action.STOP"
@@ -541,7 +499,6 @@ class LiveCaptionService : Service() {
         private const val REQUEST_CONTENT = 1
         private const val REQUEST_PAUSE = 2
         private const val REQUEST_RESUME = 3
-        private const val REQUEST_MICROPHONE = 4
         private const val REQUEST_STOP = 5
         private const val PENDING_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -571,18 +528,6 @@ class LiveCaptionService : Service() {
                 .setAction(ACTION_START_PROJECTION)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
-            ContextCompat.startForegroundService(context, intent)
-        }
-
-        fun startMicrophone(context: Context) {
-            val intent = Intent(context, LiveCaptionService::class.java)
-                .setAction(ACTION_START_MICROPHONE)
-            ContextCompat.startForegroundService(context, intent)
-        }
-
-        fun switchToMicrophone(context: Context) {
-            val intent = Intent(context, LiveCaptionService::class.java)
-                .setAction(ACTION_SWITCH_MICROPHONE)
             ContextCompat.startForegroundService(context, intent)
         }
 

@@ -61,11 +61,9 @@
     <string name="caption_notification_channel_description">Shows while Gaten is captioning Japanese speech</string>
     <string name="caption_notification_title">Live captions</string>
     <string name="caption_notification_listening_device">Captioning device audio</string>
-    <string name="caption_notification_listening_mic">Captioning microphone</string>
     <string name="caption_notification_paused">Paused</string>
-    <string name="caption_notification_silence_warning">This app blocks audio capture. Switch to the microphone.</string>
+    <string name="caption_notification_silence_warning">No audio detected. Some apps block captions.</string>
     <string name="caption_notification_action_pause">Pause</string>
     <string name="caption_notification_action_resume">Resume</string>
-    <string name="caption_notification_action_use_mic">Use Mic</string>
     <string name="caption_notification_action_stop">Stop</string>
 </resources>

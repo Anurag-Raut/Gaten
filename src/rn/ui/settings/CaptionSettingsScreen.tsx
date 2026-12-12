@@ -3,11 +3,9 @@ import {AppState, StyleSheet, Text, View} from "react-native";
 import {useNavigation} from "@react-navigation/native";
 import type {NativeStackNavigationProp} from "@react-navigation/native-stack";
 import * as GatenCaptions from "../../native/GatenCaptions";
-import type {AudioSource, CaptionSettingsPayload, SpeechMode} from "../../native/GatenCaptions";
-import * as GatenHaptics from "../../native/GatenHaptics";
+import type {CaptionSettingsPayload, SpeechMode} from "../../native/GatenCaptions";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import {
-  DEVICE_AUDIO_CONSENT_NOTE,
   ENHANCED_SPEECH_FALLBACK_NOTE,
   ENHANCED_SPEECH_NAME,
   ENHANCED_SPEECH_PLAY_ONLY,
@@ -29,7 +27,7 @@ import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onb
 import {PressableScale} from "../PressableScale";
 import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
-import {shape, spacing, typeScale} from "../tokens";
+import {spacing, typeScale} from "../tokens";
 import {captionPresetName} from "./CaptionStyleScreen";
 import {
   RowIcon,
@@ -54,57 +52,6 @@ function RecommendedBadge({label}: {label: string}) {
       }}
     >
       <Text style={[typeScale.labelSmall, {color: colors.onPrimaryContainer}]}>{label}</Text>
-    </View>
-  );
-}
-
-function PillToggleGroup<T extends string>({
-  options,
-  value,
-  onSelect,
-}: {
-  options: Array<{value: T; label: string}>;
-  value: T;
-  onSelect: (next: T) => void;
-}) {
-  const {colors} = useTheme();
-  return (
-    <View accessibilityRole="radiogroup" style={{flexDirection: "row", flexWrap: "wrap", gap: spacing.s}}>
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
-          <PressableScale
-            key={option.value}
-            accessibilityRole="radio"
-            accessibilityState={{selected}}
-            accessibilityLabel={option.label}
-            onPress={() => {
-              if (selected) return;
-              void GatenHaptics.play("tick").catch(() => {});
-              onSelect(option.value);
-            }}
-            style={{
-              minHeight: 40,
-              paddingHorizontal: spacing.l,
-              borderRadius: shape.button,
-              borderWidth: 1,
-              borderColor: selected ? colors.accent : colors.outlineVariant,
-              backgroundColor: selected ? colors.accentSubtle : "transparent",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text
-              style={[
-                typeScale.labelMedium,
-                {color: selected ? colors.onPrimaryContainer : colors.onSurface},
-              ]}
-            >
-              {option.label}
-            </Text>
-          </PressableScale>
-        );
-      })}
     </View>
   );
 }
@@ -257,7 +204,6 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             ? event.sessionState
             : prev.sessionState,
         activeEngine: event.activeEngine === "enhanced" ? "enhanced" : "standard",
-        audioSource: event.audioSource === "mic" ? "mic" : "device",
         silenceDetected: event.silenceDetected,
         errorMessage: event.errorMessage,
         speechPackMissing: event.speechPackMissing === true,
@@ -304,20 +250,6 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
       })
       .finally(() => {
         if (mounted.current) setSavingEngine(false);
-      });
-  };
-
-  const selectAudioSource = (source: AudioSource) => {
-    if (settings.audioSource === source) return;
-    readSeq.current += 1;
-    setSettings((prev) => ({...prev, audioSource: source}));
-    void GatenCaptions.setAudioSource(source)
-      .then((next) => {
-        if (mounted.current) setSettings(next);
-      })
-      .catch(() => {
-        void GatenPlatform.toast("Could not change audio source.");
-        refresh();
       });
   };
 
@@ -515,24 +447,6 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             </View>
           )}
         </View>
-
-        <SettingsGroup title="Listen to" style={{marginTop: spacing.xl}}>
-          <View style={{paddingVertical: spacing.m, gap: spacing.s}}>
-            <PillToggleGroup<AudioSource>
-              value={settings.audioSource}
-              onSelect={selectAudioSource}
-              options={[
-                {value: "device", label: "Device audio"},
-                {value: "mic", label: "Microphone"},
-              ]}
-            />
-            {settings.audioSource === "device" && (
-              <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-                {DEVICE_AUDIO_CONSENT_NOTE}
-              </Text>
-            )}
-          </View>
-        </SettingsGroup>
 
         <SettingsGroup title="Speech recognition" style={{marginTop: spacing.xl}}>
           <SpeechModeRow
