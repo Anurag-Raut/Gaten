@@ -599,6 +599,7 @@ class LiveCaptionService : Service() {
             send(context, ACTION_STOP)
         }
 
+        /** Ends the session and leaves [message] where the Live captions screen shows it. */
         fun stopWithError(context: Context, message: String) {
             if (!_running.value) {
                 publishError(message)
