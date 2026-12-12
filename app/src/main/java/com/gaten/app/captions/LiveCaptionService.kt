@@ -148,7 +148,11 @@ class LiveCaptionService : Service() {
     }
 
     private fun createRecognizer(): CaptionRecognizer {
-        if (SpeechPreference.mode(this) == SpeechMode.ENHANCED && SpeechModel.isInstalled(this)) {
+        val mode = SpeechPreference.mode(this)
+        if (mode == SpeechMode.GEMINI && GeminiApiKeyStore(this).hasKey()) {
+            return GeminiLiveRecognizer(this)
+        }
+        if (mode == SpeechMode.ENHANCED && SpeechModel.isInstalled(this)) {
             try {
                 return ReazonSpeechRecognizer(this)
             } catch (t: Throwable) {

@@ -14,10 +14,24 @@ internal object SpeechAutoSelect {
     fun modeAfterEnhancedRemoval(currentMode: SpeechMode): SpeechMode =
         if (currentMode == SpeechMode.ENHANCED) SpeechMode.STANDARD else currentMode
 
+    fun modeAfterGeminiKeyRemoval(currentMode: SpeechMode, enhancedInstalled: Boolean): SpeechMode =
+        if (currentMode == SpeechMode.GEMINI) {
+            if (enhancedInstalled) SpeechMode.ENHANCED else SpeechMode.STANDARD
+        } else {
+            currentMode
+        }
+
     fun requiresCaptionStopForEnhancedRemoval(
         serviceRunning: Boolean,
         sessionState: CaptionSessionState,
         activeEngine: SpeechMode
     ): Boolean = serviceRunning &&
         (activeEngine == SpeechMode.ENHANCED || sessionState == CaptionSessionState.STARTING)
+
+    fun requiresCaptionStopForGeminiKeyRemoval(
+        serviceRunning: Boolean,
+        sessionState: CaptionSessionState,
+        activeEngine: SpeechMode
+    ): Boolean = serviceRunning &&
+        (activeEngine == SpeechMode.GEMINI || sessionState == CaptionSessionState.STARTING)
 }

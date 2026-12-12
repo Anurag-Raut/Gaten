@@ -63,4 +63,56 @@ class SpeechAutoSelectTest {
             )
         )
     }
+
+    @Test
+    fun geminiFallsBackToEnhancedWhenInstalledOtherwiseStandardAfterKeyRemoval() {
+        assertEquals(
+            SpeechMode.ENHANCED,
+            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.GEMINI, enhancedInstalled = true)
+        )
+        assertEquals(
+            SpeechMode.STANDARD,
+            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.GEMINI, enhancedInstalled = false)
+        )
+        assertEquals(
+            SpeechMode.ENHANCED,
+            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.ENHANCED, enhancedInstalled = true)
+        )
+        assertEquals(
+            SpeechMode.STANDARD,
+            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.STANDARD, enhancedInstalled = true)
+        )
+    }
+
+    @Test
+    fun requiresStopForGeminiKeyRemovalOnlyWhenGeminiOrStarting() {
+        assertTrue(
+            SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
+                serviceRunning = true,
+                sessionState = CaptionSessionState.LISTENING,
+                activeEngine = SpeechMode.GEMINI
+            )
+        )
+        assertTrue(
+            SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
+                serviceRunning = true,
+                sessionState = CaptionSessionState.STARTING,
+                activeEngine = SpeechMode.STANDARD
+            )
+        )
+        assertFalse(
+            SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
+                serviceRunning = false,
+                sessionState = CaptionSessionState.IDLE,
+                activeEngine = SpeechMode.GEMINI
+            )
+        )
+        assertFalse(
+            SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
+                serviceRunning = true,
+                sessionState = CaptionSessionState.LISTENING,
+                activeEngine = SpeechMode.ENHANCED
+            )
+        )
+    }
 }

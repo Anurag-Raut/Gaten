@@ -8,11 +8,13 @@ enum class SpeechMode(
     val recommended: Boolean = false
 ) {
     STANDARD("standard", bundled = true),
-    ENHANCED("enhanced", recommended = true);
+    ENHANCED("enhanced", recommended = true),
+    GEMINI("gemini");
 
     fun speechEngine(): SpeechModel.Engine? = when (this) {
         STANDARD -> null
         ENHANCED -> SpeechModel.Engine.ENHANCED
+        GEMINI -> null
     }
 
     companion object {
@@ -80,6 +82,17 @@ object SpeechPreference {
             .apply()
         previous
     }
+
+    fun fallbackAfterGeminiKeyRemoval(context: Context, enhancedInstalled: Boolean): SpeechMode =
+        synchronized(lock) {
+            val prefs = prefs(context)
+            val previous = SpeechMode.fromId(prefs.getString(KEY_MODE, null))
+            val next = SpeechAutoSelect.modeAfterGeminiKeyRemoval(previous, enhancedInstalled)
+            if (next != previous) {
+                prefs.edit().putString(KEY_MODE, next.id).apply()
+            }
+            next
+        }
 
     fun restoreMode(context: Context, mode: SpeechMode) = synchronized(lock) {
         prefs(context).edit().putString(KEY_MODE, mode.id).apply()
