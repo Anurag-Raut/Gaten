@@ -172,14 +172,14 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                     sessionState = busState.sessionState,
                     activeEngine = busState.activeEngine
                 )
-                if (shouldStop) {
-                    LiveCaptionService.stopAndAwaitRelease(context)
-                }
                 GeminiApiKeyStore(context).clear()
                 SpeechPreference.fallbackAfterGeminiKeyRemoval(
                     context = context,
                     enhancedInstalled = SpeechModel.isInstalled(context)
                 )
+                if (shouldStop) {
+                    LiveCaptionService.stopAndAwaitRelease(context)
+                }
                 promise.resolve(settings(context))
             } catch (e: CancellationException) {
                 throw e
@@ -552,11 +552,14 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         val hasGeminiKey = GeminiApiKeyStore(context).hasKey()
         val isDownloading = downloading.isNotEmpty() || SpeechPack.isTransferring
         val running = LiveCaptionService.isRunning()
-        val activeEngine = when {
-            running -> busState.activeEngine
-            speechMode == SpeechMode.GEMINI && hasGeminiKey -> SpeechMode.GEMINI
-            speechMode == SpeechMode.ENHANCED && installed -> SpeechMode.ENHANCED
-            else -> SpeechMode.STANDARD
+        val activeEngine = if (running) {
+            busState.activeEngine
+        } else {
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = speechMode,
+                enhancedInstalled = installed,
+                hasGeminiKey = hasGeminiKey
+            )
         }
         val totalBytes = if (isDownloading) {
             packTotal(packState)

@@ -25,9 +25,10 @@ interface GeminiCredentials {
 
 class GeminiApiKeyStore(context: Context) : GeminiCredentials {
 
-    private val file = File(File(context.noBackupFilesDir, DIR), KEY_FILE)
+    private val appContext = context.applicationContext
+    private val file = File(File(appContext.noBackupFilesDir, DIR), KEY_FILE)
 
-    override fun hasKey(): Boolean = file.isFile
+    override fun hasKey(): Boolean = file.isFile && hasKeystoreAlias()
 
     override fun read(): String? {
         val stored = try {
@@ -37,64 +38,98 @@ class GeminiApiKeyStore(context: Context) : GeminiCredentials {
         }
         val parts = stored.trim().split(':', limit = 2)
         if (parts.size != 2) {
-            clear()
+            clearAndFallback()
             return null
         }
         return try {
             val key = key(createIfMissing = false)
             if (key == null) {
-                clear()
+                clearAndFallback()
                 return null
             }
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, base64(parts[0])))
             String(cipher.doFinal(base64(parts[1])), Charsets.UTF_8)
         } catch (_: GeneralSecurityException) {
-            clear()
+            clearAndFallback()
             null
         } catch (_: IllegalArgumentException) {
-            clear()
+            clearAndFallback()
             null
         }
     }
 
     override fun save(key: String): Boolean {
         try {
-            val secretKey = key(createIfMissing = true) ?: return false
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-            val ciphertext = cipher.doFinal(key.toByteArray(Charsets.UTF_8))
-            file.parentFile?.mkdirs()
-            val temp = File.createTempFile(file.name, PART, file.parentFile)
-            try {
-                temp.writeText(
-                    "${Base64.encodeToString(cipher.iv, FLAGS)}:${Base64.encodeToString(ciphertext, FLAGS)}"
-                )
-                if (!temp.renameTo(file)) {
-                    file.delete()
-                    if (!temp.renameTo(file)) {
-                        return false
-                    }
-                }
-            } finally {
-                temp.delete()
+            val secretKey = key(createIfMissing = true)
+            if (secretKey != null) {
+                return encryptAndWrite(key, secretKey)
             }
-            return true
         } catch (_: GeneralSecurityException) {
-            return false
         } catch (_: IOException) {
             return false
+        }
+        return try {
+            deleteAlias()
+            val regenerated = generateKey()
+            encryptAndWrite(key, regenerated)
+        } catch (_: GeneralSecurityException) {
+            false
+        } catch (_: IOException) {
+            false
         }
     }
 
     override fun clear(): Boolean {
         file.delete()
+        deleteAlias()
+        return !file.isFile && !hasKeystoreAlias()
+    }
+
+    private fun clearAndFallback() {
+        clear()
+        SpeechPreference.fallbackAfterGeminiKeyRemoval(
+            context = appContext,
+            enhancedInstalled = SpeechModel.isInstalled(appContext)
+        )
+    }
+
+    private fun encryptAndWrite(key: String, secretKey: SecretKey): Boolean {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val ciphertext = cipher.doFinal(key.toByteArray(Charsets.UTF_8))
+        file.parentFile?.mkdirs()
+        val temp = File.createTempFile(file.name, PART, file.parentFile)
+        try {
+            temp.writeText(
+                "${Base64.encodeToString(cipher.iv, FLAGS)}:${Base64.encodeToString(ciphertext, FLAGS)}"
+            )
+            if (!temp.renameTo(file)) {
+                file.delete()
+                if (!temp.renameTo(file)) {
+                    return false
+                }
+            }
+        } finally {
+            temp.delete()
+        }
+        return true
+    }
+
+    private fun hasKeystoreAlias(): Boolean = try {
+        keystore().containsAlias(ALIAS)
+    } catch (_: GeneralSecurityException) {
+        false
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun deleteAlias() {
         try {
             keystore().deleteEntry(ALIAS)
         } catch (_: GeneralSecurityException) {
         } catch (_: IOException) {
         }
-        return !hasKey() && key(createIfMissing = false) == null
     }
 
     private fun key(createIfMissing: Boolean): SecretKey? = try {
@@ -157,17 +192,26 @@ object GeminiApiKeyValidator {
             .build()
     }
 
+    fun hasValidCharacters(key: String): Boolean =
+        key.isNotEmpty() && key.all { ch -> ch.code in 0x21..0x7E }
+
     fun validate(rawKey: String): GeminiKeyValidationResult {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
             return GeminiKeyValidationResult.Invalid("GEMINI_KEY_EMPTY", "Enter a Gemini API key.")
         }
-        val request = Request.Builder()
-            .url(MODELS_URL)
-            .header(HEADER_API_KEY, trimmed)
-            .get()
-            .build()
+        if (!hasValidCharacters(trimmed)) {
+            return GeminiKeyValidationResult.Invalid(
+                "GEMINI_KEY_INVALID",
+                "API keys can only contain standard printable characters without spaces."
+            )
+        }
         return try {
+            val request = Request.Builder()
+                .url(MODELS_URL)
+                .header(HEADER_API_KEY, trimmed)
+                .get()
+                .build()
             client.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     GeminiKeyValidationResult.Valid

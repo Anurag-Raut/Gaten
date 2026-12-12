@@ -514,7 +514,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             title={STANDARD_SPEECH_NAME}
             summary={STANDARD_SPEECH_SHORT}
             selected={settings.speechMode === "standard"}
-            disabled={savingEngine || deletingPack}
+            disabled={savingEngine || deletingPack || removingGeminiKey}
             onPress={() => selectSpeechMode("standard")}
           />
           <View>
@@ -524,7 +524,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               summary={enhancedSummary}
               summaryLive={activeProgress != null}
               selected={settings.speechMode === "enhanced"}
-              disabled={savingEngine || deletingPack}
+              disabled={savingEngine || deletingPack || removingGeminiKey}
               onPress={handleEnhancedPress}
             />
             {settings.speechPackInstalled && !isDownloading && (
@@ -532,7 +532,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
                 <Button
                   variant="text"
                   label={deletingPack ? "Deleting" : deleteModelActionLabel(speechBytes)}
-                  disabled={deletingPack || savingEngine}
+                  disabled={deletingPack || savingEngine || removingGeminiKey}
                   leading={deletingPack ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
                   onPress={() => setConfirmingDelete(true)}
                 />
@@ -577,7 +577,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
                 <Button
                   variant="text"
                   label="Add API key"
-                  disabled={savingEngine || deletingPack}
+                  disabled={savingEngine || deletingPack || removingGeminiKey}
                   onPress={() => {
                     setGeminiKeyError(null);
                     setAddingGeminiKey(true);
@@ -632,6 +632,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
         <GeminiApiKeyDialog
           saving={savingGeminiKey}
           error={geminiKeyError}
+          onClearError={() => setGeminiKeyError(null)}
           onCancel={() => {
             setAddingGeminiKey(false);
             setGeminiKeyError(null);

@@ -21,6 +21,23 @@ internal object SpeechAutoSelect {
             currentMode
         }
 
+    fun resolveEffectiveMode(
+        preferredMode: SpeechMode,
+        enhancedInstalled: Boolean,
+        hasGeminiKey: Boolean
+    ): SpeechMode {
+        val adjusted = if (preferredMode == SpeechMode.GEMINI && !hasGeminiKey) {
+            modeAfterGeminiKeyRemoval(preferredMode, enhancedInstalled)
+        } else {
+            preferredMode
+        }
+        return when {
+            adjusted == SpeechMode.GEMINI && hasGeminiKey -> SpeechMode.GEMINI
+            adjusted == SpeechMode.ENHANCED && enhancedInstalled -> SpeechMode.ENHANCED
+            else -> SpeechMode.STANDARD
+        }
+    }
+
     fun requiresCaptionStopForEnhancedRemoval(
         serviceRunning: Boolean,
         sessionState: CaptionSessionState,

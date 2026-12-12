@@ -148,11 +148,15 @@ class LiveCaptionService : Service() {
     }
 
     private fun createRecognizer(): CaptionRecognizer {
-        val mode = SpeechPreference.mode(this)
-        if (mode == SpeechMode.GEMINI && GeminiApiKeyStore(this).hasKey()) {
+        val effectiveMode = SpeechAutoSelect.resolveEffectiveMode(
+            preferredMode = SpeechPreference.mode(this),
+            enhancedInstalled = SpeechModel.isInstalled(this),
+            hasGeminiKey = GeminiApiKeyStore(this).hasKey()
+        )
+        if (effectiveMode == SpeechMode.GEMINI) {
             return GeminiLiveRecognizer(this)
         }
-        if (mode == SpeechMode.ENHANCED && SpeechModel.isInstalled(this)) {
+        if (effectiveMode == SpeechMode.ENHANCED) {
             try {
                 return ReazonSpeechRecognizer(this)
             } catch (t: Throwable) {

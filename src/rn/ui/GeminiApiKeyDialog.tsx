@@ -12,11 +12,13 @@ import {spacing, typeScale} from "./tokens";
 export function GeminiApiKeyDialog({
   saving,
   error,
+  onClearError,
   onCancel,
   onSave,
 }: {
   saving: boolean;
   error: string | null;
+  onClearError?: () => void;
   onCancel: () => void;
   onSave: (apiKey: string) => void;
 }) {
@@ -70,11 +72,16 @@ export function GeminiApiKeyDialog({
       <View style={{gap: spacing.s}}>
         <TextField
           value={apiKey}
-          onChangeText={setApiKey}
+          onChangeText={(next) => {
+            setApiKey(next);
+            if (error != null) onClearError?.();
+          }}
           placeholder="Paste your API key"
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
+          autoComplete="off"
+          importantForAutofill="no"
           editable={!saving}
           accessibilityLabel="Gemini API key"
         />

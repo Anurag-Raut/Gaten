@@ -45,13 +45,15 @@ internal object GeminiLiveProtocol {
         val inputAudioTranscription = JSONObject()
             .put("languageCodes", JSONArray().put(LANGUAGE_CODE))
             .put("mode", TRANSCRIPTION_MODE)
+        val sessionResumption = JSONObject()
+        if (!resumptionHandle.isNullOrBlank()) {
+            sessionResumption.put("handle", resumptionHandle)
+        }
         val setup = JSONObject()
             .put("model", "models/$modelId")
             .put("generationConfig", generationConfig)
             .put("inputAudioTranscription", inputAudioTranscription)
-        if (!resumptionHandle.isNullOrBlank()) {
-            setup.put("sessionResumption", JSONObject().put("handle", resumptionHandle))
-        }
+            .put("sessionResumption", sessionResumption)
         return JSONObject().put("setup", setup).toString()
     }
 
@@ -96,9 +98,7 @@ internal object GeminiLiveProtocol {
         root.optJSONObject("serverContent")?.let { content ->
             content.optJSONObject("interimInputTranscription")?.let { interim ->
                 val text = interim.optString("text").trim()
-                if (text.isNotEmpty()) {
-                    events.add(ServerEvent.InterimTranscript(text))
-                }
+                events.add(ServerEvent.InterimTranscript(text))
             }
             content.optJSONObject("inputTranscription")?.let { final ->
                 val text = final.optString("text").trim()
@@ -153,8 +153,43 @@ internal class GeminiTranscriptAccumulator {
         }
     }
 
+    fun flushPending(onFinal: (String) -> Unit) {
+        if (pendingInterim.isNotEmpty()) {
+            val flushed = pendingInterim
+            pendingInterim = ""
+            onFinal(flushed)
+        }
+    }
+
     fun reset() {
         pendingInterim = ""
+    }
+}
+
+internal enum class GeminiCloseAction {
+    FAIL_INVALID_KEY,
+    FAIL_QUOTA_EXCEEDED,
+    RECONNECT,
+    RECONNECT_CLEAR_HANDLE,
+}
+
+internal object GeminiLivePolicy {
+    private val BACKOFF_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+
+    fun reconnectDelayMs(attempt: Int): Long? {
+        if (attempt < 1 || attempt > BACKOFF_DELAYS_MS.size) return null
+        return BACKOFF_DELAYS_MS[attempt - 1]
+    }
+
+    fun classifyClose(code: Int, reason: String?): GeminiCloseAction {
+        val kind = CaptionFailure.geminiFailureKindForClose(code, reason)
+        if (kind == GeminiFailureKind.INVALID_KEY) return GeminiCloseAction.FAIL_INVALID_KEY
+        if (kind == GeminiFailureKind.QUOTA_EXCEEDED) return GeminiCloseAction.FAIL_QUOTA_EXCEEDED
+        val text = reason?.lowercase().orEmpty()
+        if (text.contains("already_exists") || text.contains("already exists")) {
+            return GeminiCloseAction.RECONNECT_CLEAR_HANDLE
+        }
+        return GeminiCloseAction.RECONNECT
     }
 }
 
@@ -183,6 +218,7 @@ class GeminiLiveRecognizer(
 
     private var apiKey: String? = null
     private var webSocket: WebSocket? = null
+    private var drainingSocket: WebSocket? = null
     private var socketGeneration = 0
     private var setupComplete = false
     private var released = false
@@ -190,6 +226,7 @@ class GeminiLiveRecognizer(
     private var reconnectAttempts = 0
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var proactiveRefreshFuture: ScheduledFuture<*>? = null
+    private var drainingCloseFuture: ScheduledFuture<*>? = null
 
     @Volatile private var running = false
     @Volatile private var paused = false
@@ -206,7 +243,7 @@ class GeminiLiveRecognizer(
         paused = false
         submit {
             val loadedKey = credentials.read()?.trim()
-            if (loadedKey.isNullOrEmpty()) {
+            if (loadedKey.isNullOrEmpty() || !GeminiApiKeyValidator.hasValidCharacters(loadedKey)) {
                 running = false
                 deliver { onError(CaptionFailure.GEMINI_INVALID_KEY) }
                 return@submit
@@ -234,11 +271,10 @@ class GeminiLiveRecognizer(
         submit {
             synchronized(lock) {
                 if (released) return@synchronized
-                audioBufferFill = 0
-                transcript.reset()
                 if (setupComplete) {
-                    webSocket?.send(GeminiLiveProtocol.buildAudioStreamEndMessage())
+                    runCatching { webSocket?.send(GeminiLiveProtocol.buildAudioStreamEndMessage()) }
                 }
+                closeSocketLocked(resetSession = false)
             }
         }
     }
@@ -271,10 +307,11 @@ class GeminiLiveRecognizer(
         paused = false
         synchronized(lock) {
             released = true
-            closeSocketLocked(resetSession = true)
+            closeSocketLocked(resetSession = true, cancel = true)
             apiKey = null
         }
         executor.shutdownNow()
+        client.dispatcher.cancelAll()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()
     }
@@ -300,22 +337,43 @@ class GeminiLiveRecognizer(
         }
     }
 
-    private fun openSocketLocked() {
+    private fun openSocketLocked(gracefulHandoff: Boolean = false) {
         cancelTimersLocked()
         val key = apiKey
         if (key.isNullOrEmpty() || released || !running) return
         val old = webSocket
+        val oldReady = setupComplete
         socketGeneration++
         val token = socketGeneration
         setupComplete = false
         webSocket = null
-        if (old != null) {
-            runCatching { old.close(NORMAL_CLOSURE_CODE, "Reconnecting") }
+        audioBufferFill = 0
+        if (gracefulHandoff && old != null && oldReady) {
+            closeDrainingSocketLocked(flushInterim = true)
+            runCatching { old.send(GeminiLiveProtocol.buildAudioStreamEndMessage()) }
+            drainingSocket = old
+            scheduleDrainingCloseLocked()
+        } else {
+            closeDrainingSocketLocked(flushInterim = false)
+            if (!paused) {
+                transcript.flushPending { text -> deliver { onFinal(text) } }
+            } else {
+                transcript.reset()
+            }
+            if (old != null) {
+                runCatching { old.close(NORMAL_CLOSURE_CODE, "Reconnecting") }
+            }
         }
-        val request = Request.Builder()
-            .url(GeminiLiveProtocol.WEBSOCKET_URL)
-            .header(GeminiLiveProtocol.HEADER_API_KEY, key)
-            .build()
+        val request = try {
+            Request.Builder()
+                .url(GeminiLiveProtocol.WEBSOCKET_URL)
+                .header(GeminiLiveProtocol.HEADER_API_KEY, key)
+                .build()
+        } catch (_: IllegalArgumentException) {
+            running = false
+            deliver { onError(CaptionFailure.GEMINI_INVALID_KEY) }
+            return
+        }
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 submit {
@@ -357,10 +415,38 @@ class GeminiLiveRecognizer(
         val events = GeminiLiveProtocol.parseServerMessage(payload)
         if (events.isEmpty()) return
         synchronized(lock) {
-            if (released || !running || token != socketGeneration || webSocket !== ws) return
+            if (released || !running) return
+            if (ws === drainingSocket) {
+                if (!paused) {
+                    for (event in events) {
+                        when (event) {
+                            is GeminiLiveProtocol.ServerEvent.FinalTranscript -> {
+                                transcript.handle(
+                                    event = event,
+                                    onInterim = {},
+                                    onFinal = { text -> deliver { onFinal(text) } }
+                                )
+                            }
+                            GeminiLiveProtocol.ServerEvent.TurnComplete -> {
+                                transcript.handle(
+                                    event = event,
+                                    onInterim = {},
+                                    onFinal = { text -> deliver { onFinal(text) } }
+                                )
+                                closeDrainingSocketLocked(flushInterim = false)
+                                return
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                return
+            }
+            if (token != socketGeneration || webSocket !== ws) return
             for (event in events) {
                 when (event) {
                     GeminiLiveProtocol.ServerEvent.SetupComplete -> {
+                        closeDrainingSocketLocked(flushInterim = true)
                         setupComplete = true
                         reconnectAttempts = 0
                         scheduleProactiveRefreshLocked(token)
@@ -371,8 +457,9 @@ class GeminiLiveRecognizer(
                         }
                     }
                     is GeminiLiveProtocol.ServerEvent.GoAway -> {
+                        if (paused) return
                         reconnectAttempts = 0
-                        openSocketLocked()
+                        openSocketLocked(gracefulHandoff = true)
                         return
                     }
                     is GeminiLiveProtocol.ServerEvent.InterimTranscript,
@@ -393,16 +480,31 @@ class GeminiLiveRecognizer(
 
     private fun handleSocketClosed(token: Int, ws: WebSocket, code: Int, reason: String) {
         synchronized(lock) {
-            if (released || !running || token != socketGeneration || webSocket !== ws) return
+            if (released || !running) return
+            if (ws === drainingSocket) {
+                closeDrainingSocketLocked(flushInterim = true)
+                return
+            }
+            if (token != socketGeneration || webSocket !== ws) return
             webSocket = null
             setupComplete = false
             cancelTimersLocked()
             if (paused) return
-            val kind = CaptionFailure.geminiFailureKindForClose(code, reason)
-            if (kind == GeminiFailureKind.INVALID_KEY || kind == GeminiFailureKind.QUOTA_EXCEEDED) {
-                running = false
-                deliver { onError(CaptionFailure.geminiMessage(kind)) }
-                return
+            when (GeminiLivePolicy.classifyClose(code, reason)) {
+                GeminiCloseAction.FAIL_INVALID_KEY -> {
+                    running = false
+                    deliver { onError(CaptionFailure.GEMINI_INVALID_KEY) }
+                    return
+                }
+                GeminiCloseAction.FAIL_QUOTA_EXCEEDED -> {
+                    running = false
+                    deliver { onError(CaptionFailure.GEMINI_QUOTA_EXCEEDED) }
+                    return
+                }
+                GeminiCloseAction.RECONNECT_CLEAR_HANDLE -> {
+                    resumptionHandle = null
+                }
+                GeminiCloseAction.RECONNECT -> Unit
             }
             if (canReconnectLocked()) {
                 scheduleReconnectLocked()
@@ -415,7 +517,12 @@ class GeminiLiveRecognizer(
 
     private fun handleSocketFailure(token: Int, ws: WebSocket, error: Throwable, responseCode: Int?) {
         synchronized(lock) {
-            if (released || !running || token != socketGeneration || webSocket !== ws) return
+            if (released || !running) return
+            if (ws === drainingSocket) {
+                closeDrainingSocketLocked(flushInterim = true)
+                return
+            }
+            if (token != socketGeneration || webSocket !== ws) return
             webSocket = null
             setupComplete = false
             cancelTimersLocked()
@@ -437,11 +544,12 @@ class GeminiLiveRecognizer(
         }
     }
 
-    private fun canReconnectLocked(): Boolean = reconnectAttempts < MAX_RECONNECT_ATTEMPTS
+    private fun canReconnectLocked(): Boolean =
+        GeminiLivePolicy.reconnectDelayMs(reconnectAttempts + 1) != null
 
     private fun scheduleReconnectLocked() {
         reconnectAttempts++
-        val delayMs = RECONNECT_BASE_DELAY_MS * reconnectAttempts
+        val delayMs = GeminiLivePolicy.reconnectDelayMs(reconnectAttempts) ?: return
         reconnectFuture?.cancel(false)
         reconnectFuture = try {
             executor.schedule({
@@ -462,9 +570,9 @@ class GeminiLiveRecognizer(
         proactiveRefreshFuture = try {
             executor.schedule({
                 synchronized(lock) {
-                    if (!released && running && token == socketGeneration && webSocket != null) {
+                    if (!released && running && !paused && token == socketGeneration && webSocket != null) {
                         reconnectAttempts = 0
-                        openSocketLocked()
+                        openSocketLocked(gracefulHandoff = true)
                     }
                 }
             }, PROACTIVE_RECONNECT_MS, TimeUnit.MILLISECONDS)
@@ -473,12 +581,44 @@ class GeminiLiveRecognizer(
         }
     }
 
-    private fun closeSocketLocked(resetSession: Boolean) {
+    private fun scheduleDrainingCloseLocked() {
+        drainingCloseFuture?.cancel(false)
+        drainingCloseFuture = try {
+            executor.schedule({
+                synchronized(lock) {
+                    drainingCloseFuture = null
+                    closeDrainingSocketLocked(flushInterim = true)
+                }
+            }, HANDOFF_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    private fun closeDrainingSocketLocked(flushInterim: Boolean, cancel: Boolean = false) {
+        drainingCloseFuture?.cancel(false)
+        drainingCloseFuture = null
+        val draining = drainingSocket
+        drainingSocket = null
+        if (draining != null) {
+            if (cancel) {
+                runCatching { draining.cancel() }
+            } else {
+                runCatching { draining.close(NORMAL_CLOSURE_CODE, "Handoff complete") }
+            }
+        }
+        if (flushInterim && !paused) {
+            transcript.flushPending { text -> deliver { onFinal(text) } }
+        }
+    }
+
+    private fun closeSocketLocked(resetSession: Boolean, cancel: Boolean = false) {
         socketGeneration++
         setupComplete = false
         audioBufferFill = 0
         transcript.reset()
         cancelTimersLocked()
+        closeDrainingSocketLocked(flushInterim = false, cancel = cancel)
         if (resetSession) {
             resumptionHandle = null
             reconnectAttempts = 0
@@ -486,7 +626,11 @@ class GeminiLiveRecognizer(
         val current = webSocket
         webSocket = null
         if (current != null) {
-            runCatching { current.close(NORMAL_CLOSURE_CODE, "Stopped") }
+            if (cancel) {
+                runCatching { current.cancel() }
+            } else {
+                runCatching { current.close(NORMAL_CLOSURE_CODE, "Stopped") }
+            }
         }
     }
 
@@ -530,8 +674,7 @@ class GeminiLiveRecognizer(
         const val WRITE_TIMEOUT_SECONDS = 15L
         const val PING_INTERVAL_SECONDS = 25L
         const val NORMAL_CLOSURE_CODE = 1000
-        const val MAX_RECONNECT_ATTEMPTS = 2
-        const val RECONNECT_BASE_DELAY_MS = 1000L
         const val PROACTIVE_RECONNECT_MS = 9L * 60L * 1000L
+        const val HANDOFF_DRAIN_TIMEOUT_MS = 2_000L
     }
 }

@@ -59,7 +59,6 @@ internal object CaptionFailure {
                 text.contains("resource_exhausted") ||
                 text.contains("resource exhausted") ||
                 text.contains("429") -> GeminiFailureKind.QUOTA_EXCEEDED
-            code == 1008 && text.isNotEmpty() -> GeminiFailureKind.INVALID_KEY
             else -> GeminiFailureKind.SERVER_CLOSED
         }
     }

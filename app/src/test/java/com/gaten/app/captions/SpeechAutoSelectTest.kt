@@ -115,4 +115,56 @@ class SpeechAutoSelectTest {
             )
         )
     }
+
+    @Test
+    fun storedGeminiWithoutKeyResolvesToEnhancedWhenInstalledElseStandard() {
+        assertEquals(
+            SpeechMode.ENHANCED,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.GEMINI,
+                enhancedInstalled = true,
+                hasGeminiKey = false
+            )
+        )
+        assertEquals(
+            SpeechMode.STANDARD,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.GEMINI,
+                enhancedInstalled = false,
+                hasGeminiKey = false
+            )
+        )
+        assertEquals(
+            SpeechMode.GEMINI,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.GEMINI,
+                enhancedInstalled = true,
+                hasGeminiKey = true
+            )
+        )
+        assertEquals(
+            SpeechMode.ENHANCED,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.ENHANCED,
+                enhancedInstalled = true,
+                hasGeminiKey = false
+            )
+        )
+        assertEquals(
+            SpeechMode.STANDARD,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.ENHANCED,
+                enhancedInstalled = false,
+                hasGeminiKey = true
+            )
+        )
+        assertEquals(
+            SpeechMode.STANDARD,
+            SpeechAutoSelect.resolveEffectiveMode(
+                preferredMode = SpeechMode.STANDARD,
+                enhancedInstalled = true,
+                hasGeminiKey = true
+            )
+        )
+    }
 }

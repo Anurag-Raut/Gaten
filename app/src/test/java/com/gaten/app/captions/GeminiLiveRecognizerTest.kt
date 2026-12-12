@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,7 +26,8 @@ class GeminiLiveRecognizerTest {
         assertEquals(1, languages.length())
         assertEquals("ja-JP", languages.getString(0))
         assertEquals("VERBATIM", transcription.getString("mode"))
-        assertFalse(setup.has("sessionResumption"))
+        assertTrue(setup.has("sessionResumption"))
+        assertEquals(0, setup.getJSONObject("sessionResumption").length())
     }
 
     @Test
@@ -99,6 +101,103 @@ class GeminiLiveRecognizerTest {
 
         assertEquals(listOf("こんに", "ありがとう"), interims)
         assertEquals(listOf("こんにちは", "ありがとう"), finals)
+    }
+
+    @Test
+    fun emptyInterimClearsPendingAndEmitsEmptyInterim() {
+        val emptyEvents = GeminiLiveProtocol.parseServerMessage(
+            """{"serverContent":{"interimInputTranscription":{"text":""}}}"""
+        )
+        assertEquals(listOf(GeminiLiveProtocol.ServerEvent.InterimTranscript("")), emptyEvents)
+
+        val whitespaceEvents = GeminiLiveProtocol.parseServerMessage(
+            """{"serverContent":{"interimInputTranscription":{"text":"   "}}}"""
+        )
+        assertEquals(listOf(GeminiLiveProtocol.ServerEvent.InterimTranscript("")), whitespaceEvents)
+
+        val acc = GeminiTranscriptAccumulator()
+        val interims = mutableListOf<String>()
+        val finals = mutableListOf<String>()
+
+        acc.handle(GeminiLiveProtocol.ServerEvent.InterimTranscript("こんに"), interims::add, finals::add)
+        acc.handle(GeminiLiveProtocol.ServerEvent.InterimTranscript(""), interims::add, finals::add)
+        acc.handle(GeminiLiveProtocol.ServerEvent.TurnComplete, interims::add, finals::add)
+
+        assertEquals(listOf("こんに", ""), interims)
+        assertTrue(finals.isEmpty())
+    }
+
+    @Test
+    fun accumulatorFlushPendingEmitsOnceAndClearsState() {
+        val acc = GeminiTranscriptAccumulator()
+        val finals = mutableListOf<String>()
+
+        acc.handle(GeminiLiveProtocol.ServerEvent.InterimTranscript("途中"), {}, finals::add)
+        acc.flushPending(finals::add)
+        acc.flushPending(finals::add)
+
+        assertEquals(listOf("途中"), finals)
+    }
+
+    @Test
+    fun closeClassificationDistinguishesAuthQuotaAlreadyExistsAndReconnectable() {
+        assertEquals(
+            GeminiCloseAction.FAIL_INVALID_KEY,
+            GeminiLivePolicy.classifyClose(1008, "API key not valid")
+        )
+        assertEquals(
+            GeminiCloseAction.FAIL_INVALID_KEY,
+            GeminiLivePolicy.classifyClose(1008, "UNAUTHENTICATED")
+        )
+        assertEquals(
+            GeminiCloseAction.FAIL_QUOTA_EXCEEDED,
+            GeminiLivePolicy.classifyClose(1008, "RESOURCE_EXHAUSTED")
+        )
+        assertEquals(
+            GeminiCloseAction.RECONNECT,
+            GeminiLivePolicy.classifyClose(1008, "Session closed due to inactivity")
+        )
+        assertEquals(
+            GeminiCloseAction.RECONNECT,
+            GeminiLivePolicy.classifyClose(1008, "ABORTED")
+        )
+        assertEquals(
+            GeminiCloseAction.RECONNECT_CLEAR_HANDLE,
+            GeminiLivePolicy.classifyClose(1008, "ALREADY_EXISTS: session already open")
+        )
+        assertEquals(
+            GeminiCloseAction.RECONNECT_CLEAR_HANDLE,
+            GeminiLivePolicy.classifyClose(1008, "Session already exists")
+        )
+    }
+
+    @Test
+    fun backoffScheduleCapsAtThirtySecondsTotal() {
+        val delays = (1..5).map { GeminiLivePolicy.reconnectDelayMs(it) }
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L), delays)
+        assertEquals(30_000L, delays.filterNotNull().sum())
+        assertNull(GeminiLivePolicy.reconnectDelayMs(0))
+        assertNull(GeminiLivePolicy.reconnectDelayMs(6))
+    }
+
+    @Test
+    fun keyCharacterValidationAcceptsPrintableAsciiAndRejectsInvalidChars() {
+        assertTrue(GeminiApiKeyValidator.hasValidCharacters("AIzaSyD-123_abc~!"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters(""))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza key"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza\nkey"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza\rkey"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza\tkey"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza\u001Fkey"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza\u007Fkey"))
+        assertFalse(GeminiApiKeyValidator.hasValidCharacters("AIza日本語"))
+
+        val invalidKey = "secret-key\nwith-newline"
+        val result = GeminiApiKeyValidator.validate(invalidKey)
+        assertTrue(result is GeminiKeyValidationResult.Invalid)
+        val invalid = result as GeminiKeyValidationResult.Invalid
+        assertEquals("GEMINI_KEY_INVALID", invalid.code)
+        assertFalse(invalid.message.contains("secret-key"))
     }
 
     @Test

@@ -57,4 +57,36 @@ class CaptionFailureTest {
             CaptionFailure.geminiMessageForClose(1006, "")
         )
     }
+
+    @Test
+    fun gemini1008ClassifiesAuthSeparatelyFromInactivityAndAborted() {
+        assertEquals(
+            GeminiFailureKind.SERVER_CLOSED,
+            CaptionFailure.geminiFailureKindForClose(1008, "Session closed due to inactivity")
+        )
+        assertEquals(
+            GeminiFailureKind.SERVER_CLOSED,
+            CaptionFailure.geminiFailureKindForClose(1008, "ABORTED: stream interrupted")
+        )
+        assertEquals(
+            GeminiFailureKind.SERVER_CLOSED,
+            CaptionFailure.geminiFailureKindForClose(1008, "ALREADY_EXISTS: session active")
+        )
+        assertEquals(
+            GeminiFailureKind.INVALID_KEY,
+            CaptionFailure.geminiFailureKindForClose(1008, "API key not valid")
+        )
+        assertEquals(
+            GeminiFailureKind.INVALID_KEY,
+            CaptionFailure.geminiFailureKindForClose(1008, "UNAUTHENTICATED")
+        )
+        assertEquals(
+            GeminiFailureKind.INVALID_KEY,
+            CaptionFailure.geminiFailureKindForClose(1008, "PERMISSION_DENIED")
+        )
+        assertEquals(
+            GeminiFailureKind.QUOTA_EXCEEDED,
+            CaptionFailure.geminiFailureKindForClose(1008, "RESOURCE_EXHAUSTED")
+        )
+    }
 }
