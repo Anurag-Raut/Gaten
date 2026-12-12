@@ -26,7 +26,6 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.gaten.app.CaptionTileService
 import com.gaten.app.R
-import com.gaten.app.captions.CaptionAudioSource
 import com.gaten.app.captions.CaptionBoxLayout
 import com.gaten.app.captions.CaptionBus
 import com.gaten.app.captions.CaptionOutline
@@ -62,7 +61,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     private data class CaptionStateSnapshot(
         val sessionState: CaptionSessionState,
         val activeEngine: SpeechMode,
-        val audioSource: CaptionAudioSource,
         val silenceDetected: Boolean,
         val errorMessage: String?
     )
@@ -125,28 +123,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not save speech recognition mode.", e)
-            }
-        }
-    }
-
-    @ReactMethod
-    fun setAudioSource(sourceId: String, promise: Promise) {
-        val source = CaptionAudioSource.entries.firstOrNull { it.id == sourceId }
-        if (source == null) {
-            promise.reject(CODE_INVALID_AUDIO_SOURCE, "Unknown caption audio source: $sourceId")
-            return
-        }
-        scope.launch {
-            try {
-                CaptionPreferences.update(reactApplicationContext) { it.copy(audioSource = source) }
-                if (!LiveCaptionService.isRunning()) {
-                    CaptionBus.update { it.copy(audioSource = source) }
-                }
-                promise.resolve(settings(reactApplicationContext))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                promise.reject(CODE_SAVE_FAILED, e.message ?: "Could not save caption audio source.", e)
             }
         }
     }
@@ -399,7 +375,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 CaptionStateSnapshot(
                     sessionState = state.sessionState,
                     activeEngine = state.activeEngine,
-                    audioSource = state.audioSource,
                     silenceDetected = state.silenceDetected,
                     errorMessage = state.errorMessage
                 )
@@ -409,7 +384,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 val payload = Arguments.createMap().apply {
                     putString("sessionState", snapshot.sessionState.id)
                     putString("activeEngine", snapshot.activeEngine.id)
-                    putString("audioSource", snapshot.audioSource.id)
                     putBoolean("silenceDetected", snapshot.silenceDetected)
                     if (snapshot.errorMessage != null) {
                         putString("errorMessage", snapshot.errorMessage)
@@ -522,7 +496,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         } else {
             SpeechMode.STANDARD
         }
-        val audioSource = if (running) busState.audioSource else style.audioSource
         val totalBytes = if (isDownloading) {
             packTotal(packState)
         } else {
@@ -533,7 +506,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
             putString("speechMode", speechMode.id)
             putString("activeEngine", activeEngine.id)
             putString("sessionState", busState.sessionState.id)
-            putString("audioSource", audioSource.id)
             putBoolean("silenceDetected", busState.silenceDetected)
             if (busState.errorMessage != null) {
                 putString("errorMessage", busState.errorMessage)
@@ -699,7 +671,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         private const val CODE_STATUS_FAILED = "CAPTION_STATUS_FAILED"
         private const val CODE_SAVE_FAILED = "CAPTION_SAVE_FAILED"
         private const val CODE_INVALID_MODE = "INVALID_SPEECH_MODE"
-        private const val CODE_INVALID_AUDIO_SOURCE = "INVALID_AUDIO_SOURCE"
         private const val CODE_INVALID_ENGINE = "INVALID_SPEECH_ENGINE"
         private const val CODE_ALREADY_BUNDLED = "ENGINE_ALREADY_BUNDLED"
         private const val CODE_DOWNLOAD_IN_PROGRESS = "DOWNLOAD_IN_PROGRESS"

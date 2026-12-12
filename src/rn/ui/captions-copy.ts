@@ -19,7 +19,7 @@ export const ENHANCED_SPEECH_UNAVAILABLE =
 export const SPEECH_HELP_PARAGRAPHS = [
   "Live captions listen to the audio playing on your phone and show Japanese subtitles in a floating box over any app.",
   "Standard uses the speech recognizer built into your phone. Enhanced is an optional on-device Japanese model that downloads only when you confirm, then works offline. It is recommended for videos and background music.",
-  "Device audio captures what apps play, like Firefox or YouTube. Some apps block that; use Microphone as a fallback so the phone listens to its own speaker.",
+  "Captions capture what apps play, like Firefox or YouTube. Some apps block audio capture, so captions won't appear there.",
 ];
 
 export const SAMPLE_CAPTIONS: string[][] = [
@@ -77,8 +77,6 @@ export function formatMegabytes(bytes: number): string {
 export const STANDARD_SPEECH_SHORT = "Built in";
 
 export const ENHANCED_SPEECH_PLAY_ONLY = "Available from Google Play";
-
-export const DEVICE_AUDIO_CONSENT_NOTE = "Android asks to allow screen capture each time captions start.";
 
 export function enhancedSpeechShort(installed: boolean, bytes: number): string {
   if (installed) return "More accurate · Downloaded";

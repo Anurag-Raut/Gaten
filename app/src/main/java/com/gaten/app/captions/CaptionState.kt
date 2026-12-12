@@ -20,7 +20,6 @@ data class CaptionUiState(
     val lines: List<CaptionLine> = emptyList(),
     val interimText: String = "",
     val activeEngine: SpeechMode = SpeechMode.STANDARD,
-    val audioSource: CaptionAudioSource = CaptionAudioSource.DEVICE_AUDIO,
     val silenceDetected: Boolean = false,
     val errorMessage: String? = null
 ) {

@@ -21,11 +21,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class SystemSpeechRecognizer(
     context: Context,
-    audioSource: CaptionAudioSource,
 ) : CaptionRecognizer {
     override val mode: SpeechMode = SpeechMode.STANDARD
-    override val usesExternalPcm: Boolean =
-        audioSource == CaptionAudioSource.DEVICE_AUDIO && Build.VERSION.SDK_INT >= 33
+    override val usesExternalPcm: Boolean = Build.VERSION.SDK_INT >= 33
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())

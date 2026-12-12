@@ -9,10 +9,8 @@ internal object CaptionFailure {
     const val BACKGROUND_START_MESSAGE =
         "Android would not let Gaten start captions from the background. Open Gaten and try again."
 
-    fun startMessage(error: Throwable, source: CaptionAudioSource): String = when {
+    fun startMessage(error: Throwable): String = when {
         isBackgroundStartDenied(error) -> BACKGROUND_START_MESSAGE
-        error is SecurityException && source == CaptionAudioSource.MICROPHONE ->
-            "Android blocked microphone access for live captions. Allow the microphone for Gaten and try again."
         error is SecurityException ->
             "Android blocked device audio capture. Start captions again and accept the screen sharing prompt."
         else -> "Live captions could not start (${error.javaClass.simpleName})."
