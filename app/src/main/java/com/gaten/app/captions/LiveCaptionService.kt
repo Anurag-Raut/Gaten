@@ -28,6 +28,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.gaten.app.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class LiveCaptionService : Service() {
 
@@ -51,7 +54,7 @@ class LiveCaptionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        running = true
+        _running.value = true
         createChannel()
     }
 
@@ -90,7 +93,7 @@ class LiveCaptionService : Service() {
 
     override fun onDestroy() {
         tearDownSession()
-        running = false
+        _running.value = false
         super.onDestroy()
     }
 
@@ -545,11 +548,21 @@ class LiveCaptionService : Service() {
         private const val READS_PER_SECOND = 20
         private const val SILENCE_THRESHOLD_MS = 3500L
         private const val CAPTURE_JOIN_TIMEOUT_MS = 500L
+        private const val STOP_AWAIT_TIMEOUT_MS = 5_000L
         private val PLAYBACK_SAMPLE_RATES = intArrayOf(16000, 48000, 44100).toList()
 
-        @Volatile private var running = false
+        private val _running = MutableStateFlow(false)
 
-        fun isRunning(): Boolean = running
+        fun isRunning(): Boolean = _running.value
+
+        suspend fun stopAndAwaitRelease(context: Context, timeoutMs: Long = STOP_AWAIT_TIMEOUT_MS): Boolean {
+            if (!_running.value) return true
+            stop(context)
+            return withTimeoutOrNull(timeoutMs) {
+                _running.first { !it }
+                true
+            } ?: !_running.value
+        }
 
         fun startMediaProjection(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, LiveCaptionService::class.java)
@@ -572,7 +585,7 @@ class LiveCaptionService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!running) {
+            if (!_running.value) {
                 CaptionBus.update {
                     it.copy(
                         sessionState = CaptionSessionState.IDLE,
@@ -586,9 +599,8 @@ class LiveCaptionService : Service() {
             send(context, ACTION_STOP)
         }
 
-        /** Ends the session and leaves [message] where the Live captions screen shows it. */
         fun stopWithError(context: Context, message: String) {
-            if (!running) {
+            if (!_running.value) {
                 publishError(message)
                 return
             }
@@ -607,11 +619,11 @@ class LiveCaptionService : Service() {
         }
 
         fun pause(context: Context) {
-            if (running) send(context, ACTION_PAUSE)
+            if (_running.value) send(context, ACTION_PAUSE)
         }
 
         fun resume(context: Context) {
-            if (running) send(context, ACTION_RESUME)
+            if (_running.value) send(context, ACTION_RESUME)
         }
 
         private fun send(context: Context, action: String) {

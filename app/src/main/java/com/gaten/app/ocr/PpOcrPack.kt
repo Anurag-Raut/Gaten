@@ -253,6 +253,23 @@ internal object PpOcrPack {
         return true
     }
 
+    suspend fun remove(context: Context) {
+        val manager = manager(context)
+            ?: throw PpOcrModel.RemoveException("Play asset delivery is unavailable.")
+        try {
+            manager.removePack(PACK_NAME).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw PpOcrModel.RemoveException(
+                "Google Play could not remove the ${PACK_NAME} pack: ${e.message ?: e}",
+                e
+            )
+        }
+        _state.value = PpOcrPackState(status = AssetPackStatus.NOT_INSTALLED)
+        refreshNow(context)
+    }
+
     /**
      * True when the app was installed from Google Play, the only channel that can deliver the pack.
      * Read from the package manager rather than asked of Play Core, so a sideloaded build goes

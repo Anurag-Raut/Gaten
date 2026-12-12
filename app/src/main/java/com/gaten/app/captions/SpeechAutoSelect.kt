@@ -10,4 +10,14 @@ internal object SpeechAutoSelect {
         downloadWindowOpen &&
         !manualChoiceSinceDownloadBegan &&
         currentMode != SpeechMode.ENHANCED
+
+    fun modeAfterEnhancedRemoval(currentMode: SpeechMode): SpeechMode =
+        if (currentMode == SpeechMode.ENHANCED) SpeechMode.STANDARD else currentMode
+
+    fun requiresCaptionStopForEnhancedRemoval(
+        serviceRunning: Boolean,
+        sessionState: CaptionSessionState,
+        activeEngine: SpeechMode
+    ): Boolean = serviceRunning &&
+        (activeEngine == SpeechMode.ENHANCED || sessionState == CaptionSessionState.STARTING)
 }

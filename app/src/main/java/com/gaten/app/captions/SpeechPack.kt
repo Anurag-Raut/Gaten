@@ -153,6 +153,23 @@ internal object SpeechPack {
         return true
     }
 
+    suspend fun remove(context: Context) {
+        val manager = manager(context)
+            ?: throw SpeechModel.RemoveException("Play asset delivery is unavailable.")
+        try {
+            manager.removePack(PACK_NAME).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SpeechModel.RemoveException(
+                "Google Play could not remove the ${PACK_NAME} pack: ${e.message ?: e}",
+                e
+            )
+        }
+        _state.value = SpeechPackState(status = AssetPackStatus.NOT_INSTALLED)
+        refreshNow(context)
+    }
+
     fun isPlayInstall(context: Context): Boolean = PlayInstall.isPlayInstall(context) { e ->
         Log.w(TAG, "Could not read the installer of ${context.packageName}", e)
     }

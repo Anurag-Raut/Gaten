@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -68,6 +69,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloading = ConcurrentHashMap.newKeySet<String>()
+    private val deleting = AtomicBoolean(false)
     private var progressThrottle: SpeechDownloadProgressThrottle? = null
     private var downloadRecognizer: SpeechRecognizer? = null
 
@@ -182,6 +184,36 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 )
             } finally {
                 downloading.remove(engine.id)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun deleteSpeechPack(promise: Promise) {
+        if (downloading.isNotEmpty() || SpeechPack.isTransferring) {
+            promise.reject(CODE_DOWNLOAD_IN_PROGRESS, "Wait for the speech model download to finish before deleting it.")
+            return
+        }
+        if (!deleting.compareAndSet(false, true)) {
+            promise.reject(CODE_DELETE_IN_PROGRESS, "The speech model is already being deleted.")
+            return
+        }
+        val context = reactApplicationContext
+        scope.launch {
+            try {
+                SpeechModel.remove(context)
+                promise.resolve(settings(context))
+            } catch (e: CancellationException) {
+                promise.reject(CODE_DELETE_FAILED, "Deleting the speech model was cancelled.")
+                throw e
+            } catch (e: Exception) {
+                promise.reject(
+                    CODE_DELETE_FAILED,
+                    e.message ?: "The speech model could not be deleted.",
+                    e
+                )
+            } finally {
+                deleting.set(false)
             }
         }
     }
@@ -672,6 +704,8 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         private const val CODE_ALREADY_BUNDLED = "ENGINE_ALREADY_BUNDLED"
         private const val CODE_DOWNLOAD_IN_PROGRESS = "DOWNLOAD_IN_PROGRESS"
         private const val CODE_DOWNLOAD_CANCELLED = "DOWNLOAD_CANCELLED"
+        private const val CODE_DELETE_IN_PROGRESS = "DELETE_IN_PROGRESS"
+        private const val CODE_DELETE_FAILED = "SPEECH_DELETE_FAILED"
         private const val CODE_SESSION_FAILED = "CAPTION_SESSION_FAILED"
         private const val CODE_ADD_TILE = "E_CAPTION_ADD_TILE"
     }

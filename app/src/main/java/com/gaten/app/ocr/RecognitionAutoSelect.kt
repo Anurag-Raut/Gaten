@@ -35,4 +35,7 @@ internal object RecognitionAutoSelect {
         downloadWindowOpen &&
         !manualChoiceSinceDownloadBegan &&
         currentMode != RecognitionMode.PP_MEDIUM
+
+    fun modeAfterEnhancedRemoval(currentMode: RecognitionMode): RecognitionMode =
+        if (currentMode == RecognitionMode.PP_MEDIUM) RecognitionMode.ML_KIT else currentMode
 }

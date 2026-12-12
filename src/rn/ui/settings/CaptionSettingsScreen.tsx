@@ -19,12 +19,15 @@ import {
   sessionStateLabel,
 } from "../captions-copy";
 import {Button, Icon, StatusDot} from "../components";
+import {deleteModelActionLabel} from "../delete-model-confirm";
+import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
 import {InkIcon} from "../InkIcon";
 import {openSettingsPage, type SettingsStackParamList} from "../navigation";
 import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
+import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {shape, spacing, typeScale} from "../tokens";
 import {captionPresetName} from "./CaptionStyleScreen";
@@ -206,7 +209,9 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
   );
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgressLike | null>(null);
   const [confirmingDownload, setConfirmingDownload] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [downloadRequested, setDownloadRequested] = useState(false);
+  const [deletingPack, setDeletingPack] = useState(false);
   const [savingEngine, setSavingEngine] = useState(false);
   const [togglingSession, setTogglingSession] = useState(false);
   const readSeq = useRef(0);
@@ -347,7 +352,32 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
       });
   };
 
+  const startDeleteSpeechPack = () => {
+    if (!mounted.current || deletingPack || isDownloading) return;
+    readSeq.current += 1;
+    setDeletingPack(true);
+    void GatenCaptions.deleteSpeechPack()
+      .then((next) => {
+        if (mounted.current) {
+          setSettings(next);
+          setDownloadProgress(null);
+        }
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "Enhanced speech model could not be deleted.";
+        void GatenPlatform.toast(message);
+        refresh();
+      })
+      .finally(() => {
+        if (mounted.current) setDeletingPack(false);
+      });
+  };
+
   const handleEnhancedPress = () => {
+    if (deletingPack) return;
     if (settings.speechPackInstalled) {
       selectSpeechMode("enhanced");
       return;
@@ -509,7 +539,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
             title={STANDARD_SPEECH_NAME}
             summary={STANDARD_SPEECH_SHORT}
             selected={settings.speechMode === "standard"}
-            disabled={savingEngine}
+            disabled={savingEngine || deletingPack}
             onPress={() => selectSpeechMode("standard")}
           />
           <View>
@@ -519,9 +549,20 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               summary={enhancedSummary}
               summaryLive={activeProgress != null}
               selected={settings.speechMode === "enhanced"}
-              disabled={savingEngine}
+              disabled={savingEngine || deletingPack}
               onPress={handleEnhancedPress}
             />
+            {settings.speechPackInstalled && !isDownloading && (
+              <View style={{alignItems: "flex-start", marginStart: 24, marginTop: -spacing.s, marginBottom: spacing.xs}}>
+                <Button
+                  variant="text"
+                  label={deletingPack ? "Deleting" : deleteModelActionLabel(speechBytes)}
+                  disabled={deletingPack || savingEngine}
+                  leading={deletingPack ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
+                  onPress={() => setConfirmingDelete(true)}
+                />
+              </View>
+            )}
             {!settings.speechPackInstalled && activeProgress != null && (
               <View style={{marginBottom: spacing.m, marginStart: 24 + spacing.m}}>
                 <DownloadBar progress={activeProgress} />
@@ -566,6 +607,18 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           onConfirm={() => {
             setConfirmingDownload(false);
             startEnhancedDownload();
+          }}
+        />
+      )}
+
+      {confirmingDelete && (
+        <DeleteModelConfirmDialog
+          kind="speech"
+          bytes={speechBytes}
+          onCancel={() => setConfirmingDelete(false)}
+          onConfirm={() => {
+            setConfirmingDelete(false);
+            startDeleteSpeechPack();
           }}
         />
       )}

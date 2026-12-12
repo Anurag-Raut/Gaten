@@ -51,5 +51,31 @@ object SpeechModel {
         )
     }
 
+    suspend fun remove(context: Context) {
+        val previousMode = SpeechPreference.fallbackToStandardAfterRemoval(context)
+        try {
+            val busState = CaptionBus.state.value
+            if (SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
+                    serviceRunning = LiveCaptionService.isRunning(),
+                    sessionState = busState.sessionState,
+                    activeEngine = busState.activeEngine
+                )
+            ) {
+                val stopped = LiveCaptionService.stopAndAwaitRelease(context)
+                if (!stopped) {
+                    throw RemoveException("Could not stop live captions before deleting the speech model.")
+                }
+            }
+            SpeechPack.remove(context)
+        } catch (e: Throwable) {
+            if (previousMode != SpeechPreference.mode(context) && isInstalled(context)) {
+                SpeechPreference.restoreMode(context, previousMode)
+            }
+            throw e
+        }
+    }
+
     class DownloadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+    class RemoveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 }
