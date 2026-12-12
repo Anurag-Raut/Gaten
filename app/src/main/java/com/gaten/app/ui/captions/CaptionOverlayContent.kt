@@ -75,7 +75,8 @@ import kotlin.math.ceil
 
 internal const val CaptionLineHeightFactor = 1.38f
 internal const val CaptionVerticalPaddingDp = 8
-internal const val CaptionHorizontalPaddingDp = 14
+// Clears the 18dp edge-handle strip so the accent resize bars never crowd the text.
+internal const val CaptionHorizontalPaddingDp = 26
 internal const val CaptionMaxHeightDp = 480
 
 private const val InterimAlpha = 0.68f
