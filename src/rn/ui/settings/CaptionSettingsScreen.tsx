@@ -25,6 +25,7 @@ import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
 import {GeminiApiKeyDialog} from "../GeminiApiKeyDialog";
+import type {IconName} from "../icons";
 import {InkIcon} from "../InkIcon";
 import {openSettingsPage, type SettingsStackParamList} from "../navigation";
 import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onboarding-steps";
@@ -61,6 +62,7 @@ function RecommendedBadge({label}: {label: string}) {
 }
 
 function SpeechModeRow({
+  icon,
   title,
   summary,
   summaryLive = false,
@@ -69,6 +71,7 @@ function SpeechModeRow({
   disabled,
   onPress,
 }: {
+  icon: IconName;
   title: string;
   summary: string;
   summaryLive?: boolean;
@@ -95,7 +98,7 @@ function SpeechModeRow({
         opacity: disabled ? 0.5 : 1,
       }}
     >
-      <RowIcon name="mic" />
+      <RowIcon name={icon} />
       <View style={{flex: 1, minWidth: 0}}>
         <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
           <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
@@ -511,6 +514,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
 
         <SettingsGroup title="Speech recognition" style={{marginTop: spacing.xl}}>
           <SpeechModeRow
+            icon="mic"
             title={STANDARD_SPEECH_NAME}
             summary={STANDARD_SPEECH_SHORT}
             selected={settings.speechMode === "standard"}
@@ -519,6 +523,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           />
           <View>
             <SpeechModeRow
+              icon="memory"
               title={ENHANCED_SPEECH_NAME}
               badge="Recommended"
               summary={enhancedSummary}
@@ -558,6 +563,7 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
           </View>
           <View>
             <SpeechModeRow
+              icon="cloud"
               title={GEMINI_SPEECH_NAME}
               summary={GEMINI_SPEECH_SHORT}
               selected={settings.speechMode === "gemini"}

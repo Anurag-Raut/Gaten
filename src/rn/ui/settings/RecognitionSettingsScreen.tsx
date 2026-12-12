@@ -33,6 +33,7 @@ import {deleteModelActionLabel} from "../delete-model-confirm";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
+import type {IconName} from "../icons";
 import {downloadProgressText} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
 import {
@@ -76,6 +77,7 @@ function RecommendedBadge({label}: {label: string}) {
 
 /** One selectable engine: title, the benefit line, and a check on the selected one. */
 function ModeRow({
+  icon,
   title,
   summary,
   summaryLive = false,
@@ -85,6 +87,7 @@ function ModeRow({
   disabled,
   onPress,
 }: {
+  icon: IconName;
   title: string;
   summary: string;
   /** Announce a changing state line (a running download) as it replaces the benefit line. */
@@ -113,7 +116,7 @@ function ModeRow({
         opacity: disabled ? 0.5 : 1,
       }}
     >
-      <RowIcon name="text_snippet" />
+      <RowIcon name={icon} />
       <View style={{flex: 1, minWidth: 0}}>
         <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
           <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
@@ -179,6 +182,7 @@ function EngineRow({
   return (
     <View>
       <ModeRow
+        icon={engine.bundled ? "text_snippet" : "memory"}
         title={engine.name}
         summary={summary}
         summaryLive={progressShown != null}
