@@ -52,7 +52,6 @@ import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.JmdictRepository
 import com.gaten.app.dict.ScannedWord
 import com.gaten.app.dict.WordScanner
-import com.gaten.app.media.MediaPauser
 import com.gaten.app.ui.lookup.LookupSheetHost
 import com.gaten.app.ui.theme.GatenTheme
 import com.gaten.app.ui.theme.Motion
@@ -71,10 +70,10 @@ private const val TAG = "Gaten"
 private const val FocusBounceMs = 200L
 private const val ExitWindowMs = 320L
 
-class CaptionLookupController(
+internal class CaptionLookupController(
     private val service: AccessibilityService,
     private val windowManager: WindowManager,
-    private val mediaPauser: MediaPauser
+    private val mediaHold: CaptionMediaHold
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -97,7 +96,7 @@ class CaptionLookupController(
             if (shouldPauseCaptions) {
                 LiveCaptionService.pause(service)
             }
-            mediaPauser.pause()
+            mediaHold.acquire(CaptionMediaHold.Owner.LOOKUP)
             lookupJob = scope.launch {
                 val (words, touched) = withContext(Dispatchers.IO) {
                     scanLineWords(lineText, charOffset)
@@ -115,7 +114,7 @@ class CaptionLookupController(
             if (current != null) {
                 finishClose(resume = false, target = current)
             } else {
-                mediaPauser.discard()
+                mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
                 pausedCaptions = false
             }
         }
@@ -129,7 +128,7 @@ class CaptionLookupController(
             if (current != null) {
                 finishClose(resume = false, target = current)
             } else {
-                mediaPauser.discard()
+                mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
                 pausedCaptions = false
             }
             mainHandler.removeCallbacksAndMessages(null)
@@ -334,13 +333,13 @@ class CaptionLookupController(
         if (resume) {
             resumeAfterLookup()
         } else {
-            mediaPauser.discard()
+            mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
             pausedCaptions = false
         }
     }
 
     private fun resumeAfterLookup() {
-        mediaPauser.resume()
+        mediaHold.release(CaptionMediaHold.Owner.LOOKUP)
         if (pausedCaptions) {
             pausedCaptions = false
             LiveCaptionService.resume(service)

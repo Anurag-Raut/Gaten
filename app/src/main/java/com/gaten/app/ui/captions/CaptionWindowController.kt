@@ -67,12 +67,21 @@ private const val HiddenHandleOffsetPx = 0
 class CaptionWindowController(
     private val service: AccessibilityService,
     private val windowManager: WindowManager,
-    private val mediaPauser: MediaPauser,
     private val onOpenSettings: () -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val lookupController = CaptionLookupController(service, windowManager, mediaPauser)
+
+    // The caption overlay keeps its own pauser, separate from the screen lookup's: a caption pause
+    // can last minutes, and a screen lookup opened or interrupted meanwhile must neither resume nor
+    // forget the video the caption pause stopped.
+    private val mediaPauser = MediaPauser(service)
+    private val mediaHold = CaptionMediaHold(
+        pause = { mediaPauser.pause() },
+        resume = { mediaPauser.resume() },
+        discard = { mediaPauser.discard() }
+    )
+    private val lookupController = CaptionLookupController(service, windowManager, mediaHold)
     private val accessibilityManager = service.getSystemService(AccessibilityManager::class.java)
 
     private val uiStateHolder = mutableStateOf(CaptionBus.state.value)
@@ -87,6 +96,10 @@ class CaptionWindowController(
     private var temporarilyHidden = false
     private var overlayFailed = false
     private var lastSessionState = CaptionSessionState.IDLE
+    private var mediaSessionState = CaptionSessionState.IDLE
+    private var textBounds: Rect? = null
+    private var appliedTouchRegion: Rect? = null
+    private var touchRegionApplied = false
     private var hideFinishRunnable: Runnable? = null
     private var parkHandleRunnable: Runnable? = null
     private var handleParkedAtCorner = false
@@ -222,6 +235,8 @@ class CaptionWindowController(
             activeGesture = null
             liveBoxRect = null
             lookupController.destroy()
+            mediaHold.drop()
+            mediaPauser.release()
             detachAll()
             mainHandler.removeCallbacksAndMessages(null)
             scope.cancel()
@@ -240,6 +255,7 @@ class CaptionWindowController(
         if (destroyed) return
         val previousState = lastSessionState
         lastSessionState = ui.sessionState
+        syncMediaHold(ui.sessionState)
         if (overlayFailed) {
             val restarted = ui.sessionState == CaptionSessionState.STARTING &&
                 previousState != CaptionSessionState.STARTING
@@ -286,14 +302,11 @@ class CaptionWindowController(
         val currentBox = boxWindow
         if (currentBox == null) {
             // A failed attach throws; syncWindows turns that into the overlay failure path.
-            boxWindow = attachBoxWindow(boxRect, style.boxLocked)
+            boxWindow = attachBoxWindow(boxRect)
         } else {
-            val baseFlags = baseWindowFlags()
-            val nextFlags = if (style.boxLocked) {
-                baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            } else {
-                baseFlags
-            }
+            // Locked or not, the box stays touchable so caption words can be tapped; locking only
+            // turns off the move and resize gestures. See applyBoxTouchRegion for pass-through.
+            val nextFlags = baseWindowFlags()
             val p = currentBox.params
             val changed = p.x != boxRect.left ||
                 p.y != boxRect.top ||
@@ -309,6 +322,7 @@ class CaptionWindowController(
                 updateWindowLayout(currentBox.view, p)
             }
         }
+        applyBoxTouchRegion()
 
         val handleNeeded = !style.boxLocked || style.showLockPill || ui.silenceDetected
         if (!handleNeeded) {
@@ -323,7 +337,7 @@ class CaptionWindowController(
         }
     }
 
-    private fun attachBoxWindow(boxRect: Rect, locked: Boolean): AttachedWindow {
+    private fun attachBoxWindow(boxRect: Rect): AttachedWindow {
         val host = CaptionOverlayHost()
         val root = CaptionTouchRoot(service)
         root.setViewTreeLifecycleOwner(host)
@@ -346,7 +360,8 @@ class CaptionWindowController(
                             onGestureEnd = { onGestureEnd() },
                             onTapWord = { lineText, charOffset ->
                                 lookupController.openLookup(lineText, charOffset)
-                            }
+                            },
+                            onTextBounds = { bounds -> onTextBoundsChanged(bounds) }
                         )
                     }
                 }
@@ -360,17 +375,12 @@ class CaptionWindowController(
             )
         )
 
-        val flags = if (locked) {
-            baseWindowFlags() or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        } else {
-            baseWindowFlags()
-        }
         val params = createLayoutParams(
             width = boxRect.width(),
             height = boxRect.height(),
             x = boxRect.left,
             y = boxRect.top,
-            flags = flags
+            flags = baseWindowFlags()
         )
         host.onCreate()
         try {
@@ -533,6 +543,45 @@ class CaptionWindowController(
             p.y = nextY
             p.flags = flags
             updateWindowLayout(handle.view, p)
+        }
+    }
+
+    /** Pauses or resumes the background media as the caption session pauses and resumes. */
+    private fun syncMediaHold(next: CaptionSessionState) {
+        val previous = mediaSessionState
+        mediaSessionState = next
+        when (captionMediaActionFor(previous, next)) {
+            CaptionMediaAction.ACQUIRE_SESSION -> mediaHold.acquire(CaptionMediaHold.Owner.SESSION)
+            CaptionMediaAction.RELEASE_SESSION -> mediaHold.release(CaptionMediaHold.Owner.SESSION)
+            CaptionMediaAction.DROP -> mediaHold.drop()
+            CaptionMediaAction.NONE -> Unit
+        }
+    }
+
+    private fun onTextBoundsChanged(bounds: Rect?) {
+        if (destroyed || textBounds == bounds) return
+        textBounds = bounds
+        applyBoxTouchRegion()
+    }
+
+    /**
+     * Where the box takes touches. Unlocked, the whole box does (drag, resize, taps). Locked, only
+     * the caption text does on Android 14+, so taps on the empty rest of the box still reach the
+     * video below; older releases cannot shape a window's touch area, so the whole locked box takes
+     * touches there, which still leaves everything outside it alone.
+     */
+    private fun applyBoxTouchRegion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val box = boxWindow ?: return
+        val region = if (styleStateHolder.value.boxLocked) textBounds ?: Rect() else null
+        if (touchRegionApplied && region == appliedTouchRegion) return
+        val surface = box.view.rootSurfaceControl ?: return
+        try {
+            surface.setTouchableRegion(region?.let { android.graphics.Region(it) })
+            appliedTouchRegion = region
+            touchRegionApplied = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not set the caption box touch region", e)
         }
     }
 
@@ -833,6 +882,9 @@ class CaptionWindowController(
     private fun detachBox() {
         val current = boxWindow ?: return
         boxWindow = null
+        textBounds = null
+        appliedTouchRegion = null
+        touchRegionApplied = false
         detachWindow(current)
     }
 
