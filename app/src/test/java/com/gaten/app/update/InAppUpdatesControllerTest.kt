@@ -481,6 +481,81 @@ class InAppUpdatesControllerTest {
     }
 
     @Test
+    fun `downloaded while backgrounded with lookup open defers and completes when lookup closes`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        assertTrue(session.pendingSilentComplete)
+        assertTrue(platform.logs.any { it.contains("lookup") })
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `stopping while ready with lookup open defers and retries when lookup closes in background`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
+    fun `busy cleared while foreground does not silently complete and leaves ready shown`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.candidate = downloaded()
+        controller.onResume()
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(0, platform.completeCalls)
+        assertEquals(UpdatePrompt.READY, controller.prompt)
+    }
+
+    @Test
+    fun `busy cleared stays deferred while another busy reason remains active`() {
+        offerAndAccept()
+        controller.onFlowResult(Activity.RESULT_OK)
+        platform.captionsRunning = true
+        platform.lookupOpen = true
+        controller.onStop(changingConfigurations = false)
+        broadcast(InstallStatus.DOWNLOADED)
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.lookupOpen = false
+        controller.onBusyCleared()
+        assertEquals(0, platform.completeCalls)
+        assertTrue(session.pendingSilentComplete)
+        platform.captionsRunning = false
+        controller.onBusyCleared()
+        assertEquals(1, platform.completeCalls)
+        assertFalse(session.pendingSilentComplete)
+        assertNull(platform.timeout)
+    }
+
+    @Test
     fun `a new process resuming during a download keeps checking without advancing the clock`() {
         val fresh = UpdateSession()
         val emptyStore = FakeStore()
@@ -588,6 +663,7 @@ class InAppUpdatesControllerTest {
         var storeOpens = 0
         var promptChanges = 0
         var captionsRunning = false
+        var lookupOpen = false
         val startedFlows = mutableListOf<Int>()
         val warnings = mutableListOf<String>()
         val logs = mutableListOf<String>()
@@ -629,7 +705,11 @@ class InAppUpdatesControllerTest {
             logs += message
         }
 
-        override fun areCaptionsRunning(): Boolean = captionsRunning
+        override fun busyReason(): String? = when {
+            captionsRunning -> "captions"
+            lookupOpen -> "lookup"
+            else -> null
+        }
 
         fun failCompleteUpdate(error: Exception) {
             checkNotNull(onCompleteFailure)(error)

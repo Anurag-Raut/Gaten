@@ -52,6 +52,7 @@ import com.gaten.app.trigger.FloatingTriggerButton
 import com.gaten.app.trigger.TriggerPreferences
 import com.gaten.app.ui.captions.CaptionWindowController
 import com.gaten.app.ui.overlay.OverlayWindowController
+import com.gaten.app.update.InAppUpdates
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -211,6 +212,7 @@ class GatenAccessibilityService : AccessibilityService() {
                 overlayGeometry = null
                 syncFloatingButton()
                 captionController?.restoreAfterCapture()
+                syncLookupActive()
             },
             // onAutoDismiss: the overlay closed itself, so the capture behind it must go stale even
             // if its screenshot is still on its way.
@@ -540,6 +542,7 @@ class GatenAccessibilityService : AccessibilityService() {
         }
         BitmapRepository.clear()
         captionController?.restoreAfterCapture()
+        syncLookupActive()
     }
 
     override fun onInterrupt() {}
@@ -846,6 +849,16 @@ class GatenAccessibilityService : AccessibilityService() {
         pendingGeometry = null
         syncFloatingButton()
         captionController?.restoreAfterCapture()
+        syncLookupActive()
+    }
+
+    private fun syncLookupActive() {
+        val active = captureToken.busy || overlay.isShowing
+        val wasActive = lookupActive
+        lookupActive = active
+        if (wasActive && !active) {
+            InAppUpdates.onBusyCleared()
+        }
     }
 
     private fun registerScreenReceiver() {
@@ -924,6 +937,11 @@ class GatenAccessibilityService : AccessibilityService() {
             instance?.mainHandler?.post { instance?.dismissForAppExit() }
         }
 
+        @Volatile
+        private var lookupActive = false
+
+        fun isLookupActive(): Boolean = lookupActive
+
         /** When the running capture pipeline was triggered, in elapsedRealtime ms; 0 between triggers. */
         @Volatile
         private var triggerAtMs = 0L
@@ -978,6 +996,7 @@ class GatenAccessibilityService : AccessibilityService() {
                 // The token this capture runs under: it is what every callback and every delayed
                 // step is checked against, so a trigger that is overtaken is dropped, not shown.
                 val token = service.captureToken.start()
+                service.syncLookupActive()
                 service.capturePackage = service.foregroundPackage
                 service.lookupFromBubble = fromBubble
                 // A capture is only valid for the display it was accepted on: a rotation before the

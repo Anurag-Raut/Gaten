@@ -23,6 +23,7 @@ import com.gaten.app.dict.headwordFor
 import com.gaten.app.rn.GatenLookupSheetModule
 import com.gaten.app.rn.ReactHostLifecycle
 import com.gaten.app.ui.theme.AccentThemeOverlay
+import com.gaten.app.update.InAppUpdates
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -115,6 +116,7 @@ object LookupSheetHost {
                 if (visible === view) visible = null
                 surface.stop()
                 ReactHostLifecycle.onSheetSessionClosed()
+                InAppUpdates.onBusyCleared()
             }
         }.also {
             visible = view

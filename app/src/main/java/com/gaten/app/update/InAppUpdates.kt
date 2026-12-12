@@ -20,11 +20,13 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.gaten.app.GatenAccessibilityService
 import com.gaten.app.PlayInstall
 import com.gaten.app.captions.CaptionBus
 import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.rn.GatenBridgeEmitter
+import com.gaten.app.ui.lookup.LookupSheetHost
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -58,6 +60,7 @@ internal class UpdateSession {
     var restartAttempted = false
     var foreground = false
     var silentCompleting = false
+    @Volatile
     var pendingSilentComplete = false
 }
 
@@ -82,7 +85,7 @@ internal interface UpdatePlatform {
     fun promptChanged()
     fun warn(message: String, error: Throwable? = null)
     fun log(message: String) = Unit
-    fun areCaptionsRunning(): Boolean = false
+    fun busyReason(): String? = null
 }
 
 internal class UpdateController(
@@ -121,6 +124,11 @@ internal class UpdateController(
         if (session.prompt == UpdatePrompt.READY || session.pendingSilentComplete) {
             trySilentComplete()
         }
+    }
+
+    fun onBusyCleared() {
+        if (session.foreground || !session.pendingSilentComplete) return
+        trySilentComplete()
     }
 
     fun accept() {
@@ -271,9 +279,10 @@ internal class UpdateController(
 
     private fun trySilentComplete() {
         if (session.restartCompleting || session.silentCompleting || session.restartAttempted) return
-        if (platform.areCaptionsRunning()) {
+        val reason = platform.busyReason()
+        if (reason != null) {
             session.pendingSilentComplete = true
-            platform.log("silent complete deferred: captions active")
+            platform.log("silent complete deferred: $reason active")
             return
         }
         session.pendingSilentComplete = false
@@ -503,8 +512,13 @@ private object ProcessAppUpdates {
             Log.w(TAG, message)
         }
 
-        override fun areCaptionsRunning(): Boolean =
-            LiveCaptionService.isRunning() || CaptionBus.state.value.sessionState in ACTIVE_CAPTION_STATES
+        override fun busyReason(): String? = when {
+            LiveCaptionService.isRunning() || CaptionBus.state.value.sessionState in ACTIVE_CAPTION_STATES ->
+                "captions"
+            GatenAccessibilityService.isLookupActive() || LookupSheetHost.currentView() != null ->
+                "lookup"
+            else -> null
+        }
     }
 
     fun attach(
@@ -553,6 +567,15 @@ private object ProcessAppUpdates {
 
     fun onStop(changingConfigurations: Boolean) {
         controller?.onStop(changingConfigurations)
+    }
+
+    fun onBusyCleared() {
+        if (!processUpdateSession.pendingSilentComplete) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            controller?.onBusyCleared()
+        } else {
+            handler.post { controller?.onBusyCleared() }
+        }
     }
 
     fun onFlowResult(resultCode: Int) {
@@ -659,5 +682,9 @@ class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleOb
 
     companion object {
         fun currentPrompt(context: Context): UpdatePrompt = ProcessAppUpdates.currentPrompt(context)
+
+        fun onBusyCleared() {
+            ProcessAppUpdates.onBusyCleared()
+        }
     }
 }
