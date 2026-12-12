@@ -8,8 +8,18 @@
  * The header's three dots and the menu they open: a card of actions in the top trailing corner, over
  * the button that raised it. A tap outside it, or Back, closes it.
  */
-import React, {useState} from "react";
-import {Modal, Pressable, ScrollView, StyleSheet, Text, View} from "react-native";
+import React, {useRef, useState} from "react";
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {Icon, IconButton} from "./components";
 import {PressableScale} from "./PressableScale";
@@ -28,23 +38,107 @@ export interface OverflowMenuItem {
   onPress: () => void;
 }
 
+interface AnchorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export function OverflowMenu({
   items,
   accessibilityLabel,
+  anchored = false,
+  disabled = false,
+  color,
+  style,
 }: {
   items: OverflowMenuItem[];
   accessibilityLabel: string;
+  anchored?: boolean;
+  disabled?: boolean;
+  color?: string;
+  style?: StyleProp<ViewStyle>;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
+  const {width: windowWidth, height: windowHeight} = useWindowDimensions();
+  const anchorRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
+  const [anchorRect, setAnchorRect] = useState<AnchorRect | null>(null);
+  const [cardHeight, setCardHeight] = useState<number | null>(null);
+
+  const close = () => {
+    setOpen(false);
+    setCardHeight(null);
+  };
+
+  const handleOpen = () => {
+    if (disabled) return;
+    if (!anchored) {
+      setOpen(true);
+      return;
+    }
+    const node = anchorRef.current;
+    if (node == null) {
+      setAnchorRect(null);
+      setOpen(true);
+      return;
+    }
+    node.measureInWindow((x, y, width, height) => {
+      if (width > 0 || height > 0) {
+        setAnchorRect({x, y, width, height});
+      } else {
+        setAnchorRect(null);
+      }
+      setOpen(true);
+    });
+  };
+
+  const estimatedCardHeight =
+    items.reduce((sum, item) => sum + (item.detail != null ? 68 : 48), 0) + spacing.s * 2 + 2;
+
+  let menuPositionStyle: ViewStyle = {
+    top: insets.top + spacing.s,
+    bottom: insets.bottom + spacing.s,
+    right: insets.right + spacing.s,
+  };
+
+  if (anchored && anchorRect != null) {
+    const belowTop = anchorRect.y + anchorRect.height + spacing.xs;
+    const spaceBelow = windowHeight - insets.bottom - spacing.s - belowTop;
+    const spaceAbove = anchorRect.y - spacing.xs - (insets.top + spacing.s);
+    const requiredHeight = cardHeight ?? estimatedCardHeight;
+    const flipAbove = spaceBelow < requiredHeight && spaceAbove > spaceBelow;
+    const right = Math.max(
+      insets.right + spacing.s,
+      windowWidth - (anchorRect.x + anchorRect.width),
+    );
+    menuPositionStyle = flipAbove
+      ? {
+          top: insets.top + spacing.s,
+          bottom: Math.max(insets.bottom + spacing.s, windowHeight - (anchorRect.y - spacing.xs)),
+          left: insets.left + spacing.s,
+          right,
+          justifyContent: "flex-end",
+        }
+      : {
+          top: Math.max(insets.top + spacing.s, belowTop),
+          bottom: insets.bottom + spacing.s,
+          left: insets.left + spacing.s,
+          right,
+          justifyContent: "flex-start",
+        };
+  }
+
   return (
-    <View style={styles.anchor}>
+    <View ref={anchorRef} collapsable={false} style={[anchored ? undefined : styles.anchor, style]}>
       <IconButton
         name="more_vert"
         accessibilityLabel={accessibilityLabel}
-        onPress={() => setOpen(true)}
-        color={colors.onSurface}
+        onPress={handleOpen}
+        disabled={disabled}
+        color={color ?? colors.onSurface}
       />
       {open && (
         <Modal
@@ -52,27 +146,27 @@ export function OverflowMenu({
           statusBarTranslucent
           navigationBarTranslucent
           animationType="fade"
-          onRequestClose={() => setOpen(false)}
+          onRequestClose={close}
           visible
         >
           <Pressable
             accessibilityLabel="Close menu"
             style={StyleSheet.absoluteFill}
-            onPress={() => setOpen(false)}
+            onPress={close}
           />
-          <View
-            style={[
-              styles.menu,
-              {
-                top: insets.top + spacing.s,
-                bottom: insets.bottom + spacing.s,
-                right: insets.right + spacing.s,
-              },
-            ]}
-            pointerEvents="box-none"
-          >
+          <View style={[styles.menu, menuPositionStyle]} pointerEvents="box-none">
             <ScrollView
               showsVerticalScrollIndicator={false}
+              onContentSizeChange={
+                anchored
+                  ? (_width, height) => {
+                      const measured = Math.ceil(height) + 2;
+                      if (measured > 0 && measured !== cardHeight) {
+                        setCardHeight(measured);
+                      }
+                    }
+                  : undefined
+              }
               style={[
                 styles.card,
                 {backgroundColor: colors.surface, borderColor: colors.outlineVariant},
@@ -94,7 +188,7 @@ export function OverflowMenu({
                     accessibilityState={{disabled: item.disabled}}
                     disabled={item.disabled}
                     onPress={() => {
-                      setOpen(false);
+                      close();
                       item.onPress();
                     }}
                     style={styles.item}

@@ -17,7 +17,7 @@ import {
   sessionStateLabel,
 } from "../captions-copy";
 import {Button, Icon, StatusDot} from "../components";
-import {DeleteModelButton} from "../DeleteModelButton";
+import {ModelOptionsMenu} from "../ModelOptionsMenu";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
@@ -62,6 +62,7 @@ function SpeechModeRow({
   badge,
   selected,
   disabled,
+  trailing,
   onPress,
 }: {
   title: string;
@@ -70,41 +71,46 @@ function SpeechModeRow({
   badge?: string;
   selected: boolean;
   disabled?: boolean;
+  trailing?: React.ReactNode;
   onPress: () => void;
 }) {
   const {colors} = useTheme();
   return (
-    <PressableScale
-      accessibilityRole="radio"
-      accessibilityState={{selected, disabled}}
-      accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
-      accessibilityHint={summary}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.m,
-        minHeight: 60,
-        paddingVertical: spacing.m,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <RowIcon name="mic" />
-      <View style={{flex: 1, minWidth: 0}}>
-        <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
-          <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
-          {badge != null && <RecommendedBadge label={badge} />}
+    <View style={{flexDirection: "row", alignItems: "center"}}>
+      <PressableScale
+        accessibilityRole="radio"
+        accessibilityState={{selected, disabled}}
+        accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
+        accessibilityHint={summary}
+        disabled={disabled}
+        onPress={onPress}
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.m,
+          minHeight: 60,
+          paddingVertical: spacing.m,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        <RowIcon name="mic" />
+        <View style={{flex: 1, minWidth: 0}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
+            <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
+            {badge != null && <RecommendedBadge label={badge} />}
+          </View>
+          <Text
+            accessibilityLiveRegion={summaryLive ? "polite" : undefined}
+            style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
+          >
+            {summary}
+          </Text>
         </View>
-        <Text
-          accessibilityLiveRegion={summaryLive ? "polite" : undefined}
-          style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
-        >
-          {summary}
-        </Text>
-      </View>
-      {selected && <Icon name="check" size={20} color={colors.accent} />}
-    </PressableScale>
+        {selected && <Icon name="check" size={20} color={colors.accent} />}
+      </PressableScale>
+      {trailing}
+    </View>
   );
 }
 
@@ -463,18 +469,18 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               summaryLive={activeProgress != null}
               selected={settings.speechMode === "enhanced"}
               disabled={savingEngine || deletingPack}
+              trailing={
+                settings.speechPackInstalled && !isDownloading ? (
+                  <ModelOptionsMenu
+                    bytes={speechBytes}
+                    deleting={deletingPack}
+                    disabled={savingEngine}
+                    onDelete={() => setConfirmingDelete(true)}
+                  />
+                ) : undefined
+              }
               onPress={handleEnhancedPress}
             />
-            {settings.speechPackInstalled && !isDownloading && (
-              <View style={{alignItems: "flex-start", marginStart: 28, marginTop: -spacing.s, marginBottom: spacing.xs}}>
-                <DeleteModelButton
-                  bytes={speechBytes}
-                  deleting={deletingPack}
-                  disabled={savingEngine}
-                  onPress={() => setConfirmingDelete(true)}
-                />
-              </View>
-            )}
             {!settings.speechPackInstalled && activeProgress != null && (
               <View style={{marginBottom: spacing.m, marginStart: 24 + spacing.m}}>
                 <DownloadBar progress={activeProgress} />
