@@ -23,6 +23,7 @@ import * as GatenTrigger from "../../native/GatenTrigger";
 import {IconButton} from "../components";
 import {useTheme} from "../theme";
 import {APP_FONT, spacing, typeScale} from "../tokens";
+import {HeroToggleButton} from "./HeroToggleButton";
 import {
   SettingsPageScaffold,
   SettingsRow,
@@ -59,6 +60,7 @@ const HELP_PARAGRAPHS = [
 ];
 
 export function LookupSettingsScreen({onClose}: {onClose: () => void}) {
+  const {colors} = useTheme();
   const {request: requestLookupMode, dialog: disclosureDialog} = useLookupModeRequest();
 
   const [lookupMode, setLookupMode] = useState(false);
@@ -246,16 +248,27 @@ export function LookupSettingsScreen({onClose}: {onClose: () => void}) {
 
   return (
     <SettingsPageScaffold title="Screen lookup" onClose={onClose} help={HELP_PARAGRAPHS}>
-      <View style={{marginTop: spacing.s}}>
-        <SettingsTile>
-          <SwitchRow
-            icon="shield"
-            title="Lookup mode"
-            summary={lookupMode ? "On" : "Off. Needs Android's accessibility permission."}
-            value={lookupMode}
-            onValueChange={toggleLookupMode}
-          />
-        </SettingsTile>
+      <View style={{marginTop: spacing.m, marginBottom: spacing.l}}>
+        <HeroToggleButton
+          on={lookupMode}
+          label={lookupMode ? "Stop" : "Start"}
+          accessibilityLabel={lookupMode ? "Turn off lookup mode" : "Turn on lookup mode"}
+          status={lookupMode ? "Lookup mode on" : "Lookup mode off"}
+          statusTone={lookupMode ? "connected" : "neutral"}
+          onPress={() => toggleLookupMode(!lookupMode)}
+        />
+        {!lookupMode && (
+          <Text
+            style={[
+              typeScale.bodySmall,
+              {color: colors.onSurfaceVariant, textAlign: "center", marginTop: spacing.xs},
+            ]}
+          >
+            Needs Android's accessibility permission.
+          </Text>
+        )}
+      </View>
+      <View>
         <SettingsTile>
           <SwitchRow
             icon="touch_app"
