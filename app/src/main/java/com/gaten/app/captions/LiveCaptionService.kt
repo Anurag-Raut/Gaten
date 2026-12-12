@@ -124,6 +124,11 @@ class LiveCaptionService : Service() {
                 errorMessage = null
             )
         }
+        val stateAfterStart = CaptionBus.state.value
+        if (stateAfterStart.sessionState == CaptionSessionState.ERROR) {
+            shutdown(CaptionSessionState.ERROR, stateAfterStart.errorMessage)
+            return
+        }
         if (source == CaptionAudioSource.DEVICE_AUDIO) {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val created = try {
