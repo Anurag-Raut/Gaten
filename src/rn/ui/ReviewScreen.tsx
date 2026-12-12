@@ -87,6 +87,7 @@ import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
 import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
 import {
+  headwordPieces,
   isRubyNode,
   layoutSentenceLines,
   layoutSentenceLinesWithFurigana,
@@ -937,7 +938,14 @@ function AnkiSession({
             />
           ) : session.revealed && card.answerFields != null ? (
             // Keyed per card so the next one starts with its meanings collapsed.
-            <StructuredAnkiAnswer key={session.token} theme={theme} fields={card.answerFields} />
+            <StructuredAnkiAnswer
+              key={session.token}
+              theme={theme}
+              fields={card.answerFields}
+              kanjiInteractive={kanjiAllowed}
+              selectedKanji={expandedKanji}
+              onKanji={onKanji}
+            />
           ) : (
             <CardHtml
               theme={theme}
@@ -1345,7 +1353,13 @@ function SentenceCardView({
       )}
       {revealed && (
         <View style={[styles.sentenceAnswer, {borderTopColor: colors.outlineVariant}]}>
-          <StructuredAnkiAnswer theme={theme} fields={card} />
+          <StructuredAnkiAnswer
+            theme={theme}
+            fields={card}
+            kanjiInteractive={kanjiInteractive}
+            selectedKanji={selectedKanji}
+            onKanji={onKanji}
+          />
         </View>
       )}
     </View>
@@ -1493,9 +1507,15 @@ function ExampleSentences({
 function StructuredAnkiAnswer({
   theme,
   fields,
+  kanjiInteractive,
+  selectedKanji,
+  onKanji,
 }: {
   theme: Theme;
   fields: {expression: string; reading: string; meaning: string};
+  kanjiInteractive: boolean;
+  selectedKanji: string | null;
+  onKanji: (character: string) => void;
 }) {
   const {colors} = theme;
   const [glossHtml, posHtml] = fields.meaning.split(/<br\s*\/?><small>/i, 2);
@@ -1507,9 +1527,37 @@ function StructuredAnkiAnswer({
   const showReading = reading !== "" && reading !== expression;
   return (
     <View>
-      <View accessible accessibilityLabel={showReading ? `${expression}, ${reading}` : expression}>
+      <View
+        accessible={!kanjiInteractive}
+        accessibilityLabel={showReading ? `${expression}, ${reading}` : expression}
+      >
         <Text style={[typeScale.displayMedium, styles.answerHeadword, {color: colors.onSurface}]}>
-          {expression}
+          {kanjiInteractive
+            ? // Each kanji is tappable like a sentence's: the same toggle opens the same details.
+              headwordPieces(expression).map((piece, index) =>
+                piece.kanji ? (
+                  <Text
+                    key={index}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${piece.text}, open kanji details`}
+                    accessibilityState={{selected: selectedKanji === piece.text}}
+                    onPress={() => onKanji(piece.text)}
+                    style={
+                      selectedKanji === piece.text
+                        ? {
+                            backgroundColor: colors.primaryContainer,
+                            color: colors.onPrimaryContainer,
+                          }
+                        : null
+                    }
+                  >
+                    {piece.text}
+                  </Text>
+                ) : (
+                  piece.text
+                )
+              )
+            : expression}
         </Text>
         {showReading && (
           <Text

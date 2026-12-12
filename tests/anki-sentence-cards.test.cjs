@@ -941,3 +941,16 @@ test('layoutSentenceLinesWithFurigana groups ruby spans and preserves kinsoku an
     {text: '。', target: false, kanji: false},
   ]);
 });
+
+test('headwordPieces flags each Han character of a headword and leaves kana alone', () => {
+  const {headwordPieces} = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(headwordPieces('人手不足'))),
+    ['人', '手', '不', '足'].map((text) => ({text, kanji: true})),
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(headwordPieces('食べる'))), [
+    {text: '食', kanji: true},
+    {text: 'べ', kanji: false},
+    {text: 'る', kanji: false},
+  ]);
+});

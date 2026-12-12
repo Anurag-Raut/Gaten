@@ -36,6 +36,12 @@ export type SentenceLine = SentenceUnit[];
 export type SentenceFuriganaUnit = SentenceNode[];
 export type SentenceFuriganaLine = SentenceFuriganaUnit[];
 
+/** A headword split per character, each flagged when it is a Han character, so a tap can open that
+ *  kanji's details the way a sentence's kanji do. */
+export function headwordPieces(text: string): Array<{text: string; kanji: boolean}> {
+  return Array.from(text, (ch) => ({text: ch, kanji: HAN_CODE_POINT.test(ch)}));
+}
+
 export function isRubyNode(node: SentenceNode): node is SentenceRuby {
   return "reading" in node;
 }
