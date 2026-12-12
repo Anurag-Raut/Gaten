@@ -23,7 +23,15 @@ data class CaptionUiState(
     val audioSource: CaptionAudioSource = CaptionAudioSource.DEVICE_AUDIO,
     val silenceDetected: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    /** The state a session ends in when it stops with [message] for the Live captions screen. */
+    fun failed(message: String): CaptionUiState = copy(
+        sessionState = CaptionSessionState.ERROR,
+        interimText = "",
+        silenceDetected = false,
+        errorMessage = message
+    )
+}
 
 object CaptionBus {
     private const val MAX_LINES = 50
