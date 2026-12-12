@@ -538,13 +538,6 @@ function NarrativeCopy({
   );
 }
 
-/**
- * The flow's one action area, drawn by the shell outside every page: it is the same element for the
- * whole flow, so a step change — or a swipe — only ever swaps a label, a disabled state and what the
- * press does. The filled action and the Skip are the two slots, with the save-error line above them.
- * The primary keeps its fill while a page is checking, and the buttons sit at the end of the page's
- * own scroller, so large text and short screens still reach them.
- */
 const StepActions = memo(function StepActions({
   visual,
   busy,
@@ -557,7 +550,7 @@ const StepActions = memo(function StepActions({
     return null;
   }
   return (
-    <View style={{gap: spacing.s, marginTop: spacing.xxl}}>
+    <View style={{gap: spacing.s}}>
       {/* Every child is keyed so the buttons keep their identity — and their surface — when a
           neighbour appears or goes, rather than being remounted in a new slot. */}
       {visual.saveError && (
@@ -1264,15 +1257,6 @@ export function OnboardingFlow({
   );
 }
 
-/**
- * The persistent frame: the back row, the progress row, the artwork scene, and the scroller whose
- * content the pages fill. It is mounted once for the whole flow, so the scene is never rebuilt as
- * the reader moves between pages.
- *
- * The artwork sits above the scroller rather than inside it, which is what lets one card survive a
- * step change; a large text size or a short viewport still drops it entirely, and the actions stay
- * at the end of the page's own scroller — never a pinned footer that has hidden them.
- */
 function OnboardingShell({
   step,
   scene,
@@ -1602,8 +1586,6 @@ function OnboardingShell({
     },
   );
 
-  // A new page starts at its own top: the scroller is one instance for the whole flow, so a reader
-  // who scrolled to reach the actions does not arrive on the next page already scrolled.
   const scrollRef = useRef<ScrollView>(null);
   // The keyboard takes the bottom of the page, and the artwork above the scroller would take most of
   // what is left. So the artwork recedes on the keyboard's own animation (the same recede the form
@@ -1724,7 +1706,7 @@ function OnboardingShell({
                 // A swipe's text rides the artwork's page coordinate, so copies travel outside the
                 // slot: clip at this viewport, and keep the three fixed copies attached on Android —
                 // a detached peer would not draw as its UI-thread transform brings it back in.
-                style={{overflow: "hidden"}}
+                style={{flex: 1, overflow: "hidden"}}
                 removeClippedSubviews={false}
                 showsVerticalScrollIndicator={false}
                 showsHorizontalScrollIndicator={false}
@@ -1734,7 +1716,7 @@ function OnboardingShell({
                   {
                     flexGrow: 1,
                     paddingHorizontal: inset,
-                    paddingBottom: insets.bottom + spacing.xl,
+                    paddingBottom: spacing.xl,
                   },
                 ]}
               >
@@ -1765,11 +1747,19 @@ function OnboardingShell({
                 <Animated.View key="steps" style={[{flexGrow: 1}, stepsStyle]}>
                   {children}
                 </Animated.View>
-                {/* The one action area, outside every page: the same element for the whole flow, so a
-                    step change or a swipe only swaps a label, a disabled state and what the press
-                    does. It stays in the scroller's own flow, so large text and short screens reach it. */}
-                <StepActions key="actions" visual={actions} busy={writePending} />
               </ScrollView>
+              <View
+                style={[
+                  CONTENT_COLUMN,
+                  {
+                    paddingHorizontal: inset,
+                    paddingTop: spacing.l,
+                    paddingBottom: insets.bottom + spacing.xl,
+                  },
+                ]}
+              >
+                <StepActions key="actions" visual={actions} busy={writePending} />
+              </View>
             </KeyboardAvoidingView>
           </View>
         </View>
