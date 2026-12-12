@@ -749,6 +749,7 @@ private class CaptionOverlayHost :
 
     fun onCreate() {
         savedState.performRestore(null)
+        registry.currentState = Lifecycle.State.CREATED
     }
 
     fun onResume() {
@@ -756,7 +757,9 @@ private class CaptionOverlayHost :
     }
 
     fun onDestroy() {
-        registry.currentState = Lifecycle.State.DESTROYED
+        if (registry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+            registry.currentState = Lifecycle.State.DESTROYED
+        }
         store.clear()
     }
 }
