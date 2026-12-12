@@ -25,6 +25,7 @@ private const val EXTRA_FAKE_UPDATE = "gaten.debug.fake_update"
 
 private const val DOWNLOAD_START_DELAY_MS = 500L
 private const val DOWNLOAD_COMPLETE_DELAY_MS = 2_500L
+private const val BACKGROUND_DOWNLOAD_COMPLETE_DELAY_MS = 6_000L
 private const val INSTALL_DELAY_MS = 1_500L
 
 private enum class FakeUpdateMode(val extra: String) {
@@ -37,6 +38,8 @@ private enum class FakeUpdateMode(val extra: String) {
 
 private var fake: AppUpdateManager? = null
 private var fakeMode: FakeUpdateMode? = null
+
+internal fun hasDebugAppUpdateManager(): Boolean = fake != null
 
 internal fun debugAppUpdateManager(activity: Activity): AppUpdateManager? {
     val extra = activity.intent?.getStringExtra(EXTRA_FAKE_UPDATE) ?: return fake
@@ -76,8 +79,13 @@ private fun createFake(activity: Activity, mode: FakeUpdateMode): AppUpdateManag
                 handler.post {
                     play.userAcceptsUpdate()
                     handler.postDelayed({ play.downloadStarts() }, DOWNLOAD_START_DELAY_MS)
-                    if (mode == FakeUpdateMode.FLEXIBLE) {
-                        handler.postDelayed({ play.downloadCompletes() }, DOWNLOAD_COMPLETE_DELAY_MS)
+                    val completeDelay = when (mode) {
+                        FakeUpdateMode.FLEXIBLE -> DOWNLOAD_COMPLETE_DELAY_MS
+                        FakeUpdateMode.FLEXIBLE_BACKGROUND -> BACKGROUND_DOWNLOAD_COMPLETE_DELAY_MS
+                        else -> null
+                    }
+                    if (completeDelay != null) {
+                        handler.postDelayed({ play.downloadCompletes() }, completeDelay)
                     }
                 }
             }
