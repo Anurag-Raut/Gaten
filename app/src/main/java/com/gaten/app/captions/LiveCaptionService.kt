@@ -150,18 +150,10 @@ class LiveCaptionService : Service() {
     private fun createRecognizer(): CaptionRecognizer {
         val effectiveMode = SpeechAutoSelect.resolveEffectiveMode(
             preferredMode = SpeechPreference.mode(this),
-            enhancedInstalled = SpeechModel.isInstalled(this),
             hasGeminiKey = GeminiApiKeyStore(this).hasKey()
         )
         if (effectiveMode == SpeechMode.GEMINI) {
             return GeminiLiveRecognizer(this)
-        }
-        if (effectiveMode == SpeechMode.ENHANCED) {
-            try {
-                return ReazonSpeechRecognizer(this)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Enhanced recognizer unavailable", t)
-            }
         }
         return SystemSpeechRecognizer(this)
     }
@@ -178,27 +170,10 @@ class LiveCaptionService : Service() {
             },
             onError = { message ->
                 mainHandler.post {
-                    if (token == generation && recognizer === engine) handleRecognizerError(engine, message)
+                    if (token == generation && recognizer === engine) shutdown(CaptionSessionState.ERROR, message)
                 }
             }
         )
-    }
-
-    private fun handleRecognizerError(engine: CaptionRecognizer, message: String) {
-        if (engine.mode == SpeechMode.ENHANCED) {
-            Log.w(TAG, "Falling back to standard recognition: $message")
-            recognizer = null
-            runCatching { engine.release() }
-            val fallback = SystemSpeechRecognizer(this)
-            installRecognizer(fallback)
-            if (paused) fallback.pause()
-            CaptionBus.update { it.copy(activeEngine = fallback.mode) }
-            if (captureThread == null) {
-                projection?.let { startCapture(it) }
-            }
-            return
-        }
-        shutdown(CaptionSessionState.ERROR, message)
     }
 
     private fun startCapture(activeProjection: MediaProjection) {

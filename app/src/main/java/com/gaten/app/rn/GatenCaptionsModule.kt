@@ -1,6 +1,5 @@
 package com.gaten.app.rn
 
-import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
@@ -9,7 +8,6 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.speech.ModelDownloadListener
 import android.speech.RecognizerIntent
@@ -38,12 +36,7 @@ import com.gaten.app.captions.GeminiApiKeyValidator
 import com.gaten.app.captions.GeminiKeyValidationResult
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.captions.SpeechAutoSelect
-import com.gaten.app.captions.SpeechDownloadFailure
-import com.gaten.app.captions.SpeechDownloadProgressThrottle
 import com.gaten.app.captions.SpeechMode
-import com.gaten.app.captions.SpeechModel
-import com.gaten.app.captions.SpeechPack
-import com.gaten.app.captions.SpeechPackState
 import com.gaten.app.captions.SpeechPreference
 import com.gaten.app.captions.SpeechRecognizerPolicy
 import kotlinx.coroutines.CancellationException
@@ -55,8 +48,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -69,14 +60,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val downloading = ConcurrentHashMap.newKeySet<String>()
-    private val deleting = AtomicBoolean(false)
-    private var progressThrottle: SpeechDownloadProgressThrottle? = null
     private var downloadRecognizer: SpeechRecognizer? = null
 
     init {
         GatenBridgeEmitter.attach(reactContext)
-        scope.launch { observePack() }
         scope.launch { observeCaptionState() }
     }
 
@@ -173,10 +160,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                     activeEngine = busState.activeEngine
                 )
                 GeminiApiKeyStore(context).clear()
-                SpeechPreference.fallbackAfterGeminiKeyRemoval(
-                    context = context,
-                    enhancedInstalled = SpeechModel.isInstalled(context)
-                )
+                SpeechPreference.fallbackAfterGeminiKeyRemoval(context)
                 if (shouldStop) {
                     LiveCaptionService.stopAndAwaitRelease(context)
                 }
@@ -185,73 +169,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 throw e
             } catch (_: Exception) {
                 promise.reject(CODE_SAVE_FAILED, "Could not remove the Gemini API key.")
-            }
-        }
-    }
-
-    @ReactMethod
-    fun downloadSpeechEngine(engineId: String, promise: Promise) {
-        if (engineId == SpeechMode.STANDARD.id) {
-            promise.reject(CODE_ALREADY_BUNDLED, "Standard speech recognition is built in; there is nothing to download.")
-            return
-        }
-        val engine = SpeechModel.Engine.entries.firstOrNull { it.id == engineId }
-        if (engine == null) {
-            promise.reject(CODE_INVALID_ENGINE, "Unknown speech engine: $engineId")
-            return
-        }
-        val context = reactApplicationContext
-        if (!downloading.add(engine.id)) {
-            promise.reject(CODE_DOWNLOAD_IN_PROGRESS, "That speech model is already downloading.")
-            return
-        }
-        scope.launch {
-            try {
-                SpeechPreference.beginDownloadWindow(context)
-                download(context, engine, reactApplicationContext.currentActivity)
-                downloading.remove(engine.id)
-                promise.resolve(settings(context))
-            } catch (e: CancellationException) {
-                promise.reject(CODE_DOWNLOAD_CANCELLED, "The speech model download was cancelled.")
-                throw e
-            } catch (e: Exception) {
-                promise.reject(
-                    SpeechDownloadFailure.code(e),
-                    e.message ?: "The speech model could not be downloaded.",
-                    e
-                )
-            } finally {
-                downloading.remove(engine.id)
-            }
-        }
-    }
-
-    @ReactMethod
-    fun deleteSpeechPack(promise: Promise) {
-        if (downloading.isNotEmpty() || SpeechPack.isTransferring) {
-            promise.reject(CODE_DOWNLOAD_IN_PROGRESS, "Wait for the speech model download to finish before deleting it.")
-            return
-        }
-        if (!deleting.compareAndSet(false, true)) {
-            promise.reject(CODE_DELETE_IN_PROGRESS, "The speech model is already being deleted.")
-            return
-        }
-        val context = reactApplicationContext
-        scope.launch {
-            try {
-                SpeechModel.remove(context)
-                promise.resolve(settings(context))
-            } catch (e: CancellationException) {
-                promise.reject(CODE_DELETE_FAILED, "Deleting the speech model was cancelled.")
-                throw e
-            } catch (e: Exception) {
-                promise.reject(
-                    CODE_DELETE_FAILED,
-                    e.message ?: "The speech model could not be deleted.",
-                    e
-                )
-            } finally {
-                deleting.set(false)
             }
         }
     }
@@ -461,76 +378,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
             }
     }
 
-    private suspend fun observePack() {
-        val context = reactApplicationContext
-        SpeechPack.refreshNow(context)
-        SpeechPack.state.collect { state -> onPackState(context, state) }
-    }
-
-    private fun onPackState(context: Context, state: SpeechPackState) {
-        when {
-            state.isActivelyTransferring -> {
-                SpeechPreference.beginDownloadWindow(context)
-                reportProgress(state)
-            }
-            state.isCompleted -> {
-                reportComplete(state)
-                applyAutoSelect(context)
-            }
-            else -> stopProgress()
-        }
-    }
-
-    private fun reportProgress(state: SpeechPackState) {
-        val total = packTotal(state)
-        val done = state.bytesDownloaded.coerceIn(0L, total)
-        throttle().onBytes(done, total)
-    }
-
-    private fun reportComplete(state: SpeechPackState) {
-        val total = packTotal(state)
-        val done = maxOf(state.bytesDownloaded, total)
-        throttle().onBytes(done, total)
-        stopProgress()
-    }
-
-    private fun packTotal(state: SpeechPackState): Long =
-        state.totalBytesToDownload.takeIf { it > 0 }
-            ?: SpeechModel.Engine.ENHANCED.approximateDownloadBytes
-
-    private fun throttle(): SpeechDownloadProgressThrottle =
-        progressThrottle ?: SpeechDownloadProgressThrottle(
-            intervalMs = PROGRESS_INTERVAL_MS,
-            nowMs = { SystemClock.uptimeMillis() },
-            emit = { _, bytesDone, bytesTotal -> emitProgress(bytesDone, bytesTotal) }
-        ).also { progressThrottle = it }
-
-    private fun stopProgress() {
-        progressThrottle?.stop()
-        progressThrottle = null
-    }
-
-    private fun applyAutoSelect(context: Context) {
-        if (!SpeechPreference.isDownloadWindowOpen(context)) return
-        val select = SpeechAutoSelect.shouldSelectEnhanced(
-            downloadCompleted = true,
-            downloadWindowOpen = true,
-            manualChoiceSinceDownloadBegan = SpeechPreference.manualChoiceSinceDownloadBegan(context),
-            currentMode = SpeechPreference.mode(context)
-        )
-        if (select) SpeechPreference.selectEnhancedAutomatically(context)
-        SpeechPreference.closeDownloadWindow(context)
-    }
-
-    private fun emitProgress(bytesDone: Long, bytesTotal: Long) {
-        val payload = Arguments.createMap().apply {
-            putString("engine", SpeechModel.Engine.ENHANCED.id)
-            putDouble("bytes", bytesDone.toDouble())
-            putDouble("total", bytesTotal.toDouble())
-        }
-        emitEvent(EVENT_SPEECH_DOWNLOAD_PROGRESS, payload)
-    }
-
     private fun emitEvent(name: String, payload: WritableMap) {
         try {
             if (!reactApplicationContext.hasActiveReactInstance()) return
@@ -543,30 +390,19 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     }
 
     private suspend fun settings(context: Context): WritableMap {
-        SpeechPack.refreshNow(context)
         val style = CaptionPreferences.read(context)
         val busState = CaptionBus.state.value
-        val packState = SpeechPack.state.value
         val speechMode = SpeechPreference.mode(context)
-        val installed = SpeechModel.isInstalled(context)
         val hasGeminiKey = GeminiApiKeyStore(context).hasKey()
-        val isDownloading = downloading.isNotEmpty() || SpeechPack.isTransferring
         val running = LiveCaptionService.isRunning()
         val activeEngine = if (running) {
             busState.activeEngine
         } else {
             SpeechAutoSelect.resolveEffectiveMode(
                 preferredMode = speechMode,
-                enhancedInstalled = installed,
                 hasGeminiKey = hasGeminiKey
             )
         }
-        val totalBytes = if (isDownloading) {
-            packTotal(packState)
-        } else {
-            packState.totalBytesToDownload
-        }
-
         return Arguments.createMap().apply {
             putString("speechMode", speechMode.id)
             putString("activeEngine", activeEngine.id)
@@ -581,15 +417,6 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 "speechPackMissing",
                 SpeechRecognizerPolicy.isPackMissingMessage(busState.errorMessage)
             )
-            putBoolean("speechPackInstalled", installed)
-            putBoolean("speechPackDownloading", isDownloading)
-            putDouble("speechPackDownloadBytes", packState.bytesDownloaded.toDouble())
-            putDouble("speechPackTotalBytes", totalBytes.toDouble())
-            putDouble(
-                "speechPackApproxBytes",
-                SpeechModel.Engine.ENHANCED.approximateDownloadBytes.toDouble()
-            )
-            putBoolean("canDownloadSpeechPack", SpeechPack.isPlayInstall(context))
             putBoolean("hasGeminiKey", hasGeminiKey)
             putBoolean("accessibilityEnabled", CaptionTileService.isAccessibilityServiceEnabled(context))
             putBoolean("tileAdded", CaptionTileService.isTileAdded(context))
@@ -721,28 +548,16 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         return 0xFF000000.toInt() or rgb
     }
 
-    private suspend fun download(context: Context, engine: SpeechModel.Engine, activity: Activity?) {
-        SpeechModel.download(context, engine, activity)
-    }
-
     companion object {
         const val NAME = "GatenCaptions"
 
         private const val TAG = "GatenCaptions"
-        private const val PROGRESS_INTERVAL_MS = 200L
         private const val DOWNLOAD_RECOGNIZER_TTL_MS = 15_000L
-        private const val EVENT_SPEECH_DOWNLOAD_PROGRESS = "GatenSpeechDownloadProgress"
         private const val EVENT_CAPTION_STATE_CHANGED = "GatenCaptionStateChanged"
 
         private const val CODE_STATUS_FAILED = "CAPTION_STATUS_FAILED"
         private const val CODE_SAVE_FAILED = "CAPTION_SAVE_FAILED"
         private const val CODE_INVALID_MODE = "INVALID_SPEECH_MODE"
-        private const val CODE_INVALID_ENGINE = "INVALID_SPEECH_ENGINE"
-        private const val CODE_ALREADY_BUNDLED = "ENGINE_ALREADY_BUNDLED"
-        private const val CODE_DOWNLOAD_IN_PROGRESS = "DOWNLOAD_IN_PROGRESS"
-        private const val CODE_DOWNLOAD_CANCELLED = "DOWNLOAD_CANCELLED"
-        private const val CODE_DELETE_IN_PROGRESS = "DELETE_IN_PROGRESS"
-        private const val CODE_DELETE_FAILED = "SPEECH_DELETE_FAILED"
         private const val CODE_SESSION_FAILED = "CAPTION_SESSION_FAILED"
         private const val CODE_ADD_TILE = "E_CAPTION_ADD_TILE"
         private const val CODE_GEMINI_KEY_MISSING = "GEMINI_KEY_MISSING"

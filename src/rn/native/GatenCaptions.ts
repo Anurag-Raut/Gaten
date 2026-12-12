@@ -1,6 +1,6 @@
 import {DeviceEventEmitter, NativeModules} from "react-native";
 
-export type SpeechMode = "standard" | "enhanced" | "gemini";
+export type SpeechMode = "standard" | "gemini";
 export type CaptionSessionState = "idle" | "starting" | "listening" | "paused" | "error";
 export type TextOutline = "none" | "thin" | "thick";
 export type TileRequestResult = "added" | "already_added" | "declined" | "unsupported";
@@ -35,22 +35,10 @@ export interface CaptionSettingsPayload {
   errorMessage: string | null;
   /** The session stopped because the on-device recognizer lacks the Japanese pack. */
   speechPackMissing: boolean;
-  speechPackInstalled: boolean;
-  speechPackDownloading: boolean;
-  speechPackDownloadBytes: number;
-  speechPackTotalBytes: number;
-  speechPackApproxBytes: number;
-  canDownloadSpeechPack: boolean;
   hasGeminiKey: boolean;
   accessibilityEnabled: boolean;
   tileAdded: boolean;
   style: CaptionStylePayload;
-}
-
-export interface SpeechDownloadProgressEvent {
-  engine: "enhanced";
-  bytes: number;
-  total: number;
 }
 
 export interface CaptionStateChangedEvent {
@@ -65,8 +53,6 @@ interface GatenCaptionsNative {
   getCaptionSettings(): Promise<CaptionSettingsPayload>;
   updateCaptionStyle(patch: Partial<CaptionStylePayload>): Promise<CaptionSettingsPayload>;
   setSpeechMode(mode: SpeechMode): Promise<CaptionSettingsPayload>;
-  downloadSpeechEngine(engineId: "enhanced"): Promise<CaptionSettingsPayload>;
-  deleteSpeechPack(): Promise<CaptionSettingsPayload>;
   setGeminiApiKey(apiKey: string): Promise<CaptionSettingsPayload>;
   clearGeminiApiKey(): Promise<CaptionSettingsPayload>;
   startCaptions(): Promise<void>;
@@ -103,12 +89,6 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettingsPayload = {
   silenceDetected: false,
   errorMessage: null,
   speechPackMissing: false,
-  speechPackInstalled: false,
-  speechPackDownloading: false,
-  speechPackDownloadBytes: 0,
-  speechPackTotalBytes: 0,
-  speechPackApproxBytes: 155 * 1024 * 1024,
-  canDownloadSpeechPack: false,
   hasGeminiKey: false,
   accessibilityEnabled: false,
   tileAdded: false,
@@ -144,12 +124,6 @@ export const updateCaptionStyle = (
 export const setSpeechMode = (mode: SpeechMode): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.setSpeechMode(mode) : unavailable();
 
-export const downloadSpeechEngine = (engineId: "enhanced"): Promise<CaptionSettingsPayload> =>
-  nativeCaptions != null ? nativeCaptions.downloadSpeechEngine(engineId) : unavailable();
-
-export const deleteSpeechPack = (): Promise<CaptionSettingsPayload> =>
-  nativeCaptions != null ? nativeCaptions.deleteSpeechPack() : unavailable();
-
 export const setGeminiApiKey = (apiKey: string): Promise<CaptionSettingsPayload> =>
   nativeCaptions != null ? nativeCaptions.setGeminiApiKey(apiKey) : unavailable();
 
@@ -173,13 +147,6 @@ export const requestAddCaptionTile = (): Promise<TileRequestResult> =>
 
 export const requestJapaneseSpeechDownload = (): Promise<JapaneseSpeechDownloadResult> =>
   nativeCaptions != null ? nativeCaptions.requestJapaneseSpeechDownload() : unavailable();
-
-export function onSpeechDownloadProgress(
-  listener: (event: SpeechDownloadProgressEvent) => void,
-): () => void {
-  const subscription = DeviceEventEmitter.addListener("GatenSpeechDownloadProgress", listener);
-  return () => subscription.remove();
-}
 
 export function onCaptionStateChanged(
   listener: (event: CaptionStateChangedEvent) => void,

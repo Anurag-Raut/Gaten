@@ -1,49 +1,15 @@
 package com.gaten.app.captions
 
 internal object SpeechAutoSelect {
-    fun shouldSelectEnhanced(
-        downloadCompleted: Boolean,
-        downloadWindowOpen: Boolean,
-        manualChoiceSinceDownloadBegan: Boolean,
-        currentMode: SpeechMode
-    ): Boolean = downloadCompleted &&
-        downloadWindowOpen &&
-        !manualChoiceSinceDownloadBegan &&
-        currentMode != SpeechMode.ENHANCED
+    /** True when [storedId] is set but names no current mode (the removed "enhanced"). */
+    fun needsModeRewrite(storedId: String?): Boolean =
+        storedId != null && SpeechMode.entries.none { it.id == storedId }
 
-    fun modeAfterEnhancedRemoval(currentMode: SpeechMode): SpeechMode =
-        if (currentMode == SpeechMode.ENHANCED) SpeechMode.STANDARD else currentMode
+    fun modeAfterGeminiKeyRemoval(currentMode: SpeechMode): SpeechMode =
+        if (currentMode == SpeechMode.GEMINI) SpeechMode.STANDARD else currentMode
 
-    fun modeAfterGeminiKeyRemoval(currentMode: SpeechMode, enhancedInstalled: Boolean): SpeechMode =
-        if (currentMode == SpeechMode.GEMINI) {
-            if (enhancedInstalled) SpeechMode.ENHANCED else SpeechMode.STANDARD
-        } else {
-            currentMode
-        }
-
-    fun resolveEffectiveMode(
-        preferredMode: SpeechMode,
-        enhancedInstalled: Boolean,
-        hasGeminiKey: Boolean
-    ): SpeechMode {
-        val adjusted = if (preferredMode == SpeechMode.GEMINI && !hasGeminiKey) {
-            modeAfterGeminiKeyRemoval(preferredMode, enhancedInstalled)
-        } else {
-            preferredMode
-        }
-        return when {
-            adjusted == SpeechMode.GEMINI && hasGeminiKey -> SpeechMode.GEMINI
-            adjusted == SpeechMode.ENHANCED && enhancedInstalled -> SpeechMode.ENHANCED
-            else -> SpeechMode.STANDARD
-        }
-    }
-
-    fun requiresCaptionStopForEnhancedRemoval(
-        serviceRunning: Boolean,
-        sessionState: CaptionSessionState,
-        activeEngine: SpeechMode
-    ): Boolean = serviceRunning &&
-        (activeEngine == SpeechMode.ENHANCED || sessionState == CaptionSessionState.STARTING)
+    fun resolveEffectiveMode(preferredMode: SpeechMode, hasGeminiKey: Boolean): SpeechMode =
+        if (preferredMode == SpeechMode.GEMINI && hasGeminiKey) SpeechMode.GEMINI else SpeechMode.STANDARD
 
     fun requiresCaptionStopForGeminiKeyRemoval(
         serviceRunning: Boolean,

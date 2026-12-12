@@ -8,84 +8,33 @@ import org.junit.Test
 class SpeechAutoSelectTest {
 
     @Test
-    fun enhancedFallsBackToStandardAfterRemoval() {
-        assertEquals(SpeechMode.STANDARD, SpeechAutoSelect.modeAfterEnhancedRemoval(SpeechMode.ENHANCED))
+    fun onlyStandardAndGeminiRemain() {
+        assertEquals(listOf(SpeechMode.STANDARD, SpeechMode.GEMINI), SpeechMode.entries.toList())
     }
 
     @Test
-    fun standardStaysStandardAfterRemoval() {
-        assertEquals(SpeechMode.STANDARD, SpeechAutoSelect.modeAfterEnhancedRemoval(SpeechMode.STANDARD))
+    fun storedEnhancedResolvesToStandard() {
+        assertEquals(SpeechMode.STANDARD, SpeechMode.fromId("enhanced"))
+        assertEquals(SpeechMode.STANDARD, SpeechMode.fromId(null))
+        assertEquals(SpeechMode.GEMINI, SpeechMode.fromId("gemini"))
     }
 
     @Test
-    fun requiresStopWhenServiceRunningWithEnhanced() {
-        assertTrue(
-            SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
-                serviceRunning = true,
-                sessionState = CaptionSessionState.LISTENING,
-                activeEngine = SpeechMode.ENHANCED
-            )
-        )
-        assertTrue(
-            SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
-                serviceRunning = true,
-                sessionState = CaptionSessionState.PAUSED,
-                activeEngine = SpeechMode.ENHANCED
-            )
-        )
+    fun onlyUnknownStoredIdsAreRewritten() {
+        assertTrue(SpeechAutoSelect.needsModeRewrite("enhanced"))
+        assertFalse(SpeechAutoSelect.needsModeRewrite(null))
+        assertFalse(SpeechAutoSelect.needsModeRewrite("standard"))
+        assertFalse(SpeechAutoSelect.needsModeRewrite("gemini"))
     }
 
     @Test
-    fun requiresStopWhenServiceStartingEvenBeforeEngineActive() {
-        assertTrue(
-            SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
-                serviceRunning = true,
-                sessionState = CaptionSessionState.STARTING,
-                activeEngine = SpeechMode.STANDARD
-            )
-        )
+    fun geminiKeyRemovalFallsBackToStandard() {
+        assertEquals(SpeechMode.STANDARD, SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.GEMINI))
+        assertEquals(SpeechMode.STANDARD, SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.STANDARD))
     }
 
     @Test
-    fun doesNotRequireStopWhenIdleOrRunningStandard() {
-        assertFalse(
-            SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
-                serviceRunning = false,
-                sessionState = CaptionSessionState.IDLE,
-                activeEngine = SpeechMode.ENHANCED
-            )
-        )
-        assertFalse(
-            SpeechAutoSelect.requiresCaptionStopForEnhancedRemoval(
-                serviceRunning = true,
-                sessionState = CaptionSessionState.LISTENING,
-                activeEngine = SpeechMode.STANDARD
-            )
-        )
-    }
-
-    @Test
-    fun geminiFallsBackToEnhancedWhenInstalledOtherwiseStandardAfterKeyRemoval() {
-        assertEquals(
-            SpeechMode.ENHANCED,
-            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.GEMINI, enhancedInstalled = true)
-        )
-        assertEquals(
-            SpeechMode.STANDARD,
-            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.GEMINI, enhancedInstalled = false)
-        )
-        assertEquals(
-            SpeechMode.ENHANCED,
-            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.ENHANCED, enhancedInstalled = true)
-        )
-        assertEquals(
-            SpeechMode.STANDARD,
-            SpeechAutoSelect.modeAfterGeminiKeyRemoval(SpeechMode.STANDARD, enhancedInstalled = true)
-        )
-    }
-
-    @Test
-    fun requiresStopForGeminiKeyRemovalOnlyWhenGeminiOrStarting() {
+    fun geminiKeyRemovalStopsGeminiOrStartingSessions() {
         assertTrue(
             SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
                 serviceRunning = true,
@@ -102,69 +51,33 @@ class SpeechAutoSelectTest {
         )
         assertFalse(
             SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
-                serviceRunning = false,
-                sessionState = CaptionSessionState.IDLE,
-                activeEngine = SpeechMode.GEMINI
+                serviceRunning = true,
+                sessionState = CaptionSessionState.LISTENING,
+                activeEngine = SpeechMode.STANDARD
             )
         )
         assertFalse(
             SpeechAutoSelect.requiresCaptionStopForGeminiKeyRemoval(
-                serviceRunning = true,
-                sessionState = CaptionSessionState.LISTENING,
-                activeEngine = SpeechMode.ENHANCED
+                serviceRunning = false,
+                sessionState = CaptionSessionState.STARTING,
+                activeEngine = SpeechMode.GEMINI
             )
         )
     }
 
     @Test
-    fun storedGeminiWithoutKeyResolvesToEnhancedWhenInstalledElseStandard() {
-        assertEquals(
-            SpeechMode.ENHANCED,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.GEMINI,
-                enhancedInstalled = true,
-                hasGeminiKey = false
-            )
-        )
-        assertEquals(
-            SpeechMode.STANDARD,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.GEMINI,
-                enhancedInstalled = false,
-                hasGeminiKey = false
-            )
-        )
+    fun effectiveModeNeedsAKeyForGemini() {
         assertEquals(
             SpeechMode.GEMINI,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.GEMINI,
-                enhancedInstalled = true,
-                hasGeminiKey = true
-            )
-        )
-        assertEquals(
-            SpeechMode.ENHANCED,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.ENHANCED,
-                enhancedInstalled = true,
-                hasGeminiKey = false
-            )
+            SpeechAutoSelect.resolveEffectiveMode(SpeechMode.GEMINI, hasGeminiKey = true)
         )
         assertEquals(
             SpeechMode.STANDARD,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.ENHANCED,
-                enhancedInstalled = false,
-                hasGeminiKey = true
-            )
+            SpeechAutoSelect.resolveEffectiveMode(SpeechMode.GEMINI, hasGeminiKey = false)
         )
         assertEquals(
             SpeechMode.STANDARD,
-            SpeechAutoSelect.resolveEffectiveMode(
-                preferredMode = SpeechMode.STANDARD,
-                enhancedInstalled = true,
-                hasGeminiKey = true
-            )
+            SpeechAutoSelect.resolveEffectiveMode(SpeechMode.STANDARD, hasGeminiKey = true)
         )
     }
 }

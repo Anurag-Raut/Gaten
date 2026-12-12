@@ -1,4 +1,4 @@
-export type DeletableModelKind = "speech" | "ocr";
+export type DeletableModelKind = "ocr";
 
 export interface DeleteModelConfirmCopy {
   title: string;
@@ -26,10 +26,7 @@ export function deleteModelConfirmCopy(
   kind: DeletableModelKind,
   bytes: number,
 ): DeleteModelConfirmCopy {
-  const title =
-    kind === "speech"
-      ? "Delete Enhanced speech model?"
-      : "Delete Enhanced text recognition model?";
+  const title = kind === "ocr" ? "Delete Enhanced text recognition model?" : "Delete model?";
   const size = formatDeleteMegabytes(bytes);
   const body =
     size === ""

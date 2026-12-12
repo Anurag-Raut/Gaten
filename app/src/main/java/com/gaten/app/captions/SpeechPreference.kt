@@ -8,18 +8,15 @@ enum class SpeechMode(
     val recommended: Boolean = false
 ) {
     STANDARD("standard", bundled = true),
-    ENHANCED("enhanced", recommended = true),
     GEMINI("gemini");
-
-    fun speechEngine(): SpeechModel.Engine? = when (this) {
-        STANDARD -> null
-        ENHANCED -> SpeechModel.Engine.ENHANCED
-        GEMINI -> null
-    }
 
     companion object {
         val DEFAULT = STANDARD
 
+        /**
+         * The mode a stored id names. An id no build knows any more — "enhanced", the on-device
+         * ReazonSpeech engine earlier builds shipped — resolves to [DEFAULT].
+         */
         fun fromId(id: String?): SpeechMode =
             entries.firstOrNull { it.id == id } ?: DEFAULT
     }
@@ -28,8 +25,9 @@ enum class SpeechMode(
 object SpeechPreference {
     private const val PREFS = "speech_recognition"
     private const val KEY_MODE = "speech_mode"
-    private const val KEY_DOWNLOAD_WINDOW = "download_auto_select_window"
-    private const val KEY_MANUAL_IN_WINDOW = "manual_mode_in_download_window"
+
+    /** Keys only the removed Enhanced speech engine wrote; dropped by [migrateLegacy]. */
+    private val LEGACY_KEYS = listOf("download_auto_select_window", "manual_mode_in_download_window")
 
     private val lock = Any()
 
@@ -37,65 +35,40 @@ object SpeechPreference {
         SpeechMode.fromId(prefs(context).getString(KEY_MODE, null))
 
     fun setMode(context: Context, mode: SpeechMode) = synchronized(lock) {
+        prefs(context).edit().putString(KEY_MODE, mode.id).apply()
+    }
+
+    /**
+     * Rewrites a stored mode this build does not know (the removed "enhanced") to the mode it now
+     * resolves to, and drops the Enhanced download bookkeeping. Returns true when it changed anything.
+     */
+    fun migrateLegacy(context: Context): Boolean = synchronized(lock) {
         val prefs = prefs(context)
-        val editor = prefs.edit().putString(KEY_MODE, mode.id)
-        if (prefs.getBoolean(KEY_DOWNLOAD_WINDOW, false)) {
-            editor.putBoolean(KEY_MANUAL_IN_WINDOW, true)
+        val stored = prefs.getString(KEY_MODE, null)
+        val editor = prefs.edit()
+        var changed = false
+        if (SpeechAutoSelect.needsModeRewrite(stored)) {
+            editor.putString(KEY_MODE, SpeechMode.fromId(stored).id)
+            changed = true
         }
-        editor.apply()
+        for (key in LEGACY_KEYS) {
+            if (prefs.contains(key)) {
+                editor.remove(key)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+        changed
     }
 
-    fun beginDownloadWindow(context: Context) = synchronized(lock) {
-        val prefs = prefs(context)
-        if (prefs.getBoolean(KEY_DOWNLOAD_WINDOW, false)) return
-        prefs.edit()
-            .putBoolean(KEY_DOWNLOAD_WINDOW, true)
-            .putBoolean(KEY_MANUAL_IN_WINDOW, false)
-            .apply()
-    }
-
-    fun isDownloadWindowOpen(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_DOWNLOAD_WINDOW, false)
-
-    fun manualChoiceSinceDownloadBegan(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_MANUAL_IN_WINDOW, false)
-
-    fun closeDownloadWindow(context: Context) = synchronized(lock) {
-        prefs(context).edit()
-            .putBoolean(KEY_DOWNLOAD_WINDOW, false)
-            .putBoolean(KEY_MANUAL_IN_WINDOW, false)
-            .apply()
-    }
-
-    fun selectEnhancedAutomatically(context: Context) = synchronized(lock) {
-        prefs(context).edit().putString(KEY_MODE, SpeechMode.ENHANCED.id).apply()
-    }
-
-    fun fallbackToStandardAfterRemoval(context: Context): SpeechMode = synchronized(lock) {
+    fun fallbackAfterGeminiKeyRemoval(context: Context): SpeechMode = synchronized(lock) {
         val prefs = prefs(context)
         val previous = SpeechMode.fromId(prefs.getString(KEY_MODE, null))
-        val next = SpeechAutoSelect.modeAfterEnhancedRemoval(previous)
-        prefs.edit()
-            .putString(KEY_MODE, next.id)
-            .putBoolean(KEY_DOWNLOAD_WINDOW, false)
-            .putBoolean(KEY_MANUAL_IN_WINDOW, false)
-            .apply()
-        previous
-    }
-
-    fun fallbackAfterGeminiKeyRemoval(context: Context, enhancedInstalled: Boolean): SpeechMode =
-        synchronized(lock) {
-            val prefs = prefs(context)
-            val previous = SpeechMode.fromId(prefs.getString(KEY_MODE, null))
-            val next = SpeechAutoSelect.modeAfterGeminiKeyRemoval(previous, enhancedInstalled)
-            if (next != previous) {
-                prefs.edit().putString(KEY_MODE, next.id).apply()
-            }
-            next
+        val next = SpeechAutoSelect.modeAfterGeminiKeyRemoval(previous)
+        if (next != previous) {
+            prefs.edit().putString(KEY_MODE, next.id).apply()
         }
-
-    fun restoreMode(context: Context, mode: SpeechMode) = synchronized(lock) {
-        prefs(context).edit().putString(KEY_MODE, mode.id).apply()
+        next
     }
 
     private fun prefs(context: Context) =
