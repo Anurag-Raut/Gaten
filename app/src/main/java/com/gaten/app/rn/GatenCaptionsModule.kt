@@ -320,9 +320,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 intent,
                 context.mainExecutor,
                 object : ModelDownloadListener {
-                    override fun onProgress(completedPercent: Int) {
-                        if (completedPercent >= 100) releaseDownloadRecognizer(recognizer)
-                    }
+                    override fun onProgress(completedPercent: Int) {}
 
                     override fun onSuccess() = releaseDownloadRecognizer(recognizer)
 
@@ -344,10 +342,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     /** Destroys the download recognizer; with [only] set, just when it is still that instance. */
     private fun releaseDownloadRecognizer(only: SpeechRecognizer? = null) {
         val current = downloadRecognizer
-        if (only != null && current !== only) {
-            runCatching { only.destroy() }
-            return
-        }
+        if (only != null && current !== only) return
         downloadRecognizer = null
         if (current != null) runCatching { current.destroy() }
     }
