@@ -87,7 +87,7 @@ import {reviewActions, useReview} from "./review/useReview";
 import {ratingSoundFor} from "./review/rating-sound";
 import {cardDocument, frontTypography, sentenceImageDocument} from "./review/card-document";
 import {
-  headwordPieces,
+  headwordRuns,
   isRubyNode,
   layoutSentenceLines,
   layoutSentenceLinesWithFurigana,
@@ -1548,48 +1548,57 @@ function StructuredAnkiAnswer({
   const reading = displayAnkiField(fields.reading);
   // A kana word's reading is the word itself, which is not said twice.
   const showReading = reading !== "" && reading !== expression;
+  const headwordLines = useMemo(() => headwordRuns(expression), [expression]);
+  const hasKanji = headwordLines.some((line) => line.some((run) => run.kanji));
+  const interactiveHeadword = kanjiInteractive && hasKanji;
   return (
     <View>
-      {kanjiInteractive ? (
+      {interactiveHeadword ? (
         <View>
-          {/* Each kanji is its own button, like a sentence's: the same toggle opens the same
-              details. The reading carries the spoken "expression, reading" announcement. */}
-          <View style={styles.answerHeadwordRow}>
-            {headwordPieces(expression).map((piece, index) =>
-              piece.kanji ? (
-                <KanjiButton
-                  key={index}
-                  character={piece.text}
-                  selected={selectedKanji === piece.text}
-                  onPress={onKanji}
-                >
-                  <Text
-                    style={[
-                      typeScale.displayMedium,
-                      {color: colors.onSurface},
-                      selectedKanji === piece.text
-                        ? {
-                            backgroundColor: colors.primaryContainer,
-                            color: colors.onPrimaryContainer,
-                          }
-                        : null,
-                    ]}
+          {headwordLines.map((line, lineIndex) => (
+            <View
+              key={lineIndex}
+              style={[
+                styles.answerHeadwordRow,
+                line.length === 0 ? {minHeight: typeScale.displayMedium.lineHeight} : null,
+              ]}
+            >
+              {line.map((run, runIndex) =>
+                run.kanji ? (
+                  <KanjiButton
+                    key={runIndex}
+                    character={run.text}
+                    selected={selectedKanji === run.text}
+                    onPress={onKanji}
                   >
-                    {piece.text}
+                    <Text
+                      style={[
+                        typeScale.displayMedium,
+                        {color: colors.onSurface},
+                        selectedKanji === run.text
+                          ? {
+                              backgroundColor: colors.primaryContainer,
+                              color: colors.onPrimaryContainer,
+                            }
+                          : null,
+                      ]}
+                    >
+                      {run.text}
+                    </Text>
+                  </KanjiButton>
+                ) : (
+                  <Text
+                    key={runIndex}
+                    importantForAccessibility={showReading ? "no" : "auto"}
+                    accessibilityElementsHidden={showReading}
+                    style={[typeScale.displayMedium, {color: colors.onSurface}]}
+                  >
+                    {run.text}
                   </Text>
-                </KanjiButton>
-              ) : (
-                <Text
-                  key={index}
-                  importantForAccessibility={showReading ? "no" : "auto"}
-                  accessibilityElementsHidden={showReading}
-                  style={[typeScale.displayMedium, {color: colors.onSurface}]}
-                >
-                  {piece.text}
-                </Text>
-              )
-            )}
-          </View>
+                )
+              )}
+            </View>
+          ))}
           {showReading && (
             <Text
               accessibilityLabel={`${expression}, ${reading}`}

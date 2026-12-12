@@ -954,3 +954,23 @@ test('headwordPieces flags each Han character of a headword and leaves kana alon
     {text: 'る', kanji: false},
   ]);
 });
+
+test('headwordRuns groups kana runs, splits lines, and isolates each kanji', () => {
+  const {headwordRuns} = loadTypeScript('src/rn/ui/review/sentence-card.ts').exports;
+  assert.deepEqual(JSON.parse(JSON.stringify(headwordRuns('ありがとう'))), [
+    [{text: 'ありがとう', kanji: false}],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(headwordRuns('食べる'))), [
+    [
+      {text: '食', kanji: true},
+      {text: 'べる', kanji: false},
+    ],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(headwordRuns('人手不足'))), [
+    ['人', '手', '不', '足'].map((text) => ({text, kanji: true})),
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(headwordRuns('上\n下'))), [
+    [{text: '上', kanji: true}],
+    [{text: '下', kanji: true}],
+  ]);
+});
