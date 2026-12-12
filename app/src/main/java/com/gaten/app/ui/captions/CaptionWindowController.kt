@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -60,6 +61,8 @@ private const val HideTimeoutMs = 150L
 private const val HandleGapDp = 8
 private const val MinWidthDp = 180
 private const val MinHeightDp = 40
+private const val HiddenHandleSizePx = 1
+private const val HiddenHandleOffsetPx = 0
 
 class CaptionWindowController(
     private val service: AccessibilityService,
@@ -70,11 +73,13 @@ class CaptionWindowController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lookupController = CaptionLookupController(service, windowManager, mediaPauser)
+    private val accessibilityManager = service.getSystemService(AccessibilityManager::class.java)
 
     private val uiStateHolder = mutableStateOf(CaptionBus.state.value)
     private val styleStateHolder = mutableStateOf(CaptionPreferences.styleFlow.value)
     private val themeModeHolder = mutableStateOf(ThemeMode.Light)
     private val accentHolder = mutableStateOf(AccentColor.Indigo)
+    private val lockPillVisibleHolder = mutableStateOf(false)
 
     private var started = false
     private var destroyed = false
@@ -83,6 +88,29 @@ class CaptionWindowController(
     private var overlayFailed = false
     private var lastSessionState = CaptionSessionState.IDLE
     private var hideFinishRunnable: Runnable? = null
+    private var parkHandleRunnable: Runnable? = null
+    private var handleParkedAtCorner = false
+    private var touchExplorationEnabled = accessibilityManager?.isTouchExplorationEnabled == true
+
+    private val lockPillController = LockPillVisibilityController(
+        timer = object : LockPillTimer {
+            override fun schedule(delayMs: Long, action: () -> Unit): LockPillTimer.Cancellable {
+                val runnable = Runnable { action() }
+                mainHandler.postDelayed(runnable, delayMs)
+                return LockPillTimer.Cancellable { mainHandler.removeCallbacks(runnable) }
+            }
+        },
+        onVisibilityChanged = { visible -> onLockPillVisibilityChanged(visible) }
+    )
+
+    private val touchExplorationListener =
+        AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
+            runOnMain {
+                if (destroyed || !started) return@runOnMain
+                touchExplorationEnabled = enabled
+                syncLockPillPolicy(uiStateHolder.value, styleStateHolder.value)
+            }
+        }
 
     private var boxWindow: AttachedWindow? = null
     private var handleWindow: AttachedWindow? = null
@@ -98,6 +126,8 @@ class CaptionWindowController(
             if (destroyed || started) return@runOnMain
             started = true
             refreshTheme()
+            touchExplorationEnabled = accessibilityManager?.isTouchExplorationEnabled == true
+            accessibilityManager?.addTouchExplorationStateChangeListener(touchExplorationListener)
             styleStateHolder.value = CaptionPreferences.read(service)
             uiStateHolder.value = CaptionBus.state.value
             observeJob = scope.launch {
@@ -182,7 +212,11 @@ class CaptionWindowController(
             destroyed = true
             started = false
             temporarilyHidden = false
+            accessibilityManager?.removeTouchExplorationStateChangeListener(touchExplorationListener)
             cancelPendingHide()
+            cancelPendingPark()
+            handleParkedAtCorner = false
+            lockPillController.reset()
             observeJob?.cancel()
             observeJob = null
             activeGesture = null
@@ -218,6 +252,9 @@ class CaptionWindowController(
             overlayFailed = true
             activeGesture = null
             liveBoxRect = null
+            cancelPendingPark()
+            handleParkedAtCorner = false
+            lockPillController.reset()
             runCatching { detachAll() }
             LiveCaptionService.stopWithError(service, CaptionFailure.OVERLAY_MESSAGE)
         }
@@ -227,6 +264,9 @@ class CaptionWindowController(
         if (ui.sessionState == CaptionSessionState.IDLE) {
             activeGesture = null
             liveBoxRect = null
+            cancelPendingPark()
+            handleParkedAtCorner = false
+            lockPillController.reset()
             lookupController.dismissWithoutResume()
             detachAll()
             return
@@ -234,6 +274,7 @@ class CaptionWindowController(
         if (temporarilyHidden) return
 
         refreshTheme()
+        syncLockPillPolicy(ui, style)
         val usable = usableDisplayBounds()
         val isLandscape = usable.width() > usable.height()
         val boxRect = if (activeGesture != null && liveBoxRect != null) {
@@ -277,7 +318,7 @@ class CaptionWindowController(
             if (currentHandle == null) {
                 handleWindow = attachHandleWindow(boxRect, usable)
             } else {
-                positionHandleWindow(boxRect, usable)
+                updateHandleWindowLayout(boxRect, usable)
             }
         }
     }
@@ -345,7 +386,9 @@ class CaptionWindowController(
 
     private fun attachHandleWindow(boxRect: Rect, usable: Rect): AttachedWindow {
         val host = CaptionOverlayHost()
-        val root = FrameLayout(service)
+        val root = CaptionHandleRoot(service) {
+            lockPillController.onScreenTap()
+        }
         root.setViewTreeLifecycleOwner(host)
         root.setViewTreeViewModelStoreOwner(host)
         root.setViewTreeSavedStateRegistryOwner(host)
@@ -356,8 +399,12 @@ class CaptionWindowController(
                     CaptionHandleContent(
                         uiState = uiStateHolder.value,
                         style = styleStateHolder.value,
+                        lockPillVisible = lockPillVisibleHolder.value,
                         onUnlock = {
                             CaptionPreferences.update(service) { it.copy(boxLocked = false) }
+                        },
+                        onRevealLockPill = {
+                            lockPillController.onScreenTap()
                         },
                         onPauseResume = {
                             if (uiStateHolder.value.sessionState == CaptionSessionState.PAUSED) {
@@ -383,26 +430,37 @@ class CaptionWindowController(
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        val (estWidth, estHeight) = estimatedHandleSize()
-        val initialPos = computeHandlePosition(
-            boxRect = boxRect,
-            usable = usable,
-            handleWidth = estWidth,
-            handleHeight = estHeight
-        )
+        val style = styleStateHolder.value
+        val (width, height, x, y) = if (handleParkedAtCorner) {
+            HandleBounds(HiddenHandleSizePx, HiddenHandleSizePx, HiddenHandleOffsetPx, HiddenHandleOffsetPx)
+        } else {
+            val (estWidth, estHeight) = estimatedHandleSize()
+            val initialPos = computeHandlePosition(
+                boxRect = boxRect,
+                usable = usable,
+                handleWidth = estWidth,
+                handleHeight = estHeight
+            )
+            HandleBounds(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                initialPos.first,
+                initialPos.second
+            )
+        }
         val params = createLayoutParams(
-            width = WindowManager.LayoutParams.WRAP_CONTENT,
-            height = WindowManager.LayoutParams.WRAP_CONTENT,
-            x = initialPos.first,
-            y = initialPos.second,
-            flags = baseWindowFlags()
+            width = width,
+            height = height,
+            x = x,
+            y = y,
+            flags = handleWindowFlags(style)
         )
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             mainHandler.post {
-                if (!destroyed && handleWindow?.view === root) {
+                if (!destroyed && handleWindow?.view === root && !handleParkedAtCorner) {
                     val currentUsable = usableDisplayBounds()
                     val currentBox = currentBoxRect() ?: return@post
-                    positionHandleWindow(currentBox, currentUsable)
+                    updateHandleWindowLayout(currentBox, currentUsable)
                 }
             }
         }
@@ -439,18 +497,114 @@ class CaptionWindowController(
         return (widthDp * density).roundToInt() to (heightDp * density).roundToInt()
     }
 
-    private fun positionHandleWindow(boxRect: Rect, usable: Rect) {
+    private fun updateHandleWindowLayout(boxRect: Rect?, usable: Rect) {
         val handle = handleWindow ?: return
-        val (estWidth, estHeight) = estimatedHandleSize()
-        val hw = if (handle.view.width > 0) handle.view.width else estWidth
-        val hh = if (handle.view.height > 0) handle.view.height else estHeight
-        val (hx, hy) = computeHandlePosition(boxRect, usable, hw, hh)
-        if (handle.params.x != hx || handle.params.y != hy) {
-            handle.params.x = hx
-            handle.params.y = hy
-            updateWindowLayout(handle.view, handle.params)
+        val style = styleStateHolder.value
+        val flags = handleWindowFlags(style)
+        val nextWidth: Int
+        val nextHeight: Int
+        val nextX: Int
+        val nextY: Int
+        if (handleParkedAtCorner) {
+            nextWidth = HiddenHandleSizePx
+            nextHeight = HiddenHandleSizePx
+            nextX = HiddenHandleOffsetPx
+            nextY = HiddenHandleOffsetPx
+        } else {
+            val rect = boxRect ?: return
+            val (estWidth, estHeight) = estimatedHandleSize()
+            val hw = if (handle.view.width > HiddenHandleSizePx) handle.view.width else estWidth
+            val hh = if (handle.view.height > HiddenHandleSizePx) handle.view.height else estHeight
+            val (hx, hy) = computeHandlePosition(rect, usable, hw, hh)
+            nextWidth = WindowManager.LayoutParams.WRAP_CONTENT
+            nextHeight = WindowManager.LayoutParams.WRAP_CONTENT
+            nextX = hx
+            nextY = hy
+        }
+        val p = handle.params
+        val changed = p.width != nextWidth ||
+            p.height != nextHeight ||
+            p.x != nextX ||
+            p.y != nextY ||
+            p.flags != flags
+        if (changed) {
+            p.width = nextWidth
+            p.height = nextHeight
+            p.x = nextX
+            p.y = nextY
+            p.flags = flags
+            updateWindowLayout(handle.view, p)
         }
     }
+
+    private fun syncLockPillPolicy(ui: CaptionUiState, style: CaptionStyleConfig) {
+        lockPillController.update(
+            LockPillPolicyInput(
+                activeSession = ui.sessionState != CaptionSessionState.IDLE,
+                boxLocked = style.boxLocked,
+                showLockPill = style.showLockPill,
+                silenceDetected = ui.silenceDetected,
+                touchExplorationEnabled = touchExplorationEnabled
+            )
+        )
+        val shouldPark = shouldParkHandleWindow(ui, style, lockPillVisibleHolder.value)
+        if (!shouldPark) {
+            cancelPendingPark()
+            if (handleParkedAtCorner) {
+                handleParkedAtCorner = false
+                updateHandleWindowLayout(currentBoxRect(), usableDisplayBounds())
+            }
+        } else if (!handleParkedAtCorner && parkHandleRunnable == null) {
+            handleParkedAtCorner = true
+            updateHandleWindowLayout(currentBoxRect(), usableDisplayBounds())
+        }
+    }
+
+    private fun onLockPillVisibilityChanged(visible: Boolean) {
+        lockPillVisibleHolder.value = visible
+        cancelPendingPark()
+        if (destroyed || temporarilyHidden) return
+        val ui = uiStateHolder.value
+        val style = styleStateHolder.value
+        if (shouldParkHandleWindow(ui, style, visible)) {
+            val runnable = Runnable {
+                parkHandleRunnable = null
+                if (!destroyed && !temporarilyHidden &&
+                    shouldParkHandleWindow(
+                        uiStateHolder.value,
+                        styleStateHolder.value,
+                        lockPillVisibleHolder.value
+                    )
+                ) {
+                    handleParkedAtCorner = true
+                    updateHandleWindowLayout(currentBoxRect(), usableDisplayBounds())
+                }
+            }
+            parkHandleRunnable = runnable
+            mainHandler.postDelayed(runnable, LockPillFadeDurationMs.toLong())
+        } else {
+            handleParkedAtCorner = false
+            updateHandleWindowLayout(currentBoxRect(), usableDisplayBounds())
+        }
+    }
+
+    private fun shouldParkHandleWindow(
+        ui: CaptionUiState,
+        style: CaptionStyleConfig,
+        lockPillVisible: Boolean
+    ): Boolean =
+        ui.sessionState != CaptionSessionState.IDLE &&
+            style.boxLocked &&
+            style.showLockPill &&
+            !ui.silenceDetected &&
+            !lockPillVisible
+
+    private fun handleWindowFlags(style: CaptionStyleConfig): Int =
+        if (style.boxLocked && style.showLockPill) {
+            baseWindowFlags() or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        } else {
+            baseWindowFlags()
+        }
 
     private fun computeHandlePosition(
         boxRect: Rect,
@@ -534,7 +688,7 @@ class CaptionWindowController(
         box.params.width = nextRect.width()
         box.params.height = nextRect.height()
         updateWindowLayout(box.view, box.params)
-        positionHandleWindow(nextRect, usable)
+        updateHandleWindowLayout(nextRect, usable)
     }
 
     private fun onGestureEnd() {
@@ -684,6 +838,8 @@ class CaptionWindowController(
     }
 
     private fun detachHandle() {
+        cancelPendingPark()
+        handleParkedAtCorner = false
         val current = handleWindow ?: return
         handleWindow = null
         detachWindow(current)
@@ -703,16 +859,41 @@ class CaptionWindowController(
         hideFinishRunnable = null
     }
 
+    private fun cancelPendingPark() {
+        parkHandleRunnable?.let { mainHandler.removeCallbacks(it) }
+        parkHandleRunnable = null
+    }
+
     private inline fun runOnMain(crossinline block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block()
         else mainHandler.post { block() }
     }
+
+    private data class HandleBounds(
+        val width: Int,
+        val height: Int,
+        val x: Int,
+        val y: Int
+    )
 
     private class AttachedWindow(
         val view: View,
         val params: WindowManager.LayoutParams,
         val host: CaptionOverlayHost
     )
+}
+
+private class CaptionHandleRoot(
+    context: Context,
+    private val onOutsideTouch: () -> Unit
+) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            onOutsideTouch()
+            return false
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 }
 
 private class CaptionTouchRoot(context: Context) : FrameLayout(context) {

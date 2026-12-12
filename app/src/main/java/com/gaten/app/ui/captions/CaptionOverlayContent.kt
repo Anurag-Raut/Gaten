@@ -67,7 +67,6 @@ import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.CaptionStyleConfig
 import com.gaten.app.captions.CaptionUiState
 import com.gaten.app.ui.theme.Typography
-import kotlinx.coroutines.delay
 
 internal const val CaptionLineHeightFactor = 1.38f
 internal const val CaptionVerticalPaddingDp = 8
@@ -76,8 +75,7 @@ internal const val CaptionMaxHeightDp = 480
 
 private const val InterimAlpha = 0.68f
 private const val StatusAlpha = 0.6f
-private const val LockPillDimDelayMs = 3000L
-private const val LockPillDimAlpha = 0.55f
+internal const val LockPillFadeDurationMs = 250
 
 internal enum class CaptionGesture { MOVE, RESIZE_LEFT, RESIZE_RIGHT, RESIZE_CORNER }
 
@@ -364,7 +362,9 @@ private fun CornerHandle(
 internal fun CaptionHandleContent(
     uiState: CaptionUiState,
     style: CaptionStyleConfig,
+    lockPillVisible: Boolean,
     onUnlock: () -> Unit,
+    onRevealLockPill: () -> Unit,
     onPauseResume: () -> Unit,
     onLock: () -> Unit,
     onCustomize: () -> Unit,
@@ -380,7 +380,13 @@ internal fun CaptionHandleContent(
                 CaptionSilencePill(onClick = onSwitchToMic)
             }
             if (style.boxLocked) {
-                if (style.showLockPill) LockPill(onClick = onUnlock)
+                if (style.showLockPill) {
+                    LockPill(
+                        visible = lockPillVisible,
+                        onUnlock = onUnlock,
+                        onReveal = onRevealLockPill
+                    )
+                }
             } else {
                 CaptionToolbar(
                     paused = uiState.sessionState == CaptionSessionState.PAUSED,
@@ -424,15 +430,14 @@ internal fun CaptionSilencePill(onClick: () -> Unit) {
 }
 
 @Composable
-private fun LockPill(onClick: () -> Unit) {
-    var dimmed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(LockPillDimDelayMs)
-        dimmed = true
-    }
+private fun LockPill(
+    visible: Boolean,
+    onUnlock: () -> Unit,
+    onReveal: () -> Unit
+) {
     val alpha by animateFloatAsState(
-        targetValue = if (dimmed) LockPillDimAlpha else 1f,
-        animationSpec = tween(durationMillis = 400),
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = LockPillFadeDurationMs),
         label = "lockPillAlpha"
     )
     val colors = MaterialTheme.colorScheme
@@ -443,7 +448,7 @@ private fun LockPill(onClick: () -> Unit) {
             .clip(CircleShape)
             .background(colors.surface.copy(alpha = 0.72f), CircleShape)
             .border(BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.8f)), CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(onClick = if (visible) onUnlock else onReveal),
         contentAlignment = Alignment.Center
     ) {
         Icon(
