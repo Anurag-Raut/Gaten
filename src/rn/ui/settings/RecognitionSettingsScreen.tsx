@@ -29,7 +29,7 @@ import type {
   RecognitionSettings,
 } from "../../native/GatenRecognition";
 import {Button, Icon} from "../components";
-import {deleteModelActionLabel} from "../delete-model-confirm";
+import {DeleteModelButton} from "../DeleteModelButton";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
@@ -40,7 +40,6 @@ import {
   engineReadyLine,
   engineSummary,
 } from "../recognition-copy";
-import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {
@@ -189,12 +188,11 @@ function EngineRow({
         onPress={onPress}
       />
       {!engine.bundled && engine.installed && !downloading && onDelete != null && (
-        <View style={{alignItems: "flex-start", marginStart: 22, marginTop: -spacing.s, marginBottom: spacing.xs}}>
-          <Button
-            variant="text"
-            label={deleting ? "Deleting" : deleteModelActionLabel(engine.downloadBytes)}
-            disabled={disabled || deleting}
-            leading={deleting ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
+        <View style={{alignItems: "flex-start", marginStart: 26, marginTop: -spacing.s, marginBottom: spacing.xs}}>
+          <DeleteModelButton
+            bytes={engine.downloadBytes}
+            deleting={deleting}
+            disabled={disabled}
             onPress={onDelete}
           />
         </View>

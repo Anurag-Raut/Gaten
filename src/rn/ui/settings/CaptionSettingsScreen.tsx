@@ -17,7 +17,7 @@ import {
   sessionStateLabel,
 } from "../captions-copy";
 import {Button, Icon, StatusDot} from "../components";
-import {deleteModelActionLabel} from "../delete-model-confirm";
+import {DeleteModelButton} from "../DeleteModelButton";
 import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
@@ -25,7 +25,6 @@ import {InkIcon} from "../InkIcon";
 import {openSettingsPage, type SettingsStackParamList} from "../navigation";
 import {downloadProgressText, type DownloadProgressLike} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
-import {BusySpinner} from "../review/review-ui";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {captionPresetName} from "./CaptionStyleScreen";
@@ -467,12 +466,11 @@ export function CaptionSettingsScreen({onClose}: {onClose: () => void}) {
               onPress={handleEnhancedPress}
             />
             {settings.speechPackInstalled && !isDownloading && (
-              <View style={{alignItems: "flex-start", marginStart: 24, marginTop: -spacing.s, marginBottom: spacing.xs}}>
-                <Button
-                  variant="text"
-                  label={deletingPack ? "Deleting" : deleteModelActionLabel(speechBytes)}
-                  disabled={deletingPack || savingEngine}
-                  leading={deletingPack ? (ink) => <BusySpinner size={16} color={ink} /> : undefined}
+              <View style={{alignItems: "flex-start", marginStart: 28, marginTop: -spacing.s, marginBottom: spacing.xs}}>
+                <DeleteModelButton
+                  bytes={speechBytes}
+                  deleting={deletingPack}
+                  disabled={savingEngine}
                   onPress={() => setConfirmingDelete(true)}
                 />
               </View>
