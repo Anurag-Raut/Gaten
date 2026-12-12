@@ -4,9 +4,13 @@ import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -14,6 +18,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.gaten.app.CaptionTileService
@@ -60,6 +65,7 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloading = ConcurrentHashMap.newKeySet<String>()
     private var progressThrottle: SpeechDownloadProgressThrottle? = null
+    private var downloadRecognizer: SpeechRecognizer? = null
 
     init {
         GatenBridgeEmitter.attach(reactContext)
@@ -260,6 +266,50 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Asks Android to download the on-device Japanese speech pack (API 33+ shows the system's own
+     * prompt). Resolves "prompted" when that was requested, else opens the system speech settings.
+     */
+    @ReactMethod
+    fun requestJapaneseSpeechDownload(promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            val context = reactApplicationContext
+            val prompted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && try {
+                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                    false
+                } else {
+                    downloadRecognizer?.destroy()
+                    val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    downloadRecognizer = recognizer
+                    recognizer.triggerModelDownload(
+                        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
+                    )
+                    true
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "triggerModelDownload failed", e)
+                false
+            }
+            if (prompted) {
+                promise.resolve("prompted")
+                return@runOnUiThread
+            }
+            val screens = listOf("android.settings.VOICE_INPUT_SETTINGS", Settings.ACTION_LOCALE_SETTINGS)
+            for (action in screens) {
+                try {
+                    context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    promise.resolve("settings")
+                    return@runOnUiThread
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not open $action", e)
+                }
+            }
+            promise.reject(CODE_SESSION_FAILED, "Could not open speech settings.")
+        }
+    }
+
     @ReactMethod
     fun addListener(eventName: String) {}
 
@@ -267,6 +317,10 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
     fun removeListeners(count: Double) {}
 
     override fun invalidate() {
+        UiThreadUtil.runOnUiThread {
+            downloadRecognizer?.destroy()
+            downloadRecognizer = null
+        }
         scope.cancel()
         super.invalidate()
     }

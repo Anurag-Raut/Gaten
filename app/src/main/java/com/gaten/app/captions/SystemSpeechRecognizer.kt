@@ -35,6 +35,7 @@ class SystemSpeechRecognizer(
     private val pendingWrites = AtomicInteger(0)
 
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerKind = RecognizerKind.DEFAULT
     private var readSide: ParcelFileDescriptor? = null
     @Volatile private var output: OutputStream? = null
 
@@ -132,8 +133,10 @@ class SystemSpeechRecognizer(
         recognizer?.let { return it }
         val created = try {
             if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+                recognizerKind = RecognizerKind.ON_DEVICE
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
             } else {
+                recognizerKind = RecognizerKind.DEFAULT
                 SpeechRecognizer.createSpeechRecognizer(appContext)
             }
         } catch (t: Throwable) {
@@ -261,20 +264,17 @@ class SystemSpeechRecognizer(
 
         override fun onError(error: Int) {
             if (!isCurrent() || paused) return
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    consecutiveFailures = 0
-                    scheduleRestart(NO_MATCH_BACKOFF_MS, countFailure = false)
+            Log.w(TAG, "Recognition error $error on $recognizerKind recognizer")
+            when (val action = SpeechRecognizerPolicy.onError(error, recognizerKind)) {
+                is SpeechErrorAction.Fatal -> fail(action.message)
+                is SpeechErrorAction.Retry -> {
+                    if (!action.countFailure) consecutiveFailures = 0
+                    if (action.recreate) {
+                        recreateAndRestart(action.delayMs)
+                    } else {
+                        scheduleRestart(action.delayMs, countFailure = action.countFailure)
+                    }
                 }
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                    fail("Microphone permission is required for speech recognition")
-                ERROR_LANGUAGE_NOT_SUPPORTED_CODE,
-                ERROR_LANGUAGE_UNAVAILABLE_CODE ->
-                    fail("Japanese speech recognition is not available on this device")
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> recreateAndRestart(BUSY_BACKOFF_MS)
-                SpeechRecognizer.ERROR_CLIENT -> scheduleRestart(NO_MATCH_BACKOFF_MS, countFailure = true)
-                else -> scheduleRestart(ERROR_BACKOFF_MS, countFailure = true)
             }
         }
     }
@@ -284,13 +284,9 @@ class SystemSpeechRecognizer(
         const val LANGUAGE = "ja-JP"
         const val SAMPLE_RATE = 16000
         const val RESULT_RESTART_MS = 0L
-        const val NO_MATCH_BACKOFF_MS = 150L
-        const val BUSY_BACKOFF_MS = 300L
         const val ERROR_BACKOFF_MS = 500L
         const val MAX_CONSECUTIVE_FAILURES = 8
         const val MAX_PENDING_WRITES = 64
-        const val ERROR_LANGUAGE_NOT_SUPPORTED_CODE = 12
-        const val ERROR_LANGUAGE_UNAVAILABLE_CODE = 13
 
         fun floatToPcm16Bytes(samples: FloatArray): ByteArray {
             val bytes = ByteArray(samples.size * 2)
