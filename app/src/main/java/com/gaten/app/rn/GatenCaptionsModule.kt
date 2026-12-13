@@ -35,6 +35,7 @@ import com.gaten.app.captions.GeminiApiKeyStore
 import com.gaten.app.captions.GeminiApiKeyValidator
 import com.gaten.app.captions.GeminiKeyValidationResult
 import com.gaten.app.captions.LiveCaptionService
+import com.gaten.app.captions.OnDeviceRecognizerState
 import com.gaten.app.captions.SpeechAutoSelect
 import com.gaten.app.captions.SpeechMode
 import com.gaten.app.captions.SpeechPreference
@@ -266,11 +267,18 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         UiThreadUtil.runOnUiThread {
             val context = reactApplicationContext
             val prompted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && try {
-                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                // The on-device service can report itself available yet fail to bind (captions then ran
+                // on the default recognizer); ask the recognizer that actually answers.
+                val recognizer = when {
+                    !OnDeviceRecognizerState.unusable && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
+                    else -> null
+                }
+                if (recognizer == null) {
                     false
                 } else {
                     releaseDownloadRecognizer()
-                    val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                     downloadRecognizer = recognizer
                     triggerDownload(context, recognizer)
                     true
