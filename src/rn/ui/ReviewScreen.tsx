@@ -773,12 +773,11 @@ function AnkiSession({
   }, [session.token, referenceReload]);
 
   const kanjiAllowed = showKanjiStrip(kanjiReference, wanikaniConfigured);
-  // A sentence holds more kanji than the reader asked about, so only the tapped one is listed.
-  const kanjiCharacters = isSentenceCard
-    ? expandedKanji != null
-      ? [expandedKanji]
-      : []
-    : kanji;
+  // Keep the headword available when the reader looks up another kanji in the sentence.
+  const kanjiCharacters =
+    isSentenceCard && expandedKanji != null && !kanji.includes(expandedKanji)
+      ? [...kanji, expandedKanji]
+      : kanji;
   const showKanjiSection = session.revealed && kanjiAllowed && kanjiCharacters.length > 0;
 
   // The rating just sent, from the card it was sent for on: a new card starts with nothing
