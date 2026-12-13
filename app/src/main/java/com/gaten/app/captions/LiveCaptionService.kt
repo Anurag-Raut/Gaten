@@ -164,7 +164,10 @@ class LiveCaptionService : Service() {
                 if (token == generation && recognizer === engine && !paused) CaptionBus.setInterim(text)
             },
             onFinal = { text ->
-                if (token == generation && recognizer === engine && !paused) CaptionBus.appendFinal(text)
+                if (token == generation && recognizer === engine) {
+                    // The utterance in flight when the session paused still lands, once, in the history.
+                    if (paused) CaptionBus.completePausedFinal(text) else CaptionBus.appendFinal(text)
+                }
             },
             onError = { message ->
                 mainHandler.post {
@@ -193,8 +196,10 @@ class LiveCaptionService : Service() {
     private fun pauseSession() {
         if (recognizer == null || paused) return
         paused = true
+        // Before the recognizer pauses: the interim text is promoted to a history line first, so a
+        // final the recognizer flushes while pausing finds that line and replaces it.
+        CaptionBus.pauseCaptions()
         recognizer?.pause()
-        CaptionBus.update { it.copy(sessionState = CaptionSessionState.PAUSED, interimText = "") }
         refreshNotification()
     }
 

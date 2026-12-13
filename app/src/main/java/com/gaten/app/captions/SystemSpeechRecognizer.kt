@@ -256,7 +256,9 @@ class SystemSpeechRecognizer(
             if (!isCurrent()) return
             consecutiveFailures = 0
             val text = firstResult(results)
-            if (text != null && !paused) onFinal(text)
+            // Delivered even when paused: the service keeps the final for the utterance that was in
+            // flight when the pause began, and drops anything else.
+            if (text != null) onFinal(text)
             scheduleRestart(RESULT_RESTART_MS, countFailure = false)
         }
 

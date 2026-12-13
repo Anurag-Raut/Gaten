@@ -97,4 +97,94 @@ class CaptionStateTest {
         assertNull(reset.errorMessage)
         assertTrue(reset.lines.isEmpty())
     }
+
+    @Test
+    fun pausePromotesInterimTextToAHistoryLine() {
+        CaptionBus.appendFinal("一行目")
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+        CaptionBus.setInterim("  二行目の途中  ")
+
+        CaptionBus.pauseCaptions()
+
+        val state = CaptionBus.state.value
+        assertEquals(CaptionSessionState.PAUSED, state.sessionState)
+        assertEquals("", state.interimText)
+        assertEquals(listOf("一行目", "二行目の途中"), state.lines.map { it.text })
+    }
+
+    @Test
+    fun pauseWithBlankInterimAddsNoLine() {
+        CaptionBus.appendFinal("一行目")
+        CaptionBus.setInterim("   ")
+
+        CaptionBus.pauseCaptions()
+
+        val state = CaptionBus.state.value
+        assertEquals(CaptionSessionState.PAUSED, state.sessionState)
+        assertEquals(listOf("一行目"), state.lines.map { it.text })
+    }
+
+    @Test
+    fun finalForTheUtteranceInFlightReplacesThePromotedLineWithoutDuplicating() {
+        CaptionBus.setInterim("今日はいい天")
+        CaptionBus.pauseCaptions()
+        val promotedId = CaptionBus.state.value.lines.single().id
+
+        CaptionBus.completePausedFinal("今日はいい天気ですね")
+
+        val lines = CaptionBus.state.value.lines
+        assertEquals(1, lines.size)
+        assertEquals("今日はいい天気ですね", lines.single().text)
+        assertEquals(promotedId, lines.single().id)
+    }
+
+    @Test
+    fun pausedFinalIsAddedWhenNothingWasPromoted() {
+        CaptionBus.pauseCaptions()
+
+        CaptionBus.completePausedFinal("こんにちは")
+
+        assertEquals(listOf("こんにちは"), CaptionBus.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun onlyOneFinalIsAcceptedWhilePaused() {
+        CaptionBus.setInterim("途中")
+        CaptionBus.pauseCaptions()
+
+        CaptionBus.completePausedFinal("途中です")
+        CaptionBus.completePausedFinal("別の文")
+
+        assertEquals(listOf("途中です"), CaptionBus.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun pausedFinalIsDroppedOutsideAPause() {
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+
+        CaptionBus.completePausedFinal("入らない")
+
+        assertTrue(CaptionBus.state.value.lines.isEmpty())
+    }
+
+    @Test
+    fun pausedFinalIsDroppedOnceTheSessionResumed() {
+        CaptionBus.setInterim("途中")
+        CaptionBus.pauseCaptions()
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+
+        CaptionBus.completePausedFinal("遅れた結果")
+
+        assertEquals(listOf("途中"), CaptionBus.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun blankPausedFinalLeavesThePromotedLineAlone() {
+        CaptionBus.setInterim("途中")
+        CaptionBus.pauseCaptions()
+
+        CaptionBus.completePausedFinal("   ")
+
+        assertEquals(listOf("途中"), CaptionBus.state.value.lines.map { it.text })
+    }
 }
