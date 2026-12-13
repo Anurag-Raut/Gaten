@@ -113,10 +113,10 @@ internal class CaptionLookupController(
             if (lineText.isBlank() || isShowing || GatenAccessibilityService.isLookupActive()) return@runOnMain
             val shouldPauseCaptions = CaptionBus.state.value.sessionState != CaptionSessionState.PAUSED
             pausedCaptions = shouldPauseCaptions
-            if (shouldPauseCaptions) {
-                LiveCaptionService.pause(service)
-            }
             mediaHold.acquire(CaptionMediaHold.Owner.LOOKUP)
+            // The scan owns its own copy of the tapped line ([lineText] and [charOffset] are values),
+            // and starts before the pause is sent: pausing rewrites the caption box (the interim line
+            // becomes a history line), and the lookup must never depend on what the box shows after.
             lookupJob = scope.launch {
                 val wordsDeferred = async(Dispatchers.IO) {
                     scanLineWords(lineText, charOffset)
@@ -129,6 +129,9 @@ internal class CaptionLookupController(
                     return@launch
                 }
                 showLookupWindow(lineText, words, touched)
+            }
+            if (shouldPauseCaptions) {
+                LiveCaptionService.pause(service)
             }
         }
     }
@@ -146,6 +149,17 @@ internal class CaptionLookupController(
                 pausedCaptions = false
             }
         }
+    }
+
+    /**
+     * Closes a lookup the reader walked away from. The media is left paused (they went to another
+     * window on purpose), but captions this lookup paused resume: nothing else would, and the box
+     * would sit on "paused" with no lookup left to explain it.
+     */
+    private fun dismissAfterFocusLoss(target: Showing) {
+        lookupJob?.cancel()
+        lookupJob = null
+        finishClose(resume = false, resumeCaptions = true, target = target)
     }
 
     fun destroy() {
@@ -348,7 +362,7 @@ internal class CaptionLookupController(
         mainHandler.postDelayed({ finishClose(resume = true, target = current) }, ExitWindowMs)
     }
 
-    private fun finishClose(resume: Boolean, target: Showing) {
+    private fun finishClose(resume: Boolean, target: Showing, resumeCaptions: Boolean = resume) {
         if (showing !== target) return
         showing = null
         closing = false
@@ -366,16 +380,19 @@ internal class CaptionLookupController(
             resumeAfterLookup()
         } else {
             mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
-            pausedCaptions = false
+            resumeCaptionsIfPausedByLookup(resumeCaptions)
         }
     }
 
     private fun resumeAfterLookup() {
         mediaHold.release(CaptionMediaHold.Owner.LOOKUP)
-        if (pausedCaptions) {
-            pausedCaptions = false
-            LiveCaptionService.resume(service)
-        }
+        resumeCaptionsIfPausedByLookup(true)
+    }
+
+    /** Clears the "this lookup paused the captions" mark, resuming them first when [resume]. */
+    private fun resumeCaptionsIfPausedByLookup(resume: Boolean) {
+        if (pausedCaptions && resume) LiveCaptionService.resume(service)
+        pausedCaptions = false
     }
 
     private fun closeIfFocusStayedAway(view: View) {
@@ -384,7 +401,7 @@ internal class CaptionLookupController(
             mainHandler.postDelayed({ closeIfFocusStayedAway(view) }, FocusBounceMs)
             return
         }
-        dismissWithoutResume()
+        showing?.let { dismissAfterFocusLoss(it) }
     }
 
     private fun focusWentToInputMethod(): Boolean {
