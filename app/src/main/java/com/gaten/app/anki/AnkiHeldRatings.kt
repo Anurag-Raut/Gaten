@@ -12,6 +12,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /**
  * Ratings the reader has given that AnkiDroid has not been told about yet.
@@ -31,6 +33,12 @@ private const val KEPT_FOR_UNDO = 1
 
 /** Anki's first button. */
 private const val AGAIN_EASE = 1
+
+private const val REVIEW_CARD_TYPE = 2
+
+private const val DAY_SECONDS = 86_400L
+
+private val INTERVAL_PATTERN = Regex("""^(?:<=|<|≤)?\s*(\d+(?:[.,]\d+)?)\s*([^\d\s]+)$""")
 
 /** What names a card to AnkiDroid's provider. */
 internal data class CardKey(val noteId: Long, val ord: Int)
@@ -253,24 +261,87 @@ internal fun flushHeld(
     }
 }
 
-/**
- * Whether sending [rating] is expected to bring its card straight back: only Again does, whatever the
- * card. Hard or Good on a learning step may make it due later today, but not at once, so those stay
- * undoable.
- */
+internal enum class HeldQueueEffect {
+    STAYS_TODAY,
+    LEAVES_TODAY,
+    UNCERTAIN
+}
+
+/** Parse known AnkiDroid interval labels, leaving unfamiliar formats unknown. */
+internal fun parseIntervalSeconds(label: String?): Long? {
+    val trimmed = label?.trim() ?: return null
+    if (trimmed.isEmpty()) return null
+    val match = INTERVAL_PATTERN.matchEntire(trimmed) ?: return null
+    val amount = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+    if (!amount.isFinite() || amount < 0.0) return null
+    val unitSeconds = when (match.groupValues[2].lowercase(Locale.ROOT).trimEnd('.')) {
+        "s", "sec", "secs", "second", "seconds", "秒" -> 1.0
+        "m", "min", "mins", "minute", "minutes", "分", "分钟" -> 60.0
+        "h", "hr", "hrs", "hour", "hours", "時間", "小时" -> 3600.0
+        "d", "day", "days", "日", "天" -> 86_400.0
+        "mo", "mos", "month", "months", "ヶ月", "か月", "月" -> 2_592_000.0
+        "y", "yr", "yrs", "year", "years", "年" -> 31_536_000.0
+        else -> return null
+    }
+    val seconds = amount * unitSeconds
+    return if (seconds.isFinite()) seconds.roundToLong() else null
+}
+
+/** Estimate which pending grades leave the queue before AnkiDroid receives them. */
+internal fun heldQueueEffect(rating: HeldRating): HeldQueueEffect {
+    val seconds = parseIntervalSeconds(rating.buttonLabels.getOrNull(rating.ease - 1))
+    if (rating.ease == AGAIN_EASE) {
+        return if (seconds != null && seconds >= DAY_SECONDS) {
+            HeldQueueEffect.LEAVES_TODAY
+        } else {
+            HeldQueueEffect.STAYS_TODAY
+        }
+    }
+    if (rating.schedule.type == REVIEW_CARD_TYPE) {
+        return if (seconds != null && seconds < DAY_SECONDS) {
+            HeldQueueEffect.UNCERTAIN
+        } else {
+            HeldQueueEffect.LEAVES_TODAY
+        }
+    }
+    if (seconds == null) return HeldQueueEffect.UNCERTAIN
+    return when {
+        seconds >= DAY_SECONDS -> HeldQueueEffect.LEAVES_TODAY
+        seconds <= LEARN_AHEAD_SECONDS -> HeldQueueEffect.STAYS_TODAY
+        else -> HeldQueueEffect.UNCERTAIN
+    }
+}
+
+/** Remove only pending graduates from the provider count. Hide the count when an interval is ambiguous. */
+internal fun remainingCards(
+    counts: DeckCounts?,
+    held: List<HeldRating>,
+    deckId: Long
+): Int? {
+    if (counts == null) return null
+    val schedulerTotal = counts.new + counts.learn + counts.review
+    var leaving = 0
+    for (rating in held) {
+        if (rating.deckId != deckId) continue
+        when (heldQueueEffect(rating)) {
+            HeldQueueEffect.LEAVES_TODAY -> leaving += 1
+            HeldQueueEffect.STAYS_TODAY -> Unit
+            HeldQueueEffect.UNCERTAIN -> return null
+        }
+    }
+    val remaining = schedulerTotal - leaving
+    return remaining.takeIf { it >= 1 }
+}
+
 internal fun bringsCardBackToday(rating: HeldRating): Boolean = rating.ease == AGAIN_EASE
 
-/**
- * The next card to rate, as [read] finds one among the cards not in [HeldRatings.keys].
- *
- * Ratings are sent, all but the newest, when more than [MAX_HELD] have piled up and when [read] finds
- * nothing, after which it reads again. The newest is still held then, so it can still be undone, and
- * its card is still skipped. When that read finds nothing either, no card is due: a newest rating of
- * Again ([bringsCardBackToday]) is sent too, giving up its undo so the card can come back as
- * AnkiDroid would serve it. Only after all that is [read] asked to learn ahead, so a card due now
- * always comes before one served early. Null means the deck has nothing else to rate. [send] sends
- * the oldest ratings until its argument remain.
- */
+internal fun bringsCardBackWithinLearnAhead(rating: HeldRating): Boolean {
+    if (rating.ease == AGAIN_EASE) return true
+    val seconds = parseIntervalSeconds(rating.buttonLabels.getOrNull(rating.ease - 1)) ?: return false
+    return seconds <= LEARN_AHEAD_SECONDS
+}
+
+/** Prefer due cards, then learn ahead. Send the final held short step only when needed to expose its repeat. */
 internal fun <T> nextToRate(
     held: HeldRatings,
     send: (keep: Int) -> Unit,
@@ -286,7 +357,13 @@ internal fun <T> nextToRate(
         send(0)
         read(held.keys(), false)?.let { return it }
     }
-    return read(held.keys(), true)
+    read(held.keys(), true)?.let { return it }
+    if (held.newest?.let(::bringsCardBackWithinLearnAhead) == true) {
+        send(0)
+        read(held.keys(), false)?.let { return it }
+        return read(held.keys(), true)
+    }
+    return null
 }
 
 /**

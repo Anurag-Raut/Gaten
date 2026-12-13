@@ -273,7 +273,7 @@ private const val LEARNING_CARD_TYPE = 1
 private const val RELEARNING_CARD_TYPE = 3
 
 /** AnkiDroid's default learn-ahead limit, 20 minutes. A collection's own setting is not readable. */
-private const val LEARN_AHEAD_SECONDS = 1200L
+internal const val LEARN_AHEAD_SECONDS = 1200L
 
 /**
  * How close to its due time a learning card counts as due while other cards are waiting, so an

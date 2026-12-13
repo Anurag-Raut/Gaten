@@ -33,12 +33,13 @@ export interface HeldState {
 
 /** The card a token answers, as the queue described it. */
 export interface ServedCard {
-  /** The only thing grade() may answer with; spent by the first grade that reaches it. */
+  /** The only thing grade() may answer with, spent by the first grade that reaches it. */
   token: number;
   noteId: number;
   ord: number;
   buttonLabels: string[];
   mediaFiles: string[];
+  remaining?: number | null;
 }
 
 /** What the queue answered: the next card to rate, or none, the newest rating maybe still held. */

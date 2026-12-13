@@ -318,9 +318,8 @@ export type ReviewStep =
       mediaFiles: string[];
       startedAt: number;
       revealed: boolean;
-      /** Cards finished in this deck, and how many were due when the session started. */
-      answered: number;
-      total: number;
+      remaining: number | null;
+      initialTotal: number | null;
     }
   | { kind: "done"; deckName: string }
   | {
@@ -969,15 +968,24 @@ async function judgeReading(
 /** How long without a rating before the held ones are sent. */
 const HELD_IDLE_FLUSH_MS = 60_000;
 
-/**
- * What it takes to show a held rating's card again: the card, and the session's progress as it stood
- * while that card was on screen. `seq` is the number the rating is held under.
- */
+/** Count the current card as remaining. An unknown queue has no meaningful progress fraction. */
+export function ankiSessionProgress(
+  remaining: number | null,
+  initialTotal: number | null
+): { label: string; value: number | null } {
+  if (remaining == null || remaining < 1) {
+    return { label: "—", value: null };
+  }
+  const value =
+    initialTotal != null && initialTotal > 0
+      ? Math.max(0, Math.min(1, (initialTotal - remaining) / initialTotal))
+      : null;
+  return { label: `${remaining} remaining`, value };
+}
+
 interface HeldSnapshot {
   seq: number;
   card: ReviewCard;
-  answered: number;
-  total: number;
 }
 
 /** A fresh lesson batch over [batch], at the first teaching card. */
@@ -1057,8 +1065,7 @@ class ReviewStore {
    */
   private held: HeldSnapshot[] = [];
   private idleFlush: ReturnType<typeof setTimeout> | null = null;
-  /** The session's progress at the last card asked for, so a retry does not start counting again. */
-  private progress = { answered: 0, total: 0 };
+  private initialTotal: number | null = null;
 
   getState(): ReviewState {
     return this.state;
@@ -2491,31 +2498,29 @@ class ReviewStore {
     });
   }
 
-  /** Starts reviewing `deck`. The deck's own due count is what the session's progress is measured
-   *  against, read at the moment it starts and never re-read under the reader's feet. */
+  /** Reset the progress baseline when starting a fresh deck. */
   startDeck(deck: AnkiDeckResult) {
     if (deck.newCount + deck.learnCount + deck.reviewCount <= 0) return;
     this.ifIdle(() => {
       this.forgetUndo();
+      this.initialTotal = null;
       this.set({ deck });
-      // Ratings an earlier session could not send go before the queue is read.
-      this.nextCard(undefined, 0, 0, true);
+      this.nextCard(undefined, true);
     });
   }
 
-  /** Leaves this deck and shows the picker again. */
   changeDeck() {
     this.ifIdle(() => {
+      this.initialTotal = null;
       this.set({ deck: null });
       this.openDecks();
     });
   }
 
-  /** Retries what failed: the deck list when no deck is chosen, the next card otherwise. */
   retry() {
     this.ifIdle(() => {
       if (this.state.deck == null) this.openDecks();
-      else this.nextCard(undefined, this.progress.answered, this.progress.total, true);
+      else this.nextCard(undefined, true);
     });
   }
 
@@ -2538,21 +2543,15 @@ class ReviewStore {
       try {
         const outcome = await Anki.grade(session.token, ease, taken);
         this.trimHeld(outcome.flushedThrough);
-        // Ignored: nothing was taken, so the count stays where the session has got to.
-        let answered = this.progress.answered;
         if (outcome.result === "held") {
           this.held.push({
             seq: outcome.seq,
             card: session.card,
-            answered: session.answered,
-            total: session.total,
           });
           this.set({ canUndo: true });
           this.armIdleFlush();
-          answered = session.answered + 1;
         }
-        // Busy stays set through the hand-off, so two taps cannot rate two.
-        this.nextCard(undefined, answered, session.total);
+        this.nextCard();
       } catch (error) {
         // Nothing was written down, so the card is still unrated.
         this.set({
@@ -2575,20 +2574,16 @@ class ReviewStore {
       try {
         const outcome = await Anki.cardAction(session.token, action);
         this.trimHeld(outcome.flushedThrough);
-        let answered = this.progress.answered;
         if (outcome.result === "done") {
           if (action === "delete") {
-            // The bridge dropped the ratings of the note's other cards: there is no card left to
-            // bring back for them.
             this.held = this.held.filter(
               (entry) => entry.card.noteId !== session.card.noteId
             );
             this.set({ canUndo: this.held.length > 0 });
           }
-          answered = session.answered + 1;
           void loadAnkiDecks();
         }
-        this.nextCard(undefined, answered, session.total);
+        this.nextCard();
       } catch (error) {
         this.set({
           step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
@@ -2617,15 +2612,17 @@ class ReviewStore {
         const index = this.held.findIndex((entry) => entry.seq === outcome.seq);
         const snapshot = this.held[index];
         if (snapshot == null) {
-          // A flush answered first and took the mirror with it: the card is unrated again, so the
-          // queue hands it out.
           this.forgetUndo();
           this.set({ undoing: false });
-          this.nextCard(undefined, Math.max(0, this.progress.answered - 1), this.progress.total);
+          this.nextCard();
           return;
         }
         this.held = this.held.slice(0, index);
-        this.progress = { answered: snapshot.answered, total: snapshot.total };
+        const remaining = outcome.remaining ?? null;
+        if (remaining != null) {
+          this.initialTotal =
+            this.initialTotal == null ? remaining : Math.max(this.initialTotal, remaining);
+        }
         this.set({
           busy: false,
           undoing: false,
@@ -2638,8 +2635,8 @@ class ReviewStore {
             mediaFiles: outcome.mediaFiles,
             startedAt: Date.now(),
             revealed: false,
-            answered: snapshot.answered,
-            total: snapshot.total,
+            remaining,
+            initialTotal: this.initialTotal,
           },
         });
         this.armIdleFlush();
@@ -2782,48 +2779,26 @@ class ReviewStore {
     }
     this.nextCard(
       { ...step, startedAt: step.startedAt + (away ?? 0) },
-      step.answered,
-      step.total,
       true
     );
   }
 
-  /**
-   * Asks AnkiDroid for the next due card in the chosen deck, fresh, and reads it. `keep` is the
-   * card the reader is already on: when the scheduler hands out the same card again it keeps
-   * its revealed side and its timer, so coming back from another app does not reset the
-   * reader's place. A different card always starts from the front.
-   *
-   * `answered` and `total` are the session's own progress, carried across the hand-off: the deck's
-   * due count when it started, and how many cards of it are done. A deck can hand back a card that
-   * was rated Again, so the total is raised to meet the count rather than being left behind by it.
-   *
-   * `sendFirst` sends the held ratings before the queue is read.
-   */
+  /** Refresh the queue and its count together. Preserve a resumed card's timer and revealed side
+   * when AnkiDroid returns the same card after sending pending ratings. */
   private nextCard(
     keep?: Extract<ReviewStep, { kind: "session" }>,
-    answered = 0,
-    total = 0,
     sendFirst = false
   ) {
     const deck = this.state.deck;
     if (deck == null) return;
-    const sessionTotal = Math.max(
-      total,
-      answered + 1,
-      deck.newCount + deck.learnCount + deck.reviewCount
-    );
-    this.progress = { answered, total };
     this.setBusy(true);
     this.collapseDetails();
     void (async () => {
       try {
         if (sendFirst) await this.sendHeld();
         const queue = await Anki.nextCard(deck.id);
-        // The bridge sends ratings itself when the queue has nothing else to offer.
         if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
         if (queue.kind === "empty") {
-          // The last rating is still held, so the finished deck can still take it back.
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {
           const [card, preferences] = await Promise.all([
@@ -2836,6 +2811,11 @@ class ReviewStore {
             keep.card.ord === card.ord
               ? keep
               : null;
+          const remaining = queue.remaining ?? null;
+          if (remaining != null) {
+            this.initialTotal =
+              this.initialTotal == null ? remaining : Math.max(this.initialTotal, remaining);
+          }
           this.set({
             step: {
               kind: "session",
@@ -2845,8 +2825,8 @@ class ReviewStore {
               mediaFiles: queue.mediaFiles,
               startedAt: same?.startedAt ?? Date.now(),
               revealed: same?.revealed === true,
-              answered,
-              total: sessionTotal,
+              remaining,
+              initialTotal: this.initialTotal,
             },
           });
         }

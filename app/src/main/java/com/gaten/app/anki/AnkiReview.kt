@@ -87,7 +87,8 @@ sealed interface AnkiQueue {
         val ord: Int,
         val buttonLabels: List<String>,
         val mediaFiles: List<String>,
-        val flushedThrough: Long
+        val flushedThrough: Long,
+        val remaining: Int? = null
     ) : AnkiQueue
 
     /** AnkiDroid has nothing else to rate in the deck; the newest rating may still be held. */
@@ -154,7 +155,8 @@ sealed interface AnkiUndo {
         val ord: Int,
         val buttonLabels: List<String>,
         val mediaFiles: List<String>,
-        val flushedThrough: Long
+        val flushedThrough: Long,
+        val remaining: Int? = null
     ) : AnkiUndo
 
     /** No rating is held. */
@@ -315,21 +317,30 @@ object AnkiReview {
                 val held = held(context)
                 if (held.holdsOtherDeck(deckId)) flushLocked(context)
                 val resolver = context.contentResolver
-                if (!deckExists(resolver, deckId)) {
-                    return@withLock queueFailure(context, AnkiReviewFailure.NOT_FOUND, "no deck $deckId")
-                }
+                val initialDeck = readDeckInfo(resolver, deckId)
+                    ?: return@withLock queueFailure(context, AnkiReviewFailure.NOT_FOUND, "no deck $deckId")
+                var flushed = false
                 val card = nextToRate(
                     held,
-                    send = { keep -> flushLocked(context, keep) },
+                    send = { keep ->
+                        flushed = true
+                        flushLocked(context, keep)
+                    },
                     read = { keys, learnAhead -> readNext(resolver, deckId, keys, learnAhead) }
                 ) ?: return@withLock AnkiQueue.Empty(held.flushedThrough)
+                val counts = if (flushed) {
+                    runCatching { readDeckInfo(resolver, deckId)?.counts }.getOrNull()
+                } else {
+                    initialDeck.counts
+                }
                 AnkiQueue.Due(
                     token = gate.arm(card),
                     noteId = card.noteId,
                     ord = card.ord,
                     buttonLabels = card.buttonLabels,
                     mediaFiles = card.mediaFiles,
-                    flushedThrough = held.flushedThrough
+                    flushedThrough = held.flushedThrough,
+                    remaining = remainingCards(counts, held.entries, deckId)
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -476,6 +487,9 @@ object AnkiReview {
                 val held = held(context)
                 val rating = held.popNewest()
                     ?: return@withLock AnkiUndo.Nothing(held.flushedThrough)
+                val counts = runCatching {
+                    readDeckInfo(context.contentResolver, rating.deckId)?.counts
+                }.getOrNull()
                 AnkiUndo.Undone(
                     seq = rating.seq,
                     token = gate.arm(
@@ -492,7 +506,8 @@ object AnkiReview {
                     ord = rating.ord,
                     buttonLabels = rating.buttonLabels,
                     mediaFiles = rating.mediaFiles,
-                    flushedThrough = held.flushedThrough
+                    flushedThrough = held.flushedThrough,
+                    remaining = remainingCards(counts, held.entries, rating.deckId)
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -675,6 +690,23 @@ object AnkiReview {
         resolver.query(deckUri(deckId), DECK_NAME_PROJECTION, null, null, null)
             ?.use { it.moveToFirst() } ?: false
 
+    /** Distinguish a missing deck from a provider that can serve cards but has no usable count. */
+    private fun readDeckInfo(resolver: ContentResolver, deckId: Long): DeckInfo? =
+        try {
+            resolver.query(deckUri(deckId), DECK_COUNTS_PROJECTION, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    null
+                } else {
+                    val counts = runCatching {
+                        deckCountsFrom(cursor.string(FlashCardsContract.Deck.DECK_COUNTS))
+                    }.getOrNull()
+                    DeckInfo(counts)
+                }
+            }
+        } catch (_: UnsupportedOperationException) {
+            if (deckExists(resolver, deckId)) DeckInfo(null) else null
+        }
+
     /**
      * Up to [limit] cards AnkiDroid has queued for [deckId], in the order it would serve them. A
      * cursor AnkiDroid did not return throws, so it is never read as an empty queue.
@@ -833,6 +865,10 @@ private val DECK_PROJECTION = arrayOf(
 )
 
 private val DECK_NAME_PROJECTION = arrayOf(FlashCardsContract.Deck.DECK_NAME)
+
+private val DECK_COUNTS_PROJECTION = arrayOf(FlashCardsContract.Deck.DECK_COUNTS)
+
+private class DeckInfo(val counts: DeckCounts?)
 
 private val SCHEDULE_PROJECTION = arrayOf(
     FlashCardsContract.ReviewInfo.NOTE_ID,
