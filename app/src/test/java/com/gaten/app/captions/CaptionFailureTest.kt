@@ -24,6 +24,13 @@ class CaptionFailureTest {
     }
 
     @Test
+    fun projectionStoppedMessageSaysCaptionsStoppedAndHowToRestart() {
+        val message = CaptionFailure.PROJECTION_STOPPED_MESSAGE
+        assertTrue(message, message.contains("capture stopped"))
+        assertTrue(message, message.contains("Start captions again"))
+    }
+
+    @Test
     fun unknownFailureStillGivesAReadableMessage() {
         val message = CaptionFailure.startMessage(IllegalArgumentException("x"))
         assertEquals("Live captions could not start (IllegalArgumentException).", message)

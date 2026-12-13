@@ -213,7 +213,9 @@ class LiveCaptionService : Service() {
 
     private fun handleProjectionStopped() {
         if (projection == null) return
-        shutdown(CaptionSessionState.IDLE, null)
+        // Our own stops unregister this callback first, so reaching it means Android (or the
+        // sharing indicator) ended the capture: say so instead of quietly switching captions off.
+        shutdown(CaptionSessionState.ERROR, CaptionFailure.PROJECTION_STOPPED_MESSAGE)
     }
 
     private fun handleCaptureFailure(token: Int, message: String) {
