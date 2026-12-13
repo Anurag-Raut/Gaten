@@ -333,4 +333,54 @@ class AnkiMediaStoreTest {
         val unknown = byteArrayOf(1, 2, 3, 4)
         assertEquals("image/jpeg", sniffImageMimeType(unknown, unknown.size, "foo.jpg"))
     }
+
+    @Test
+    fun `save enforces backup budget immediately without waiting for maintenance`() {
+        val transcoder = FakeTranscoder(initialTransform = { bytes -> ByteArray(60) { bytes[0] } })
+        var now = 100L
+        val store = engine(transcoder = transcoder, clock = { now }, budget = 100L)
+
+        store.save("old.jpg", byteArrayOf(1))
+        now = 200L
+        val newest = store.save("new.jpg", byteArrayOf(2))
+        now = 50L
+        val older = store.save("oldest.jpg", byteArrayOf(3))
+
+        assertEquals(File(folder.root, "files/anki_media"), newest.parentFile)
+        assertEquals(File(folder.root, "no_backup/anki_media"), older.parentFile)
+        assertEquals(File(folder.root, "no_backup/anki_media"), store.lookup("old.jpg")?.parentFile)
+        assertEquals(File(folder.root, "files/anki_media"), store.lookup("new.jpg")?.parentFile)
+        assertEquals(File(folder.root, "no_backup/anki_media"), store.lookup("oldest.jpg")?.parentFile)
+    }
+
+    @Test
+    fun `legacy migration keeps backed up tier within budget during migration`() {
+        val legacyDir = File(folder.root, "files/anki_media_cache").apply { mkdirs() }
+        File(legacyDir, "one.jpg").apply {
+            writeBytes(byteArrayOf(1))
+            setLastModified(1000L)
+        }
+        File(legacyDir, "two.jpg").apply {
+            writeBytes(byteArrayOf(2))
+            setLastModified(2000L)
+        }
+        File(legacyDir, "three.jpg").apply {
+            writeBytes(byteArrayOf(3))
+            setLastModified(3000L)
+        }
+        val transcoder = FakeTranscoder(initialTransform = { bytes -> ByteArray(60) { bytes[0] } })
+        val store = engine(transcoder = transcoder, budget = 100L)
+
+        store.runMaintenance()
+
+        val backedDir = File(folder.root, "files/anki_media")
+        val backedBlobBytes = backedDir.listFiles()
+            ?.filter { it.isFile && it.name != MEDIA_INDEX_FILENAME }
+            ?.sumOf { it.length() }
+            ?: 0L
+        assertTrue(backedBlobBytes <= 100L)
+        assertEquals(backedDir, store.lookup("three.jpg")?.parentFile)
+        assertEquals(File(folder.root, "no_backup/anki_media"), store.lookup("two.jpg")?.parentFile)
+        assertEquals(File(folder.root, "no_backup/anki_media"), store.lookup("one.jpg")?.parentFile)
+    }
 }

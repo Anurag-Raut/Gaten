@@ -370,7 +370,12 @@ internal class AnkiMediaEngine(
                 val file = findBlobFile(hash) ?: return@withLock
                 val updated = when (result) {
                     is MediaReencodeResult.Encoded -> {
-                        writeBytesAtomically(file, result.bytes)
+                        try {
+                            writeBytesAtomically(file, result.bytes)
+                        } catch (error: IOException) {
+                            android.util.Log.w("Gaten", "Keeping original Anki image after resize failed", error)
+                            return@withLock
+                        }
                         entry.copy(size = result.bytes.size.toLong(), level = result.level)
                     }
                     MediaReencodeResult.Unchanged, MediaReencodeResult.Failed -> {
@@ -480,7 +485,9 @@ internal class AnkiMediaEngine(
 
         index = MediaIndex(names = names, blobs = blobs)
         persistIndexLocked()
-        return targetFile
+        // A backup can start between legacy imports, before the maintenance pass finishes.
+        applyTierPlanLocked()
+        return findBlobFile(hash) ?: targetFile
     }
 
     private fun lookupLocked(safeName: String): File? {
