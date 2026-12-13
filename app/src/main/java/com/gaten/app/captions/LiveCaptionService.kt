@@ -27,7 +27,6 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.gaten.app.R
-import com.gaten.app.update.InAppUpdates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -92,7 +91,6 @@ class LiveCaptionService : Service() {
         tearDownSession()
         _running.value = false
         super.onDestroy()
-        InAppUpdates.onBusyCleared()
     }
 
     private fun startSession(resultCode: Int, data: Intent) {
@@ -524,7 +522,6 @@ class LiveCaptionService : Service() {
                         errorMessage = null
                     )
                 }
-                InAppUpdates.onBusyCleared()
                 return
             }
             send(context, ACTION_STOP)
@@ -548,7 +545,6 @@ class LiveCaptionService : Service() {
 
         private fun publishError(message: String) {
             CaptionBus.update { it.failed(message) }
-            InAppUpdates.onBusyCleared()
         }
 
         fun pause(context: Context) {

@@ -14,10 +14,6 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.gaten.app.MainActivity
 import com.gaten.app.update.InAppUpdates
 
-/**
- * The in-app update banner's side of [InAppUpdates]. JS reads the prompt on mount and again on every
- * [GatenBridgeEmitter.UPDATE_PROMPT_CHANGED], and reports which of the banner's two controls was used.
- */
 class GatenUpdateModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
@@ -36,8 +32,11 @@ class GatenUpdateModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
-    fun accept() {
-        onUpdates { it.accept() }
+    fun accept(promise: Promise) {
+        onUpdates(
+            missing = { promise.resolve(false) },
+            run = { promise.resolve(it.accept()) },
+        )
     }
 
     @ReactMethod
