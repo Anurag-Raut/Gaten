@@ -296,6 +296,8 @@ class AnkiHeldRatingsTest {
         assertEquals(30L, parseIntervalSeconds("30s"))
         assertEquals(60L, parseIntervalSeconds("<1m"))
         assertEquals(600L, parseIntervalSeconds("10m"))
+        assertEquals(600L, parseIntervalSeconds("\u206810\u2069m"))
+        assertEquals(86_400L, parseIntervalSeconds("\u20681\u2069\u202fd"))
         assertEquals(600L, parseIntervalSeconds("< 10 min"))
         assertEquals(90L, parseIntervalSeconds("1.5m"))
         assertEquals(90L, parseIntervalSeconds("1,5m"))

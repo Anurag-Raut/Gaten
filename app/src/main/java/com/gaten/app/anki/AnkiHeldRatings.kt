@@ -269,7 +269,8 @@ internal enum class HeldQueueEffect {
 
 /** Parse known AnkiDroid interval labels, leaving unfamiliar formats unknown. */
 internal fun parseIntervalSeconds(label: String?): Long? {
-    val trimmed = label?.trim() ?: return null
+    // AnkiDroid wraps localized numbers in Unicode directional isolates, e.g. "\u206810\u2069m".
+    val trimmed = label?.filterNot { it in '\u2066'..'\u2069' || it.isWhitespace() } ?: return null
     if (trimmed.isEmpty()) return null
     val match = INTERVAL_PATTERN.matchEntire(trimmed) ?: return null
     val amount = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
@@ -290,21 +291,11 @@ internal fun parseIntervalSeconds(label: String?): Long? {
 /** Estimate which pending grades leave the queue before AnkiDroid receives them. */
 internal fun heldQueueEffect(rating: HeldRating): HeldQueueEffect {
     val seconds = parseIntervalSeconds(rating.buttonLabels.getOrNull(rating.ease - 1))
-    if (rating.ease == AGAIN_EASE) {
-        return if (seconds != null && seconds >= DAY_SECONDS) {
-            HeldQueueEffect.LEAVES_TODAY
-        } else {
-            HeldQueueEffect.STAYS_TODAY
-        }
+    if (seconds == null) return when {
+        rating.ease == AGAIN_EASE -> HeldQueueEffect.STAYS_TODAY
+        rating.schedule.type == REVIEW_CARD_TYPE -> HeldQueueEffect.LEAVES_TODAY
+        else -> HeldQueueEffect.UNCERTAIN
     }
-    if (rating.schedule.type == REVIEW_CARD_TYPE) {
-        return if (seconds != null && seconds < DAY_SECONDS) {
-            HeldQueueEffect.UNCERTAIN
-        } else {
-            HeldQueueEffect.LEAVES_TODAY
-        }
-    }
-    if (seconds == null) return HeldQueueEffect.UNCERTAIN
     return when {
         seconds >= DAY_SECONDS -> HeldQueueEffect.LEAVES_TODAY
         seconds <= LEARN_AHEAD_SECONDS -> HeldQueueEffect.STAYS_TODAY
