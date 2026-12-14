@@ -42,13 +42,7 @@ class LiveCaptionService : Service() {
     private var generation = 0
     private var foregroundStarted = false
 
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            // Registered on [mainHandler], so [generation] here is the session this projection served.
-            val token = generation
-            mainHandler.post { handleProjectionStopped(token) }
-        }
-    }
+    private var projectionCallback: MediaProjection.Callback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -136,7 +130,13 @@ class LiveCaptionService : Service() {
             failAndStop("Device audio capture is unavailable")
             return
         }
-        created.registerCallback(projectionCallback, mainHandler)
+        // An old projection's stop can already be queued when a new session starts.
+        val session = generation
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() = handleProjectionStopped(session)
+        }
+        created.registerCallback(callback, mainHandler)
+        projectionCallback = callback
         projection = created
         val engine = createRecognizer()
         installRecognizer(engine)
@@ -241,7 +241,8 @@ class LiveCaptionService : Service() {
         val current = projection
         projection = null
         if (current != null) {
-            runCatching { current.unregisterCallback(projectionCallback) }
+            projectionCallback?.let { callback -> runCatching { current.unregisterCallback(callback) } }
+            projectionCallback = null
             runCatching { current.stop() }
         }
         paused = false
