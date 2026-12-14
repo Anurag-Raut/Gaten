@@ -38,18 +38,22 @@ class InAppUpdatesControllerTest {
     @Test
     fun `prompt keys match the bridge contract`() {
         assertEquals(
-            listOf(null, "available", "open_failed"),
+            listOf(null, "available", "open_failed", "play_handoff"),
             UpdatePrompt.entries.map { it.key },
         )
     }
 
     @Test
-    fun `accepting an offer opens the store listing and clears the prompt without dismissing`() {
+    fun `opening Play keeps progress accessible without repeating the same offer`() {
         resumeWith(candidate())
         assertEquals(UpdatePrompt.AVAILABLE, controller.prompt)
         assertTrue(controller.accept())
         assertEquals(1, platform.storeOpens)
-        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        resumeWith(candidate())
+        assertEquals(UpdatePrompt.PLAY_HANDOFF, controller.prompt)
+        assertTrue(controller.accept())
+        assertEquals(2, platform.storeOpens)
+        assertEquals(UpdatePrompt.PLAY_HANDOFF, controller.prompt)
         assertNull(store.dismissedVersionCode)
     }
 
@@ -65,7 +69,7 @@ class InAppUpdatesControllerTest {
     }
 
     @Test
-    fun `retrying from open_failed opens the store and clears the prompt on success`() {
+    fun `retrying from open_failed shows the Play handoff on success`() {
         platform.storeOpenResult = false
         resumeWith(candidate())
         assertFalse(controller.accept())
@@ -74,6 +78,20 @@ class InAppUpdatesControllerTest {
         platform.storeOpenResult = true
         assertTrue(controller.accept())
         assertEquals(2, platform.storeOpens)
+        assertEquals(UpdatePrompt.PLAY_HANDOFF, controller.prompt)
+    }
+
+    @Test
+    fun `dismissed handoff stays quiet but a newer version can prompt`() {
+        resumeWith(candidate())
+        controller.accept()
+        controller.dismiss()
+        resumeWith(candidate())
+        assertEquals(UpdatePrompt.NONE, controller.prompt)
+        resumeWith(candidate(versionCode = 43))
+        assertEquals(UpdatePrompt.AVAILABLE, controller.prompt)
+        controller.accept()
+        resumeWith(candidate(availability = UpdateAvailabilityState.NONE))
         assertEquals(UpdatePrompt.NONE, controller.prompt)
     }
 

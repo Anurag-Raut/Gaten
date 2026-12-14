@@ -29,6 +29,7 @@ enum class UpdatePrompt(val key: String?) {
     NONE(null),
     AVAILABLE("available"),
     OPEN_FAILED("open_failed"),
+    PLAY_HANDOFF("play_handoff"),
 }
 
 internal class UpdateSession {
@@ -36,6 +37,7 @@ internal class UpdateSession {
     var prompt = UpdatePrompt.NONE
     var lastCheckAt: Long? = null
     var offeredVersionCode: Int? = null
+    var openedVersionCode: Int? = null
 }
 
 private val processUpdateSession = UpdateSession()
@@ -80,11 +82,12 @@ internal class UpdateController(
 
     /** Keep the banner available for retry if neither Play nor a browser can open the listing. */
     fun accept(): Boolean {
-        if (session.prompt != UpdatePrompt.AVAILABLE && session.prompt != UpdatePrompt.OPEN_FAILED) {
+        if (session.prompt == UpdatePrompt.NONE) {
             return false
         }
         return if (platform.openStoreListing()) {
-            show(UpdatePrompt.NONE)
+            session.openedVersionCode = session.offeredVersionCode
+            show(UpdatePrompt.PLAY_HANDOFF)
             true
         } else {
             platform.warn("Could not open Google Play listing")
@@ -94,7 +97,7 @@ internal class UpdateController(
     }
 
     fun dismiss() {
-        if (session.prompt != UpdatePrompt.AVAILABLE && session.prompt != UpdatePrompt.OPEN_FAILED) {
+        if (session.prompt == UpdatePrompt.NONE) {
             return
         }
         recordOfferDismissal()
@@ -105,6 +108,8 @@ internal class UpdateController(
         when (UpdateDecider.decide(inputs(candidate))) {
             UpdateAction.None -> show(UpdatePrompt.NONE)
             UpdateAction.PromptUpdate -> {
+                // Returning from Play does not tell us whether the user started the download.
+                if (session.prompt != UpdatePrompt.NONE && candidate.versionCode == session.openedVersionCode) return
                 session.offeredVersionCode = candidate.versionCode
                 show(UpdatePrompt.AVAILABLE)
             }
