@@ -1,5 +1,6 @@
 package com.gaten.app.ui.captions
 
+import com.gaten.app.ocr.Box
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -198,6 +199,26 @@ class CaptionScreenshotSessionTest {
         repo.current = externalBitmap
         session.clearOwned()
         assertSame(externalBitmap, repo.current)
+    }
+
+    @Test
+    fun clampCaptionBoxToDisplayClampsToDisplayBounds() {
+        val clamped = clampCaptionBoxToDisplay(
+            left = -20,
+            top = 1800,
+            right = 1120,
+            bottom = 2500,
+            displayWidth = 1080,
+            displayHeight = 2400
+        )
+        assertEquals(Box(0, 1800, 1080, 2400), clamped)
+    }
+
+    @Test
+    fun clampCaptionBoxToDisplayReturnsNullWhenEmptyOrOffScreen() {
+        assertNull(clampCaptionBoxToDisplay(1100, 100, 1300, 300, 1080, 2400))
+        assertNull(clampCaptionBoxToDisplay(100, 200, 100, 400, 1080, 2400))
+        assertNull(clampCaptionBoxToDisplay(0, 0, 100, 100, 0, 2400))
     }
 
 }

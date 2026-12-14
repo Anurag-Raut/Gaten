@@ -50,13 +50,87 @@ object SentenceScreenshot {
         return Box(0, top, width, bottom)
     }
 
+    data class CutoutRect(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val radius: Float
+    )
+
+    data class RenderPlan(
+        val crop: Box,
+        val outWidth: Int,
+        val outHeight: Int,
+        val scale: Float,
+        val applySpotlight: Boolean,
+        val cutouts: List<CutoutRect>
+    )
+
+    fun computeRenderPlan(
+        width: Int,
+        height: Int,
+        sentenceBoxes: List<Box>,
+        spotlight: Boolean,
+        maxDimension: Int = 1080,
+        cropToSentence: Boolean = true
+    ): RenderPlan {
+        val crop = if (cropToSentence) {
+            computeCropRect(width, height, sentenceBoxes)
+        } else {
+            Box(0, 0, width.coerceAtLeast(0), height.coerceAtLeast(0))
+        }
+        val longEdge = maxOf(crop.width, crop.height)
+        val scale = if (maxDimension > 0 && longEdge > maxDimension) {
+            maxDimension.toFloat() / longEdge.toFloat()
+        } else {
+            1f
+        }
+        val outW = (crop.width * scale).roundToInt().coerceAtLeast(1)
+        val outH = (crop.height * scale).roundToInt().coerceAtLeast(1)
+        val cutouts = if (spotlight && sentenceBoxes.isNotEmpty()) {
+            sentenceBoxes.mapNotNull { box ->
+                val pad = maxOf(6f, minOf(box.width, box.height) * scale * 0.18f)
+                val left = ((box.left - crop.left) * scale - pad).coerceIn(0f, outW.toFloat())
+                val top = ((box.top - crop.top) * scale - pad).coerceIn(0f, outH.toFloat())
+                val right = ((box.right - crop.left) * scale + pad).coerceIn(0f, outW.toFloat())
+                val bottom = ((box.bottom - crop.top) * scale + pad).coerceIn(0f, outH.toFloat())
+                if (right > left && bottom > top) {
+                    val radius = minOf(12f, (right - left) * 0.25f, (bottom - top) * 0.25f)
+                    CutoutRect(left, top, right, bottom, radius)
+                } else {
+                    null
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return RenderPlan(
+            crop = crop,
+            outWidth = outW,
+            outHeight = outH,
+            scale = scale,
+            applySpotlight = cutouts.isNotEmpty(),
+            cutouts = cutouts
+        )
+    }
+
     fun render(
         screenshot: Bitmap,
         sentenceBoxes: List<Box>,
         spotlight: Boolean,
-        maxDimension: Int = 1080
+        maxDimension: Int = 1080,
+        cropToSentence: Boolean = true
     ): Bitmap {
-        val crop = computeCropRect(screenshot.width, screenshot.height, sentenceBoxes)
+        val plan = computeRenderPlan(
+            width = screenshot.width,
+            height = screenshot.height,
+            sentenceBoxes = sentenceBoxes,
+            spotlight = spotlight,
+            maxDimension = maxDimension,
+            cropToSentence = cropToSentence
+        )
+        val crop = plan.crop
         val cropped = if (crop.left == 0 && crop.top == 0 &&
             crop.width == screenshot.width && crop.height == screenshot.height
         ) {
@@ -65,25 +139,15 @@ object SentenceScreenshot {
             Bitmap.createBitmap(screenshot, crop.left, crop.top, crop.width, crop.height)
         }
 
-        val longEdge = maxOf(cropped.width, cropped.height)
-        val scale = if (maxDimension > 0 && longEdge > maxDimension) {
-            maxDimension.toFloat() / longEdge.toFloat()
-        } else {
-            1f
-        }
-        val outW = (cropped.width * scale).roundToInt().coerceAtLeast(1)
-        val outH = (cropped.height * scale).roundToInt().coerceAtLeast(1)
-
-        val scaled = if (outW != cropped.width || outH != cropped.height) {
-            Bitmap.createScaledBitmap(cropped, outW, outH, true).also {
+        val scaled = if (plan.outWidth != cropped.width || plan.outHeight != cropped.height) {
+            Bitmap.createScaledBitmap(cropped, plan.outWidth, plan.outHeight, true).also {
                 if (cropped !== screenshot) cropped.recycle()
             }
         } else {
             cropped
         }
 
-        val needsSpotlight = spotlight && sentenceBoxes.isNotEmpty()
-        val output = if (needsSpotlight) {
+        val output = if (plan.applySpotlight) {
             if (scaled.isMutable && scaled.config == Bitmap.Config.ARGB_8888) {
                 scaled
             } else {
@@ -97,18 +161,15 @@ object SentenceScreenshot {
             scaled
         }
 
-        if (needsSpotlight) {
+        if (plan.applySpotlight) {
             val cutoutPath = Path()
-            for (box in sentenceBoxes) {
-                val pad = maxOf(6f, minOf(box.width, box.height) * scale * 0.18f)
-                val left = ((box.left - crop.left) * scale - pad).coerceIn(0f, outW.toFloat())
-                val top = ((box.top - crop.top) * scale - pad).coerceIn(0f, outH.toFloat())
-                val right = ((box.right - crop.left) * scale + pad).coerceIn(0f, outW.toFloat())
-                val bottom = ((box.bottom - crop.top) * scale + pad).coerceIn(0f, outH.toFloat())
-                if (right > left && bottom > top) {
-                    val radius = minOf(12f, (right - left) * 0.25f, (bottom - top) * 0.25f)
-                    cutoutPath.addRoundRect(RectF(left, top, right, bottom), radius, radius, Path.Direction.CW)
-                }
+            for (cutout in plan.cutouts) {
+                cutoutPath.addRoundRect(
+                    RectF(cutout.left, cutout.top, cutout.right, cutout.bottom),
+                    cutout.radius,
+                    cutout.radius,
+                    Path.Direction.CW
+                )
             }
             if (!cutoutPath.isEmpty) {
                 val canvas = Canvas(output)

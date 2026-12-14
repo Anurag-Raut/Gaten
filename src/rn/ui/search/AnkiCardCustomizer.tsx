@@ -39,6 +39,7 @@ export interface AnkiCardSentenceContext {
   start?: number;
   end?: number;
   sentenceBoxes?: SentenceBox[];
+  cropToSentence?: boolean;
   inOverlay?: boolean;
 }
 
@@ -109,7 +110,11 @@ export function AnkiCardCustomizer({
     if (!visible || galleryUri != null) return;
     let cancelled = false;
     setPreviewLoading(imageMode !== "none");
-    void GatenAnki.generateImagePreview(imageMode, sentenceContext?.sentenceBoxes ?? null)
+    void GatenAnki.generateImagePreview(
+      imageMode,
+      sentenceContext?.sentenceBoxes ?? null,
+      sentenceContext?.cropToSentence ?? true,
+    )
       .then((result) => {
         if (cancelled) return;
         setHasScreenshot(result.hasScreenshot);
@@ -126,7 +131,7 @@ export function AnkiCardCustomizer({
     return () => {
       cancelled = true;
     };
-  }, [visible, imageMode, galleryUri, sentenceContext?.sentenceBoxes]);
+  }, [visible, imageMode, galleryUri, sentenceContext?.sentenceBoxes, sentenceContext?.cropToSentence]);
 
   useEffect(() => {
     return () => {
@@ -187,6 +192,7 @@ export function AnkiCardCustomizer({
       start: highlight.start,
       end: highlight.end,
       sentenceBoxes: sentenceContext?.sentenceBoxes,
+      cropToSentence: sentenceContext?.cropToSentence,
       cardStyle,
       imageMode: effectiveImageMode,
       imageUri: galleryUri ?? undefined,

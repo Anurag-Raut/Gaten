@@ -44,6 +44,7 @@ import com.gaten.app.captions.CaptionStyleConfig
 import com.gaten.app.captions.CaptionUiState
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.media.MediaPauser
+import com.gaten.app.ocr.Box
 import com.gaten.app.ui.theme.AccentColor
 import com.gaten.app.ui.theme.GatenTheme
 import com.gaten.app.ui.theme.ThemeMode
@@ -83,7 +84,13 @@ class CaptionWindowController(
         resume = { mediaPauser.resume() },
         discard = { mediaPauser.discard() }
     )
-    private val lookupController = CaptionLookupController(service, windowManager, mediaHold, screenCapturer)
+    private val lookupController = CaptionLookupController(
+        service,
+        windowManager,
+        mediaHold,
+        screenCapturer,
+        captionBoxProvider = { currentCaptionBox() }
+    )
     val lookupActive: Boolean get() = lookupController.isShowing
     private val accessibilityManager = service.getSystemService(AccessibilityManager::class.java)
 
@@ -92,6 +99,7 @@ class CaptionWindowController(
     private val themeModeHolder = mutableStateOf(ThemeMode.Light)
     private val accentHolder = mutableStateOf(AccentColor.Indigo)
     private val lockPillVisibleHolder = mutableStateOf(false)
+    private val captureModeHolder = mutableStateOf(false)
 
     private var started = false
     private var destroyed = false
@@ -168,27 +176,36 @@ class CaptionWindowController(
     }
 
     fun hideTemporarily(afterHidden: () -> Unit) {
+        prepareOverlayForCapture(hideBox = true, afterReady = afterHidden)
+    }
+
+    fun prepareForCapture(onReady: () -> Unit) {
+        prepareOverlayForCapture(hideBox = false, afterReady = onReady)
+    }
+
+    private fun prepareOverlayForCapture(hideBox: Boolean, afterReady: () -> Unit) {
         runOnMain {
             if (destroyed) {
-                afterHidden()
+                afterReady()
                 return@runOnMain
             }
             temporarilyHidden = true
+            captureModeHolder.value = !hideBox
             cancelPendingHide()
             val box = boxWindow?.view
             val handle = handleWindow?.view
             if (box == null && handle == null) {
-                afterHidden()
+                afterReady()
                 return@runOnMain
             }
             var finished = false
             val finish = object : Runnable {
                 override fun run() {
-                    if (finished) return
+                    if (finished || hideFinishRunnable !== this) return
                     finished = true
-                    if (hideFinishRunnable === this) hideFinishRunnable = null
+                    hideFinishRunnable = null
                     mainHandler.removeCallbacks(this)
-                    afterHidden()
+                    afterReady()
                 }
             }
             hideFinishRunnable = finish
@@ -196,8 +213,10 @@ class CaptionWindowController(
             target.viewTreeObserver.registerFrameCommitCallback {
                 mainHandler.post { Choreographer.getInstance().postFrameCallback { finish.run() } }
             }
-            box?.alpha = 0f
+            box?.alpha = if (hideBox) 0f else 1f
+            box?.invalidate()
             handle?.alpha = 0f
+            handle?.invalidate()
             handleWindow?.let { attached ->
                 attached.params.flags = attached.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 updateWindowLayout(attached.view, attached.params)
@@ -208,8 +227,9 @@ class CaptionWindowController(
 
     fun restoreAfterCapture() {
         runOnMain {
-            if (destroyed || !temporarilyHidden) return@runOnMain
+            if (destroyed || (!temporarilyHidden && !captureModeHolder.value)) return@runOnMain
             temporarilyHidden = false
+            captureModeHolder.value = false
             cancelPendingHide()
             boxWindow?.view?.alpha = 1f
             handleWindow?.let { attached ->
@@ -222,12 +242,26 @@ class CaptionWindowController(
         }
     }
 
+    fun currentCaptionBox(): Box? {
+        val rect = currentBoxRect() ?: return null
+        val bounds = displayBounds()
+        return clampCaptionBoxToDisplay(
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            displayWidth = bounds.width(),
+            displayHeight = bounds.height()
+        )
+    }
+
     fun destroy() {
         runOnMain {
             if (destroyed) return@runOnMain
             destroyed = true
             started = false
             temporarilyHidden = false
+            captureModeHolder.value = false
             accessibilityManager?.removeTouchExplorationStateChangeListener(touchExplorationListener)
             cancelPendingHide()
             cancelPendingPark()
@@ -364,7 +398,8 @@ class CaptionWindowController(
                             onTapWord = { lineText, charOffset ->
                                 lookupController.openLookup(lineText, charOffset)
                             },
-                            onTextBounds = { bounds -> onTextBoundsChanged(bounds) }
+                            onTextBounds = { bounds -> onTextBoundsChanged(bounds) },
+                            captureMode = captureModeHolder.value
                         )
                     }
                 }
@@ -817,6 +852,17 @@ class CaptionWindowController(
         return Rect(box.params.x, box.params.y, box.params.x + box.params.width, box.params.y + box.params.height)
     }
 
+    private fun displayBounds(): Rect {
+        val metrics = service.resources.displayMetrics
+        val fallback = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fallback
+        return try {
+            windowManager.maximumWindowMetrics.bounds
+        } catch (_: RuntimeException) {
+            fallback
+        }
+    }
+
     private fun usableDisplayBounds(): Rect {
         val metrics = service.resources.displayMetrics
         val fallback = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
@@ -935,6 +981,26 @@ class CaptionWindowController(
         val params: WindowManager.LayoutParams,
         val host: CaptionOverlayHost
     )
+}
+
+internal fun clampCaptionBoxToDisplay(
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    displayWidth: Int,
+    displayHeight: Int
+): Box? {
+    if (displayWidth <= 0 || displayHeight <= 0) return null
+    val clampedLeft = left.coerceIn(0, displayWidth)
+    val clampedTop = top.coerceIn(0, displayHeight)
+    val clampedRight = right.coerceIn(0, displayWidth)
+    val clampedBottom = bottom.coerceIn(0, displayHeight)
+    return if (clampedRight > clampedLeft && clampedBottom > clampedTop) {
+        Box(clampedLeft, clampedTop, clampedRight, clampedBottom)
+    } else {
+        null
+    }
 }
 
 private class CaptionHandleRoot(

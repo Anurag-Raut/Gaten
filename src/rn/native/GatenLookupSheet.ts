@@ -45,6 +45,7 @@ export interface LookupSheetState {
   touched: number;
   query: string;
   emptyKind: "noText" | "noMatches" | null;
+  cropToSentence: boolean;
 }
 
 interface GatenLookupSheetNative {
@@ -90,6 +91,7 @@ export function parseState(raw: Record<string, unknown>): LookupSheetState {
     touched: typeof raw.touched === "number" ? raw.touched : -1,
     query: typeof raw.query === "string" ? raw.query : "",
     emptyKind,
+    cropToSentence: typeof raw.cropToSentence === "boolean" ? raw.cropToSentence : true,
   };
 }
 

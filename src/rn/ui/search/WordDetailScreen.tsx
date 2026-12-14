@@ -384,6 +384,7 @@ export function AddToAnkiBar({
         start: sentenceContext.start,
         end: sentenceContext.end,
         sentenceBoxes: sentenceContext.sentenceBoxes,
+        cropToSentence: sentenceContext.cropToSentence,
       }
     : undefined;
   const capturedSentence = sentenceContext?.sentence?.trim() ?? "";

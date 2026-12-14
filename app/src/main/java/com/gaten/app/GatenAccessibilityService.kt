@@ -875,7 +875,7 @@ class GatenAccessibilityService : AccessibilityService() {
                 } else {
                     val captions = captionController
                     if (captions != null) {
-                        captions.hideTemporarily(requestScreenshot)
+                        captions.prepareForCapture(requestScreenshot)
                     } else {
                         requestScreenshot()
                     }

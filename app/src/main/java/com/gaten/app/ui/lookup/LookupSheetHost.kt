@@ -83,6 +83,7 @@ object LookupSheetHost {
     const val KEY_TOUCHED = "touched"
     const val KEY_QUERY = "query"
     const val KEY_EMPTY_KIND = "emptyKind"
+    const val KEY_CROP_TO_SENTENCE = "cropToSentence"
     const val MODE_SHEET = "sheet"
     const val MODE_SEARCH = "search"
     const val MODE_EMPTY = "empty"
@@ -141,7 +142,8 @@ object LookupSheetHost {
         selected: Int = 0,
         touched: Int? = null,
         searchQuery: String = "",
-        emptyKind: String? = null
+        emptyKind: String? = null,
+        cropToSentence: Boolean = true
     ) {
         val state = Arguments.createMap().apply {
             putString(KEY_SESSION, sessionId)
@@ -151,12 +153,12 @@ object LookupSheetHost {
             putInt(KEY_TOUCHED, touched ?: -1)
             putString(KEY_QUERY, searchQuery)
             if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
+            putBoolean(KEY_CROP_TO_SENTENCE, cropToSentence)
             putString(KEY_WORDS, wordsToJson(words))
         }
         GatenLookupSheetModule.publish(state)
     }
 
-    /** The initial props for a fresh surface: the same map [publish] emits, as a Bundle. */
     fun initialState(
         sessionId: String,
         mode: String,
@@ -165,7 +167,8 @@ object LookupSheetHost {
         selected: Int = 0,
         touched: Int? = null,
         searchQuery: String = "",
-        emptyKind: String? = null
+        emptyKind: String? = null,
+        cropToSentence: Boolean = true
     ): Bundle = Bundle().apply {
         putString(KEY_SESSION, sessionId)
         putString(KEY_MODE, mode)
@@ -174,6 +177,7 @@ object LookupSheetHost {
         putInt(KEY_TOUCHED, touched ?: -1)
         putString(KEY_QUERY, searchQuery)
         if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
+        putBoolean(KEY_CROP_TO_SENTENCE, cropToSentence)
         putString(KEY_WORDS, wordsToJson(words))
     }
 
