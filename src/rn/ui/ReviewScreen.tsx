@@ -77,6 +77,7 @@ import {splitAnkiSenses} from "./reference/anki-senses";
 import {senseLines} from "./search/meaningList";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "./kanjiReference";
 import {
+  ankiSessionProgress,
   shouldConfirmLeaving,
   stepDepth,
   type ConfirmableStep,
@@ -773,12 +774,11 @@ function AnkiSession({
   }, [session.token, referenceReload]);
 
   const kanjiAllowed = showKanjiStrip(kanjiReference, wanikaniConfigured);
-  // A sentence holds more kanji than the reader asked about, so only the tapped one is listed.
-  const kanjiCharacters = isSentenceCard
-    ? expandedKanji != null
-      ? [expandedKanji]
-      : []
-    : kanji;
+  // Keep the headword available when the reader looks up another kanji in the sentence.
+  const kanjiCharacters =
+    isSentenceCard && expandedKanji != null && !kanji.includes(expandedKanji)
+      ? [...kanji, expandedKanji]
+      : kanji;
   const showKanjiSection = session.revealed && kanjiAllowed && kanjiCharacters.length > 0;
 
   // The rating just sent, from the card it was sent for on: a new card starts with nothing
@@ -859,14 +859,13 @@ function AnkiSession({
   // The card the delete question was asked about, so the next card never inherits it.
   const [deleteToken, setDeleteToken] = useState<number | null>(null);
 
-  const total = Math.max(1, session.total);
-  const place = Math.min(session.answered + 1, total);
+  const progress = ankiSessionProgress(session.remaining, session.initialTotal);
 
   return (
     <View style={[styles.screen, {backgroundColor: colors.background, paddingTop: insets.top}]}>
       <SubHeader
         title={session.revealed ? "Answer" : card.deckName}
-        right={`${place} of ${total}`}
+        right={progress.label}
         action={
           <OverflowMenu
             accessibilityLabel="Card options"
@@ -898,9 +897,11 @@ function AnkiSession({
         }
         onBack={onBack}
       />
-      <View style={{paddingHorizontal: contentInset}}>
-        <ProgressLine value={place / total} />
-      </View>
+      {progress.value != null && (
+        <View style={{paddingHorizontal: contentInset}}>
+          <ProgressLine value={progress.value} />
+        </View>
+      )}
       {/* The deck space is one surface: the card, its kanji strip and the inline details scroll
           together. A one-word question sits in the middle of the screen; a tall card scrolls. */}
       <ScrollView
@@ -977,8 +978,6 @@ function AnkiSession({
           />
         )}
 
-        {/* Answer side only. A word with no kanji has no section, a sentence card has none until a
-            kanji is tapped, and neither does WaniKani without an account to answer it. */}
         {showKanjiSection && (
           <View
             style={styles.waniKaniSection}

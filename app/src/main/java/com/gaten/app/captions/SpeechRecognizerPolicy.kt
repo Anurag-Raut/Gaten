@@ -26,6 +26,8 @@ internal object SpeechRecognizerPolicy {
     const val ERROR_NO_MATCH = 7
     const val ERROR_RECOGNIZER_BUSY = 8
     const val ERROR_INSUFFICIENT_PERMISSIONS = 9
+    const val ERROR_TOO_MANY_REQUESTS = 10
+    const val ERROR_SERVER_DISCONNECTED = 11
     const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
     const val ERROR_LANGUAGE_UNAVAILABLE = 13
 
@@ -39,22 +41,62 @@ internal object SpeechRecognizerPolicy {
     const val MSG_PACK_MISSING = "Japanese offline speech isn't downloaded"
     const val MSG_PERMISSION = "Microphone permission is required for speech recognition"
 
+    /** Neither the on-device nor the default Android recognizer could be reached. Not a missing pack. */
+    const val MSG_SERVICE_UNAVAILABLE =
+        "Android's speech recognition service could not be started. " +
+            "Turn on Google or Android System Intelligence speech services, or switch to Gemini."
+    const val MSG_KEEPS_FAILING = "Speech recognition keeps failing"
+
     fun isLanguageError(code: Int): Boolean =
         code == ERROR_LANGUAGE_NOT_SUPPORTED || code == ERROR_LANGUAGE_UNAVAILABLE
 
     fun isPackMissingMessage(message: String?): Boolean = message == MSG_PACK_MISSING
+
+    /** Codes a recognizer reports when its service could not be bound or went away, not for a bad utterance. */
+    fun isServiceError(code: Int): Boolean =
+        code == ERROR_TOO_MANY_REQUESTS || code == ERROR_SERVER_DISCONNECTED || code == ERROR_CLIENT
+
+    /**
+     * Whether to give up on the on-device recognizer for the session and use the default one:
+     * its service failed to bind (or disconnected) before it produced anything, and the default
+     * recognizer has not been tried yet. A missing language pack is not this; it keeps its own message.
+     */
+    fun shouldFallBackToDefault(
+        code: Int,
+        kind: RecognizerKind,
+        producedResult: Boolean,
+        alreadyFellBack: Boolean,
+    ): Boolean = kind == RecognizerKind.ON_DEVICE && !producedResult && !alreadyFellBack &&
+        (code == ERROR_TOO_MANY_REQUESTS || code == ERROR_SERVER_DISCONNECTED)
+
+    /** What to tell the reader once retries ran out, given the last error code the recognizer reported. */
+    fun exhaustedMessage(lastCode: Int?): String =
+        if (lastCode != null && isServiceError(lastCode)) MSG_SERVICE_UNAVAILABLE else MSG_KEEPS_FAILING
 
     fun onError(code: Int, kind: RecognizerKind): SpeechErrorAction = when {
         code == ERROR_NO_MATCH || code == ERROR_SPEECH_TIMEOUT ->
             SpeechErrorAction.Retry(NO_MATCH_BACKOFF_MS, countFailure = false)
         code == ERROR_INSUFFICIENT_PERMISSIONS -> SpeechErrorAction.Fatal(MSG_PERMISSION)
         isLanguageError(code) -> SpeechErrorAction.Fatal(
-            // On-device refusing ja-JP means the pack is missing and can be fetched; the default
-            // service refusing it (Moto-style, no on-device service) is a dead end.
-            if (kind == RecognizerKind.ON_DEVICE) MSG_PACK_MISSING else MSG_NOT_AVAILABLE
+            // On-device refusing ja-JP means the pack is missing and can be fetched. The default
+            // service says "unavailable" (13) for a language it supports but has not downloaded,
+            // which is the same fixable state; "not supported" (12) from it is a dead end.
+            if (kind == RecognizerKind.ON_DEVICE || code == ERROR_LANGUAGE_UNAVAILABLE) {
+                MSG_PACK_MISSING
+            } else {
+                MSG_NOT_AVAILABLE
+            }
         )
         code == ERROR_RECOGNIZER_BUSY -> SpeechErrorAction.Retry(BUSY_BACKOFF_MS, countFailure = true, recreate = true)
         code == ERROR_CLIENT -> SpeechErrorAction.Retry(NO_MATCH_BACKOFF_MS, countFailure = true)
         else -> SpeechErrorAction.Retry(ERROR_BACKOFF_MS, countFailure = true)
     }
+}
+
+/**
+ * Process-wide note that the on-device recognizer's service could not be bound, so the pack
+ * download goes through the default recognizer instead of asking one that cannot answer.
+ */
+internal object OnDeviceRecognizerState {
+    @Volatile var unusable: Boolean = false
 }

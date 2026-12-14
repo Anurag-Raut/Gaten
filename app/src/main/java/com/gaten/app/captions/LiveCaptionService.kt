@@ -27,7 +27,6 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.gaten.app.R
-import com.gaten.app.update.InAppUpdates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -43,11 +42,7 @@ class LiveCaptionService : Service() {
     private var generation = 0
     private var foregroundStarted = false
 
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            mainHandler.post { handleProjectionStopped() }
-        }
-    }
+    private var projectionCallback: MediaProjection.Callback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -92,7 +87,6 @@ class LiveCaptionService : Service() {
         tearDownSession()
         _running.value = false
         super.onDestroy()
-        InAppUpdates.onBusyCleared()
     }
 
     private fun startSession(resultCode: Int, data: Intent) {
@@ -136,7 +130,13 @@ class LiveCaptionService : Service() {
             failAndStop("Device audio capture is unavailable")
             return
         }
-        created.registerCallback(projectionCallback, mainHandler)
+        // An old projection's stop can already be queued when a new session starts.
+        val session = generation
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() = handleProjectionStopped(session)
+        }
+        created.registerCallback(callback, mainHandler)
+        projectionCallback = callback
         projection = created
         val engine = createRecognizer()
         installRecognizer(engine)
@@ -166,7 +166,8 @@ class LiveCaptionService : Service() {
                 if (token == generation && recognizer === engine && !paused) CaptionBus.setInterim(text)
             },
             onFinal = { text ->
-                if (token == generation && recognizer === engine && !paused) CaptionBus.appendFinal(text)
+                // The utterance in flight when the session paused still lands, once, in the history.
+                if (token == generation && recognizer === engine) CaptionBus.acceptFinal(text)
             },
             onError = { message ->
                 mainHandler.post {
@@ -195,8 +196,10 @@ class LiveCaptionService : Service() {
     private fun pauseSession() {
         if (recognizer == null || paused) return
         paused = true
+        // Before the recognizer pauses: the interim text is promoted to a history line first, so a
+        // final the recognizer flushes while pausing finds that line and replaces it.
+        CaptionBus.pauseCaptions()
         recognizer?.pause()
-        CaptionBus.update { it.copy(sessionState = CaptionSessionState.PAUSED, interimText = "") }
         refreshNotification()
     }
 
@@ -208,9 +211,11 @@ class LiveCaptionService : Service() {
         refreshNotification()
     }
 
-    private fun handleProjectionStopped() {
-        if (projection == null) return
-        shutdown(CaptionSessionState.IDLE, null)
+    private fun handleProjectionStopped(token: Int) {
+        if (token != generation || projection == null) return
+        // Our own stops unregister this callback first, so reaching it means Android (or the
+        // sharing indicator) ended the capture: say so instead of quietly switching captions off.
+        shutdown(CaptionSessionState.ERROR, CaptionFailure.PROJECTION_STOPPED_MESSAGE)
     }
 
     private fun handleCaptureFailure(token: Int, message: String) {
@@ -236,7 +241,8 @@ class LiveCaptionService : Service() {
         val current = projection
         projection = null
         if (current != null) {
-            runCatching { current.unregisterCallback(projectionCallback) }
+            projectionCallback?.let { callback -> runCatching { current.unregisterCallback(callback) } }
+            projectionCallback = null
             runCatching { current.stop() }
         }
         paused = false
@@ -524,7 +530,6 @@ class LiveCaptionService : Service() {
                         errorMessage = null
                     )
                 }
-                InAppUpdates.onBusyCleared()
                 return
             }
             send(context, ACTION_STOP)
@@ -548,7 +553,6 @@ class LiveCaptionService : Service() {
 
         private fun publishError(message: String) {
             CaptionBus.update { it.failed(message) }
-            InAppUpdates.onBusyCleared()
         }
 
         fun pause(context: Context) {

@@ -255,6 +255,11 @@ class GatenAnkiModule(
                             putArray("buttonLabels", queue.buttonLabels.toJsArray())
                             putArray("mediaFiles", queue.mediaFiles.toJsArray())
                             putDouble("flushedThrough", queue.flushedThrough.toDouble())
+                            if (queue.remaining != null) {
+                                putInt("remaining", queue.remaining)
+                            } else {
+                                putNull("remaining")
+                            }
                         }
                     )
 
@@ -360,6 +365,11 @@ class GatenAnkiModule(
                             putArray("buttonLabels", result.buttonLabels.toJsArray())
                             putArray("mediaFiles", result.mediaFiles.toJsArray())
                             putDouble("flushedThrough", result.flushedThrough.toDouble())
+                            if (result.remaining != null) {
+                                putInt("remaining", result.remaining)
+                            } else {
+                                putNull("remaining")
+                            }
                         }
                     )
 

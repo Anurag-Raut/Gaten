@@ -35,6 +35,7 @@ import com.gaten.app.captions.GeminiApiKeyStore
 import com.gaten.app.captions.GeminiApiKeyValidator
 import com.gaten.app.captions.GeminiKeyValidationResult
 import com.gaten.app.captions.LiveCaptionService
+import com.gaten.app.captions.OnDeviceRecognizerState
 import com.gaten.app.captions.SpeechAutoSelect
 import com.gaten.app.captions.SpeechMode
 import com.gaten.app.captions.SpeechPreference
@@ -266,11 +267,20 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
         UiThreadUtil.runOnUiThread {
             val context = reactApplicationContext
             val prompted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && try {
-                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                // The on-device service can report itself available yet fail to bind (captions then ran
+                // on the default recognizer); ask the recognizer that actually answers.
+                val recognizer = when {
+                    !OnDeviceRecognizerState.unusable && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    // API 33 cannot report a rejected download on the default service.
+                    Build.VERSION.SDK_INT >= 34 && SpeechRecognizer.isRecognitionAvailable(context) ->
+                        SpeechRecognizer.createSpeechRecognizer(context)
+                    else -> null
+                }
+                if (recognizer == null) {
                     false
                 } else {
                     releaseDownloadRecognizer()
-                    val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                     downloadRecognizer = recognizer
                     triggerDownload(context, recognizer)
                     true
@@ -284,20 +294,25 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
                 promise.resolve("prompted")
                 return@runOnUiThread
             }
-            val screens = listOf("android.settings.VOICE_INPUT_SETTINGS", Settings.ACTION_LOCALE_SETTINGS)
-            for (action in screens) {
-                try {
-                    context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    promise.resolve("settings")
-                    return@runOnUiThread
-                } catch (e: Exception) {
-                    Log.w(TAG, "Could not open $action", e)
-                }
-            }
-            promise.reject(CODE_SESSION_FAILED, "Could not open speech settings.")
+            if (openSpeechSettings(context)) promise.resolve("settings")
+            else promise.reject(CODE_SESSION_FAILED, "Could not open speech settings.")
         }
     }
 
+    /** Try speech settings first, with language settings as a fallback on vendor Android builds. */
+    private fun openSpeechSettings(context: Context): Boolean {
+        for (action in listOf("android.settings.VOICE_INPUT_SETTINGS", Settings.ACTION_LOCALE_SETTINGS)) {
+            try {
+                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not open $action", e)
+            }
+        }
+        return false
+    }
+
+    @androidx.annotation.RequiresApi(33)
     private fun triggerDownload(context: Context, recognizer: SpeechRecognizer) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -313,7 +328,14 @@ class GatenCaptionsModule(reactContext: ReactApplicationContext) :
 
                     override fun onScheduled() = releaseDownloadRecognizer(recognizer)
 
-                    override fun onError(error: Int) = releaseDownloadRecognizer(recognizer)
+                    override fun onError(error: Int) {
+                        if (downloadRecognizer !== recognizer) return
+                        releaseDownloadRecognizer(recognizer)
+                        Log.w(TAG, "Japanese speech download failed: $error")
+                        if (reactApplicationContext.hasCurrentActivity() &&
+                            reactApplicationContext.lifecycleState == com.facebook.react.common.LifecycleState.RESUMED
+                        ) openSpeechSettings(context)
+                    }
                 }
             )
         } else {

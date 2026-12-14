@@ -2,6 +2,7 @@ package com.gaten.app.ui.captions
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.OnBackPressedDispatcher
@@ -45,9 +47,14 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.gaten.app.GatenAccessibilityService
+import com.gaten.app.R
+import com.gaten.app.anki.AnkiImageMode
+import com.gaten.app.anki.AnkiPreferences
 import com.gaten.app.captions.CaptionBus
 import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.LiveCaptionService
+import com.gaten.app.data.BitmapRepository
 import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.JmdictRepository
 import com.gaten.app.dict.ScannedWord
@@ -61,9 +68,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val TAG = "Gaten"
@@ -73,10 +80,25 @@ private const val ExitWindowMs = 320L
 internal class CaptionLookupController(
     private val service: AccessibilityService,
     private val windowManager: WindowManager,
-    private val mediaHold: CaptionMediaHold
+    private val mediaHold: CaptionMediaHold,
+    screenCapturer: CaptionScreenCapturer<Bitmap> = CaptionScreenCapturer.unavailable()
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val screenshotSession = CaptionLookupScreenshotSession(
+        isImageEnabled = {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && AnkiPreferences.load(service).imageMode != AnkiImageMode.NONE
+        },
+        isScreenLookupActive = { GatenAccessibilityService.isLookupActive() },
+        capturer = screenCapturer,
+        getScreenshot = { BitmapRepository.getScreenshot() },
+        setScreenshot = { BitmapRepository.setScreenshot(it) },
+        clearScreenshot = { BitmapRepository.clear() },
+        recycleBitmap = { it.recycle() },
+        onUnavailable = {
+            Toast.makeText(service, R.string.toast_caption_screenshot_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    )
 
     private var lookupJob: Job? = null
     private var showing: Showing? = null
@@ -85,21 +107,31 @@ internal class CaptionLookupController(
     private var closing = false
 
     val isShowing: Boolean
-        get() = showing != null
+        get() = showing != null || lookupJob?.isActive == true
 
+    /** Freeze playback and collect one optional frame while scanning the tapped sentence. */
     fun openLookup(lineText: String, charOffset: Int) {
         runOnMain {
-            if (lineText.isBlank() || showing != null) return@runOnMain
-            lookupJob?.cancel()
+            if (lineText.isBlank() || isShowing || GatenAccessibilityService.isLookupActive()) return@runOnMain
             val shouldPauseCaptions = CaptionBus.state.value.sessionState != CaptionSessionState.PAUSED
             pausedCaptions = shouldPauseCaptions
+            // [lineText] and [charOffset] are values: the scan never reads the caption box, which the
+            // pause rewrites (the interim line becomes a history line). Pause before launching, since
+            // the launch can run to completion (and resume on an abort) before returning here.
             if (shouldPauseCaptions) {
                 LiveCaptionService.pause(service)
             }
             mediaHold.acquire(CaptionMediaHold.Owner.LOOKUP)
             lookupJob = scope.launch {
-                val (words, touched) = withContext(Dispatchers.IO) {
+                val wordsDeferred = async(Dispatchers.IO) {
                     scanLineWords(lineText, charOffset)
+                }
+                screenshotSession.prepareForLookup()
+                val (words, touched) = wordsDeferred.await()
+                if (GatenAccessibilityService.isLookupActive()) {
+                    screenshotSession.clearOwned()
+                    resumeAfterLookup()
+                    return@launch
                 }
                 showLookupWindow(lineText, words, touched)
             }
@@ -114,10 +146,22 @@ internal class CaptionLookupController(
             if (current != null) {
                 finishClose(resume = false, target = current)
             } else {
+                screenshotSession.clearOwned()
                 mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
                 pausedCaptions = false
             }
         }
+    }
+
+    /**
+     * Closes a lookup the reader walked away from. The media is left paused (they went to another
+     * window on purpose), but captions this lookup paused resume: nothing else would, and the box
+     * would sit on "paused" with no lookup left to explain it.
+     */
+    private fun dismissAfterFocusLoss(target: Showing) {
+        lookupJob?.cancel()
+        lookupJob = null
+        finishClose(resume = false, resumeCaptions = true, target = target)
     }
 
     fun destroy() {
@@ -128,6 +172,7 @@ internal class CaptionLookupController(
             if (current != null) {
                 finishClose(resume = false, target = current)
             } else {
+                screenshotSession.clearOwned()
                 mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
                 pausedCaptions = false
             }
@@ -201,6 +246,7 @@ internal class CaptionLookupController(
             actions
         )
         if (session == null) {
+            screenshotSession.clearOwned()
             resumeAfterLookup()
             return
         }
@@ -289,6 +335,7 @@ internal class CaptionLookupController(
             session.stop()
             LookupSheetHost.close()
             host.onDestroy()
+            screenshotSession.clearOwned()
             resumeAfterLookup()
             return
         }
@@ -317,11 +364,12 @@ internal class CaptionLookupController(
         mainHandler.postDelayed({ finishClose(resume = true, target = current) }, ExitWindowMs)
     }
 
-    private fun finishClose(resume: Boolean, target: Showing) {
+    private fun finishClose(resume: Boolean, target: Showing, resumeCaptions: Boolean = resume) {
         if (showing !== target) return
         showing = null
         closing = false
         textEntryActive = false
+        screenshotSession.clearOwned()
         target.session.stop()
         LookupSheetHost.close()
         try {
@@ -333,17 +381,22 @@ internal class CaptionLookupController(
         if (resume) {
             resumeAfterLookup()
         } else {
-            mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
-            pausedCaptions = false
+            // On focus loss, resuming a lookup-paused session must not restart background audio.
+            if (pausedCaptions && resumeCaptions) mediaHold.drop()
+            else mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
+            resumeCaptionsIfPausedByLookup(resumeCaptions)
         }
     }
 
     private fun resumeAfterLookup() {
         mediaHold.release(CaptionMediaHold.Owner.LOOKUP)
-        if (pausedCaptions) {
-            pausedCaptions = false
-            LiveCaptionService.resume(service)
-        }
+        resumeCaptionsIfPausedByLookup(true)
+    }
+
+    /** Clears the "this lookup paused the captions" mark, resuming them first when [resume]. */
+    private fun resumeCaptionsIfPausedByLookup(resume: Boolean) {
+        if (pausedCaptions && resume) LiveCaptionService.resume(service)
+        pausedCaptions = false
     }
 
     private fun closeIfFocusStayedAway(view: View) {
@@ -352,7 +405,7 @@ internal class CaptionLookupController(
             mainHandler.postDelayed({ closeIfFocusStayedAway(view) }, FocusBounceMs)
             return
         }
-        dismissWithoutResume()
+        showing?.let { dismissAfterFocusLoss(it) }
     }
 
     private fun focusWentToInputMethod(): Boolean {

@@ -50,9 +50,10 @@ import com.gaten.app.rn.AccessibilityReturn
 import com.gaten.app.rn.GatenBridgeEmitter
 import com.gaten.app.trigger.FloatingTriggerButton
 import com.gaten.app.trigger.TriggerPreferences
+import com.gaten.app.ui.captions.CaptionScreenCapturer
+import com.gaten.app.ui.captions.CaptionScreenshotResult
 import com.gaten.app.ui.captions.CaptionWindowController
 import com.gaten.app.ui.overlay.OverlayWindowController
-import com.gaten.app.update.InAppUpdates
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -212,7 +213,6 @@ class GatenAccessibilityService : AccessibilityService() {
                 overlayGeometry = null
                 syncFloatingButton()
                 captionController?.restoreAfterCapture()
-                syncLookupActive()
             },
             // onAutoDismiss: the overlay closed itself, so the capture behind it must go stale even
             // if its screenshot is still on its way.
@@ -245,7 +245,10 @@ class GatenAccessibilityService : AccessibilityService() {
             captionController = CaptionWindowController(
                 service = this,
                 windowManager = windowManager,
-                onOpenSettings = { openCaptionSettings() }
+                onOpenSettings = { openCaptionSettings() },
+                screenCapturer = CaptionScreenCapturer { onResult ->
+                    captureScreenForCaptionLookup(onResult)
+                }
             ).also { it.start() }
         }
         returnToGatenAfterEnable()
@@ -526,6 +529,7 @@ class GatenAccessibilityService : AccessibilityService() {
 
     /** Invalidates capture callbacks and closes without resuming playback or retaining the frame. */
     private fun cancelLookup() {
+        val screenLookupActive = captureToken.busy || overlay.isShowing
         captureToken.abort()
         cancelAccessibilityPass()
         lookupFromBubble = false
@@ -539,9 +543,11 @@ class GatenAccessibilityService : AccessibilityService() {
             // even when its window has just disappeared.
             mediaPauser.discard()
         }
-        BitmapRepository.clear()
-        captionController?.restoreAfterCapture()
-        syncLookupActive()
+        // A caption lookup owns its frame and overlay visibility independently.
+        if (screenLookupActive) {
+            BitmapRepository.clear()
+            captionController?.restoreAfterCapture()
+        }
     }
 
     override fun onInterrupt() {}
@@ -743,16 +749,10 @@ class GatenAccessibilityService : AccessibilityService() {
         pass.second.cancel()
     }
 
-    /**
-     * Prepares the screenshot's software copy on the executor and hands it to the main thread,
-     * releasing the hardware buffer in every path. The copy is private until the main thread accepts
-     * it: a stale capture releases its own copy and leaves the repository, the overlay and the
-     * in-flight state of a newer capture untouched.
-     */
-    private fun deliverScreenshot(screenshot: ScreenshotResult, token: Long) {
-        Log.d(TAG, "Screenshot delivered (+${elapsedSinceTrigger()} ms since the trigger)")
+    /** Copy on the worker thread and release the platform buffer even if decoding fails. */
+    private fun copyScreenshotBitmap(screenshot: ScreenshotResult): Bitmap? {
         val hardwareBuffer = screenshot.hardwareBuffer
-        val copy = try {
+        return try {
             val hardware = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
             if (hardware == null) {
                 null
@@ -768,9 +768,151 @@ class GatenAccessibilityService : AccessibilityService() {
             Log.w(TAG, "Not enough memory for the captured screenshot", e)
             null
         } finally {
-            // Released whether the copy worked or not.
             hardwareBuffer.close()
         }
+    }
+
+    /** Hide Gaten overlays for a single frame, then restore them on success, failure or cancellation.
+     * The returned callback cancels delivery if the sheet closes while Android captures the screen. */
+    private fun captureScreenForCaptionLookup(
+        onResult: (CaptionScreenshotResult<Bitmap>) -> Unit
+    ): () -> Unit {
+        var cancelled = false
+        var delivered = false
+        var overlaysHidden = false
+
+        fun restoreOverlays() {
+            if (!overlaysHidden) return
+            overlaysHidden = false
+            if (!captureToken.busy && !overlay.isShowing) {
+                captionController?.restoreAfterCapture()
+                syncFloatingButton()
+            }
+        }
+
+        fun finish(result: CaptionScreenshotResult<Bitmap>) {
+            if (delivered) {
+                if (result is CaptionScreenshotResult.Captured) result.bitmap.recycle()
+                return
+            }
+            delivered = true
+            restoreOverlays()
+            if (cancelled) {
+                if (result is CaptionScreenshotResult.Captured) result.bitmap.recycle()
+                return
+            }
+            onResult(result)
+        }
+
+        fun canCapture(): Boolean =
+            !cancelled &&
+                serviceConnected &&
+                admissionAllowed() &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !overlay.isShowing &&
+                !captureToken.busy
+
+        fun runCapture() {
+            if (!canCapture()) {
+                finish(CaptionScreenshotResult.Unavailable)
+                return
+            }
+            overlaysHidden = true
+            val requestScreenshot = {
+                if (!canCapture() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    finish(CaptionScreenshotResult.Unavailable)
+                } else {
+                    try {
+                        takeScreenshot(
+                            Display.DEFAULT_DISPLAY,
+                            screenshotCallbacks,
+                            object : TakeScreenshotCallback {
+                                override fun onSuccess(screenshot: ScreenshotResult) {
+                                    restoreOverlays()
+                                    if (!canCapture()) {
+                                        screenshot.hardwareBuffer.close()
+                                        finish(CaptionScreenshotResult.Unavailable)
+                                        return
+                                    }
+                                    try {
+                                        executor.execute {
+                                            val copy = copyScreenshotBitmap(screenshot)
+                                            mainHandler.post {
+                                                if (copy == null) {
+                                                    finish(CaptionScreenshotResult.Unavailable)
+                                                } else if (!canCapture()) {
+                                                    copy.recycle()
+                                                    finish(CaptionScreenshotResult.Unavailable)
+                                                } else {
+                                                    finish(CaptionScreenshotResult.Captured(copy))
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "Could not copy caption lookup screenshot", e)
+                                        screenshot.hardwareBuffer.close()
+                                        finish(CaptionScreenshotResult.Unavailable)
+                                    }
+                                }
+
+                                override fun onFailure(errorCode: Int) {
+                                    Log.e(TAG, "Caption lookup screenshot failed with error code: $errorCode")
+                                    finish(CaptionScreenshotResult.Unavailable)
+                                }
+                            }
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Could not request caption lookup screenshot", e)
+                        finish(CaptionScreenshotResult.Unavailable)
+                    }
+                }
+            }
+            val hideCaptionsThenCapture = {
+                // hideThen removes the button after the frame commits, possibly after cancellation.
+                if (cancelled && serviceConnected) syncFloatingButton()
+                if (!canCapture()) {
+                    finish(CaptionScreenshotResult.Unavailable)
+                } else {
+                    val captions = captionController
+                    if (captions != null) {
+                        captions.hideTemporarily(requestScreenshot)
+                    } else {
+                        requestScreenshot()
+                    }
+                }
+            }
+            val button = floatingButton
+            if (button != null) {
+                button.hideThen(hideCaptionsThenCapture)
+            } else {
+                hideCaptionsThenCapture()
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCapture()
+        } else {
+            mainHandler.post { runCapture() }
+        }
+
+        return {
+            val cancelAction = {
+                if (!cancelled) {
+                    cancelled = true
+                    restoreOverlays()
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                cancelAction()
+            } else {
+                mainHandler.post(cancelAction)
+            }
+        }
+    }
+
+    private fun deliverScreenshot(screenshot: ScreenshotResult, token: Long) {
+        Log.d(TAG, "Screenshot delivered (+${elapsedSinceTrigger()} ms since the trigger)")
+        val copy = copyScreenshotBitmap(screenshot)
 
         if (copy == null) {
             mainHandler.post { finishCapture(token) }
@@ -848,16 +990,6 @@ class GatenAccessibilityService : AccessibilityService() {
         pendingGeometry = null
         syncFloatingButton()
         captionController?.restoreAfterCapture()
-        syncLookupActive()
-    }
-
-    private fun syncLookupActive() {
-        val active = captureToken.busy || overlay.isShowing
-        val wasActive = lookupActive
-        lookupActive = active
-        if (wasActive && !active) {
-            InAppUpdates.onBusyCleared()
-        }
     }
 
     private fun registerScreenReceiver() {
@@ -931,15 +1063,13 @@ class GatenAccessibilityService : AccessibilityService() {
         var instance: GatenAccessibilityService? = null
             private set
 
+        /** Read on the main thread before publishing a caption frame to the shared repository. */
+        fun isLookupActive(): Boolean = instance?.let { it.captureToken.busy || it.overlay.isShowing } == true
+
         /** The app is really going away; a lookup and any pending capture go with it. */
         fun dismissForAppExit() {
             instance?.mainHandler?.post { instance?.dismissForAppExit() }
         }
-
-        @Volatile
-        private var lookupActive = false
-
-        fun isLookupActive(): Boolean = lookupActive
 
         /** When the running capture pipeline was triggered, in elapsedRealtime ms; 0 between triggers. */
         @Volatile
@@ -979,6 +1109,8 @@ class GatenAccessibilityService : AccessibilityService() {
                     Log.d(TAG, "Service is not connected - ignoring the trigger")
                     return@post
                 }
+                // The two lookup sheets share a screenshot and must never overlap.
+                if (service.captionController?.lookupActive == true) return@post
                 if (service.overlay.hideIfShowing()) {
                     Log.d(TAG, "Lookup panel was open - closing it")
                     return@post
@@ -995,7 +1127,6 @@ class GatenAccessibilityService : AccessibilityService() {
                 // The token this capture runs under: it is what every callback and every delayed
                 // step is checked against, so a trigger that is overtaken is dropped, not shown.
                 val token = service.captureToken.start()
-                service.syncLookupActive()
                 service.capturePackage = service.foregroundPackage
                 service.lookupFromBubble = fromBubble
                 // A capture is only valid for the display it was accepted on: a rotation before the

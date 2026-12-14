@@ -1,14 +1,10 @@
-/**
- * The in-app update bridge: which banner Play's answer calls for, and the reader's response to it.
- * The rules live in `update/UpdateDecider.kt`.
- */
 import {DeviceEventEmitter, NativeModules, type EmitterSubscription} from "react-native";
 
-export type UpdatePrompt = "available" | "ready" | "restarting" | "restart_failed";
+export type UpdatePrompt = "available" | "open_failed";
 
 interface GatenUpdateNative {
   getPrompt(): Promise<UpdatePrompt | null>;
-  accept(): void;
+  accept(): Promise<boolean>;
   dismiss(): void;
 }
 
@@ -18,8 +14,8 @@ export function getPrompt(): Promise<UpdatePrompt | null> {
   return GatenUpdate.getPrompt();
 }
 
-export function accept(): void {
-  GatenUpdate.accept();
+export function accept(): Promise<boolean> {
+  return GatenUpdate.accept();
 }
 
 export function dismiss(): void {

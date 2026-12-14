@@ -2,6 +2,7 @@ package com.gaten.app.ui.captions
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -67,7 +68,8 @@ private const val HiddenHandleOffsetPx = 0
 class CaptionWindowController(
     private val service: AccessibilityService,
     private val windowManager: WindowManager,
-    private val onOpenSettings: () -> Unit
+    private val onOpenSettings: () -> Unit,
+    screenCapturer: CaptionScreenCapturer<Bitmap> = CaptionScreenCapturer.unavailable()
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -81,7 +83,8 @@ class CaptionWindowController(
         resume = { mediaPauser.resume() },
         discard = { mediaPauser.discard() }
     )
-    private val lookupController = CaptionLookupController(service, windowManager, mediaHold)
+    private val lookupController = CaptionLookupController(service, windowManager, mediaHold, screenCapturer)
+    val lookupActive: Boolean get() = lookupController.isShowing
     private val accessibilityManager = service.getSystemService(AccessibilityManager::class.java)
 
     private val uiStateHolder = mutableStateOf(CaptionBus.state.value)

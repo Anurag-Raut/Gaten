@@ -34,6 +34,11 @@ class SystemSpeechRecognizer(
 
     private var recognizer: SpeechRecognizer? = null
     private var recognizerKind = RecognizerKind.DEFAULT
+
+    // Set when the on-device service could not bind: the rest of the session uses the default recognizer.
+    private var forceDefault = false
+    private var producedResult = false
+    private var lastErrorCode: Int? = null
     private var readSide: ParcelFileDescriptor? = null
     @Volatile private var output: OutputStream? = null
 
@@ -59,6 +64,10 @@ class SystemSpeechRecognizer(
             active = true
             paused = false
             consecutiveFailures = 0
+            forceDefault = false
+            producedResult = false
+            lastErrorCode = null
+            OnDeviceRecognizerState.unusable = false
             beginListening()
         }
     }
@@ -130,7 +139,7 @@ class SystemSpeechRecognizer(
     private fun ensureRecognizer(): SpeechRecognizer? {
         recognizer?.let { return it }
         val created = try {
-            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+            if (!forceDefault && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
                 recognizerKind = RecognizerKind.ON_DEVICE
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
             } else {
@@ -182,6 +191,7 @@ class SystemSpeechRecognizer(
             current.startListening(intent)
         } catch (t: Throwable) {
             Log.e(TAG, "startListening failed", t)
+            lastErrorCode = null
             scheduleRestart(ERROR_BACKOFF_MS, countFailure = true)
         }
     }
@@ -200,7 +210,7 @@ class SystemSpeechRecognizer(
         if (countFailure) {
             consecutiveFailures++
             if (consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
-                fail("Speech recognition keeps failing")
+                fail(SpeechRecognizerPolicy.exhaustedMessage(lastErrorCode))
                 return
             }
         }
@@ -249,20 +259,38 @@ class SystemSpeechRecognizer(
         override fun onPartialResults(partialResults: Bundle?) {
             if (!isCurrent() || paused) return
             val text = firstResult(partialResults) ?: return
+            producedResult = true
             onInterim(text)
         }
 
         override fun onResults(results: Bundle?) {
             if (!isCurrent()) return
             consecutiveFailures = 0
+            producedResult = true
+            lastErrorCode = null
             val text = firstResult(results)
-            if (text != null && !paused) onFinal(text)
-            scheduleRestart(RESULT_RESTART_MS, countFailure = false)
+            // Delivered even when paused: the service keeps the final for the utterance that was in
+            // flight when the pause began, and drops anything else.
+            if (text != null) onFinal(text)
+            // A paused recognizer stays idle; resume() starts the next listen.
+            if (!paused) scheduleRestart(RESULT_RESTART_MS, countFailure = false)
         }
 
         override fun onError(error: Int) {
             if (!isCurrent() || paused) return
             Log.w(TAG, "Recognition error $error on $recognizerKind recognizer")
+            lastErrorCode = error
+            if (SpeechRecognizerPolicy.shouldFallBackToDefault(error, recognizerKind, producedResult, forceDefault)) {
+                Log.w(TAG, "On-device recognizer is unavailable; falling back to the default recognizer")
+                forceDefault = true
+                OnDeviceRecognizerState.unusable = true
+                consecutiveFailures = 0
+                lastErrorCode = null
+                recognizer?.let { current -> runCatching { current.destroy() } }
+                recognizer = null
+                scheduleRestart(0L, countFailure = false)
+                return
+            }
             when (val action = SpeechRecognizerPolicy.onError(error, recognizerKind)) {
                 is SpeechErrorAction.Fatal -> fail(action.message)
                 is SpeechErrorAction.Retry -> {

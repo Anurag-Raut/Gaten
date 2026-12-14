@@ -9,6 +9,8 @@ internal enum class GeminiFailureKind {
 
 internal object CaptionFailure {
     const val OVERLAY_MESSAGE = "Gaten could not show the caption box. Turn captions off and on again."
+    const val PROJECTION_STOPPED_MESSAGE =
+        "Screen audio capture stopped. Start captions again."
     const val BACKGROUND_START_MESSAGE =
         "Android would not let Gaten start captions from the background. Open Gaten and try again."
     const val GEMINI_INVALID_KEY =

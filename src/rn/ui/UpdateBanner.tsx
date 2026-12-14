@@ -17,7 +17,6 @@ import {useSafeAreaInsets} from "react-native-safe-area-context";
 import * as UpdateBridge from "../native/GatenUpdate";
 import {Button, Icon, IconButton} from "./components";
 import type {IconName} from "./icons";
-import {BusySpinner} from "./review/review-ui";
 import {useTheme} from "./theme";
 import {
   BOTTOM_BAR_HEIGHT,
@@ -33,40 +32,23 @@ import {
 
 type PromptConfig = {
   message: string;
-  action?: {label: string; accessibilityHint: string};
-  icon?: IconName;
+  action: {label: string; accessibilityHint: string};
+  icon: IconName;
   tone: "primary" | "error";
-  loading?: boolean;
-  dismissible: boolean;
 };
 
 const PROMPT_CONFIG: Record<UpdateBridge.UpdatePrompt, PromptConfig> = {
   available: {
     message: "Update available",
-    action: {label: "Update", accessibilityHint: "Downloads the app update"},
+    action: {label: "Update", accessibilityHint: "Opens Google Play to update the app"},
     icon: "download",
     tone: "primary",
-    dismissible: true,
   },
-  ready: {
-    message: "Update ready",
-    action: {label: "Restart", accessibilityHint: "Restarts the app to apply the update"},
-    icon: "check_circle",
-    tone: "primary",
-    dismissible: true,
-  },
-  restarting: {
-    message: "Restarting",
-    tone: "primary",
-    loading: true,
-    dismissible: false,
-  },
-  restart_failed: {
-    message: "Couldn't restart",
-    action: {label: "Play Store", accessibilityHint: "Opens Play Store to update the app"},
+  open_failed: {
+    message: "Couldn't open Play Store",
+    action: {label: "Retry", accessibilityHint: "Tries again to open Google Play"},
     icon: "error",
     tone: "error",
-    dismissible: true,
   },
 };
 
@@ -129,7 +111,15 @@ export function UpdateBanner({visible}: {visible: boolean}) {
       return;
     }
     actionLatch.current = true;
-    UpdateBridge.accept();
+    UpdateBridge.accept()
+      .then((opened) => {
+        if (!opened) {
+          actionLatch.current = false;
+        }
+      })
+      .catch(() => {
+        actionLatch.current = false;
+      });
   }, []);
 
   const handleDismiss = useCallback(() => {
@@ -142,7 +132,6 @@ export function UpdateBanner({visible}: {visible: boolean}) {
 
   const showBanner = visible && prompt !== null;
   const config = prompt !== null ? PROMPT_CONFIG[prompt] : null;
-  const hasTrailingControls = config !== null && (config.action != null || config.dismissible);
 
   return (
     <View
@@ -173,7 +162,7 @@ export function UpdateBanner({visible}: {visible: boolean}) {
             {
               backgroundColor: colors.bottom,
               borderColor: colors.outlineVariant,
-              paddingEnd: hasTrailingControls ? spacing.xs : spacing.m,
+              paddingEnd: spacing.xs,
             },
           ]}
         >
@@ -190,15 +179,11 @@ export function UpdateBanner({visible}: {visible: boolean}) {
               },
             ]}
           >
-            {config.loading ? (
-              <BusySpinner size={18} color={colors.primary} />
-            ) : config.icon != null ? (
-              <Icon
-                name={config.icon}
-                size={18}
-                color={config.tone === "error" ? colors.error : colors.primary}
-              />
-            ) : null}
+            <Icon
+              name={config.icon}
+              size={18}
+              color={config.tone === "error" ? colors.error : colors.primary}
+            />
           </View>
           <Text
             numberOfLines={1}
@@ -207,28 +192,22 @@ export function UpdateBanner({visible}: {visible: boolean}) {
           >
             {config.message}
           </Text>
-          {hasTrailingControls && (
-            <View style={styles.actions}>
-              {config.action != null && (
-                <Button
-                  label={config.action.label}
-                  accessibilityHint={config.action.accessibilityHint}
-                  variant="text"
-                  style={styles.actionButton}
-                  onPress={handleAccept}
-                />
-              )}
-              {config.dismissible && (
-                <IconButton
-                  name="close"
-                  size={18}
-                  compact
-                  accessibilityLabel="Dismiss"
-                  onPress={handleDismiss}
-                />
-              )}
-            </View>
-          )}
+          <View style={styles.actions}>
+            <Button
+              label={config.action.label}
+              accessibilityHint={config.action.accessibilityHint}
+              variant="text"
+              style={styles.actionButton}
+              onPress={handleAccept}
+            />
+            <IconButton
+              name="close"
+              size={18}
+              compact
+              accessibilityLabel="Dismiss"
+              onPress={handleDismiss}
+            />
+          </View>
         </Animated.View>
       )}
     </View>

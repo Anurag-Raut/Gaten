@@ -43,14 +43,15 @@ class AnkiHeldRatingsTest {
         noteId: Long,
         ease: Int = 3,
         deckId: Long = 1,
-        schedule: QueuedCard = newCard
+        schedule: QueuedCard = newCard,
+        buttonLabels: List<String> = listOf("1m", "6m", "10m", "4d")
     ) = push(
         deckId = deckId,
         noteId = noteId,
         ord = 0,
         ease = ease,
         timeTakenMs = noteId * 100,
-        buttonLabels = listOf("1m", "6m", "10m", "4d"),
+        buttonLabels = buttonLabels,
         mediaFiles = listOf("a.mp3"),
         schedule = schedule
     )
@@ -161,6 +162,12 @@ class AnkiHeldRatingsTest {
                     if (it.ease == 1) {
                         queue.add(it.noteId)
                         schedules[it.noteId] = QueuedCard(type = 1, dueEpochSeconds = now + againDelay)
+                    } else {
+                        val labelSeconds = parseIntervalSeconds(it.buttonLabels.getOrNull(it.ease - 1))
+                        if (labelSeconds != null && labelSeconds < 86_400L) {
+                            queue.add(it.noteId)
+                            schedules[it.noteId] = QueuedCard(type = 1, dueEpochSeconds = now + labelSeconds)
+                        }
                     }
                     SendOutcome.SENT
                 }
@@ -190,7 +197,13 @@ class AnkiHeldRatingsTest {
     @Test
     fun theEndOfTheDeckKeepsTheNewestRatingHeld() {
         val session = Session(HeldRatings(MemoryStorage()), count = 3)
-        repeat(3) { session.held.rate(session.next()!!, schedule = reviewCard) }
+        repeat(3) {
+            session.held.rate(
+                session.next()!!,
+                schedule = reviewCard,
+                buttonLabels = listOf("10m", "2d", "5d", "9d")
+            )
+        }
 
         assertNull(session.next())
         assertNull("asking again sends nothing more", session.next())
@@ -224,18 +237,115 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
-    fun hardOrGoodOnASameDayCardStaysHeldAtTheEndOfTheDeck() {
+    fun lastHeldGoodTenMinutesFlushesAndAllowsLearnAhead() {
         listOf(0, 1, 3).forEach { type ->
-            listOf(2, 3).forEach { ease ->
-                val session = Session(HeldRatings(MemoryStorage()), count = 1)
-                session.held.rate(session.next()!!, ease = ease, schedule = QueuedCard(type, 5))
+            val session = Session(HeldRatings(MemoryStorage()), count = 1)
+            session.held.rate(
+                session.next()!!,
+                ease = 3,
+                schedule = QueuedCard(type, 5),
+                buttonLabels = listOf("1m", "6m", "10m", "4d")
+            )
 
-                assertNull(session.next())
-
-                assertEquals("type $type, ease $ease", emptyList<Long>(), session.sent)
-                assertEquals("type $type, ease $ease", 1, session.held.size)
-            }
+            assertEquals("type $type", 1L, session.next())
+            assertEquals("type $type", listOf(1L), session.sent)
+            assertTrue("type $type", session.held.isEmpty)
         }
+    }
+
+    @Test
+    fun graduatingOrBeyondLearnAheadRatingStaysHeldAtTheEndOfTheDeck() {
+        listOf(
+            3 to listOf("1m", "6m", "1d", "4d"),
+            4 to listOf("1m", "6m", "10m", "4d"),
+            3 to listOf("1m", "6m", "25m", "4d"),
+            3 to listOf("", "", "", "")
+        ).forEach { (ease, labels) ->
+            val session = Session(HeldRatings(MemoryStorage()), count = 1)
+            session.held.rate(
+                session.next()!!,
+                ease = ease,
+                schedule = QueuedCard(1, 5),
+                buttonLabels = labels
+            )
+
+            assertNull("ease $ease, labels $labels", session.next())
+            assertEquals("ease $ease, labels $labels", emptyList<Long>(), session.sent)
+            assertEquals("ease $ease, labels $labels", 1, session.held.size)
+        }
+    }
+
+    @Test
+    fun midSessionGoodTenMinutesStaysHeldWhileAnotherLearnAheadCardExists() {
+        val session = Session(HeldRatings(MemoryStorage()), count = 2)
+        session.schedules[2L] = learningIn(300)
+        session.held.rate(
+            session.next()!!,
+            ease = 3,
+            schedule = newCard,
+            buttonLabels = listOf("1m", "6m", "10m", "4d")
+        )
+
+        assertEquals(2L, session.next())
+        assertEquals(emptyList<Long>(), session.sent)
+        assertEquals(1, session.held.size)
+    }
+
+    @Test
+    fun parseIntervalSecondsHandlesCommonAndLocalizedFormats() {
+        assertEquals(30L, parseIntervalSeconds("30s"))
+        assertEquals(60L, parseIntervalSeconds("<1m"))
+        assertEquals(600L, parseIntervalSeconds("10m"))
+        assertEquals(600L, parseIntervalSeconds("\u206810\u2069m"))
+        assertEquals(86_400L, parseIntervalSeconds("\u20681\u2069\u202fd"))
+        assertEquals(600L, parseIntervalSeconds("< 10 min"))
+        assertEquals(90L, parseIntervalSeconds("1.5m"))
+        assertEquals(90L, parseIntervalSeconds("1,5m"))
+        assertEquals(3600L, parseIntervalSeconds("1h"))
+        assertEquals(86_400L, parseIntervalSeconds("1d"))
+        assertEquals(345_600L, parseIntervalSeconds("4d"))
+        assertEquals(3_110_400L, parseIntervalSeconds("1.2mo"))
+        assertEquals(31_536_000L, parseIntervalSeconds("1y"))
+        assertEquals(600L, parseIntervalSeconds("10分"))
+        assertEquals(86_400L, parseIntervalSeconds("1日"))
+        assertNull(parseIntervalSeconds(""))
+        assertNull(parseIntervalSeconds(null))
+        assertNull(parseIntervalSeconds("soon"))
+    }
+
+    @Test
+    fun remainingCardsAccountsForHeldRatingsAndReturnsNullWhenUncertain() {
+        val counts = DeckCounts(learn = 1, review = 2, new = 2)
+        val held = HeldRatings(MemoryStorage())
+        assertEquals(5, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(1, ease = 1, schedule = reviewCard, buttonLabels = listOf("10m", "2d", "5d", "9d"))
+        assertEquals(5, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(2, ease = 3, schedule = newCard, buttonLabels = listOf("1m", "6m", "10m", "4d"))
+        assertEquals(5, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(3, ease = 3, schedule = reviewCard, buttonLabels = listOf("10m", "2d", "5d", "9d"))
+        assertEquals(4, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(4, ease = 4, schedule = newCard, buttonLabels = listOf("1m", "6m", "10m", "4d"))
+        assertEquals(3, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(5, ease = 3, schedule = reviewCard, buttonLabels = listOf("", "", "", ""))
+        assertEquals(2, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(6, ease = 3, schedule = newCard, buttonLabels = listOf("", "", "", ""))
+        assertNull(remainingCards(counts, held.entries, deckId = 1))
+
+        held.popNewest()
+        assertEquals(2, remainingCards(counts, held.entries, deckId = 1))
+
+        held.rate(7, ease = 3, schedule = newCard, buttonLabels = listOf("1m", "6m", "2h", "4d"))
+        assertNull(remainingCards(counts, held.entries, deckId = 1))
+
+        assertNull(remainingCards(null, emptyList(), deckId = 1))
+        assertNull(remainingCards(DeckCounts(0, 0, 0), emptyList(), deckId = 1))
+        assertNull(remainingCards(DeckCounts(0, 1, 0), held.entries.take(4), deckId = 1))
     }
 
     @Test
