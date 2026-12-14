@@ -351,8 +351,8 @@ test('levelDurations measures passed levels and the current run, oldest first', 
   assert.equal(model.daysOnLevel(history, NOW, 18), 20);
   // Only the level the snapshot names is still running: an older unpassed run has no end to measure.
   assert.equal(model.daysOnLevel([attempt(5, 17, 28, null)], NOW, 18), null);
-  // The run so far is not a finished level, so it is not part of the average.
-  assert.equal(model.averageLevelDays(history, NOW, 18), (7 + 5 + 8) / 3);
+  // The run so far is not a finished level, so it is not part of the median.
+  assert.equal(model.medianLevelDays(history, NOW, 18), 7);
 });
 
 test('levelDurations drops abandoned runs and keeps the newest attempt at a level', () => {
@@ -367,12 +367,12 @@ test('levelDurations drops abandoned runs and keeps the newest attempt at a leve
     {level: 12, days: 6, current: false},
     {level: 13, days: 24, current: true},
   ]);
-  assert.equal(model.averageLevelDays(history, NOW, 13), 6);
+  assert.equal(model.medianLevelDays(history, NOW, 13), 6);
 
   // A level whose only attempt was abandoned has no duration and no row.
   const reset = [attempt(4, 9, 60, null, 30), attempt(5, 10, 30, null)];
   assert.deepEqual(model.levelDurations(reset, NOW, 10), [{level: 10, days: 30, current: true}]);
-  assert.equal(model.averageLevelDays(reset, NOW, 10), null);
+  assert.equal(model.medianLevelDays(reset, NOW, 10), null);
 });
 
 test('levelDurations refuses ranges it cannot trust and windows to the newest five', () => {
@@ -396,9 +396,9 @@ test('levelDurations refuses ranges it cannot trust and windows to the newest fi
     {level: 12, days: 6, current: false},
     {level: 13, days: 26, current: true},
   ]);
-  // The average is over the finished levels that could be measured: the never-started, the inverted
+  // The median is over the finished levels that could be measured: the never-started, the inverted
   // and the future-dated rows are left out, and so is the level the account is standing on.
-  assert.equal(model.averageLevelDays(history, NOW, 13), (10 + 6 + 6 + 6 + 6) / 5);
+  assert.equal(model.medianLevelDays(history, NOW, 13), 6);
 });
 
 test('daysOnLevelLabel states whole days, and a level started today honestly', () => {
