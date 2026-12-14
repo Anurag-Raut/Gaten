@@ -66,7 +66,8 @@ internal object SpeechRecognizerPolicy {
         kind: RecognizerKind,
         producedResult: Boolean,
         alreadyFellBack: Boolean,
-    ): Boolean = kind == RecognizerKind.ON_DEVICE && !producedResult && !alreadyFellBack && isServiceError(code)
+    ): Boolean = kind == RecognizerKind.ON_DEVICE && !producedResult && !alreadyFellBack &&
+        (code == ERROR_TOO_MANY_REQUESTS || code == ERROR_SERVER_DISCONNECTED)
 
     /** What to tell the reader once retries ran out, given the last error code the recognizer reported. */
     fun exhaustedMessage(lastCode: Int?): String =

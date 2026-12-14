@@ -86,7 +86,9 @@ internal class CaptionLookupController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val screenshotSession = CaptionLookupScreenshotSession(
-        isImageEnabled = { AnkiPreferences.load(service).imageMode != AnkiImageMode.NONE },
+        isImageEnabled = {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && AnkiPreferences.load(service).imageMode != AnkiImageMode.NONE
+        },
         isScreenLookupActive = { GatenAccessibilityService.isLookupActive() },
         capturer = screenCapturer,
         getScreenshot = { BitmapRepository.getScreenshot() },

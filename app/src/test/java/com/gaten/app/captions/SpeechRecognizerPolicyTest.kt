@@ -80,7 +80,7 @@ class SpeechRecognizerPolicyTest {
 
     @Test
     fun onDeviceBindFailureBeforeAnyResultFallsBackOnce() {
-        for (code in listOf(10, 11, 5)) {
+        for (code in listOf(10, 11)) {
             assertTrue(P.shouldFallBackToDefault(code, RecognizerKind.ON_DEVICE, producedResult = false, alreadyFellBack = false))
         }
     }
@@ -94,7 +94,7 @@ class SpeechRecognizerPolicyTest {
 
     @Test
     fun missingPackAndOrdinaryErrorsNeverFallBack() {
-        for (code in listOf(12, 13, 6, 7, 8, 9, 3, 2, 1, 4)) {
+        for (code in listOf(12, 13, 6, 7, 8, 9, 3, 2, 1, 4, 5)) {
             assertFalse(P.shouldFallBackToDefault(code, RecognizerKind.ON_DEVICE, producedResult = false, alreadyFellBack = false))
         }
     }
