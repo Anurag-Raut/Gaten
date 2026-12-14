@@ -32,6 +32,8 @@ enum class AnkiCardStyle { WORD, SENTENCE }
 
 enum class AnkiImageMode { NONE, SPOTLIGHT, FULL }
 
+enum class AnkiReviewButtons { FOUR_BUTTONS, TWO_BUTTONS }
+
 /** Why [AnkiSettings.validationError] refused a configuration; the customise screen shows one message per value. */
 enum class AnkiSettingsError { DECK, TAGS, FRONT, BACK, CSS, MAPPING }
 
@@ -61,7 +63,8 @@ data class AnkiSettings(
     val back: String = DEFAULT_BACK,
     val css: String = DEFAULT_CSS,
     val cardStyle: AnkiCardStyle = AnkiCardStyle.WORD,
-    val imageMode: AnkiImageMode = AnkiImageMode.NONE
+    val imageMode: AnkiImageMode = AnkiImageMode.NONE,
+    val reviewButtons: AnkiReviewButtons = AnkiReviewButtons.FOUR_BUTTONS
 ) {
     companion object {
         /** Deck name — and note type name, while the layout is untouched — Gaten creates on first use. */
@@ -293,6 +296,7 @@ object AnkiPreferences {
     private const val KEY_STUDY_DECK_IDS = "anki_study_deck_ids"
     private const val KEY_CARD_STYLE = "anki_card_style"
     private const val KEY_IMAGE_MODE = "anki_image_mode"
+    private const val KEY_REVIEW_BUTTONS = "anki_review_buttons"
 
     /** Sentinel for "no note type chosen": AnkiDroid's model ids are positive. */
     private const val NO_MODEL = -1L
@@ -314,7 +318,8 @@ object AnkiPreferences {
             back = templates.second,
             css = templates.third,
             cardStyle = parseCardStyle(prefs.getString(KEY_CARD_STYLE, null)),
-            imageMode = parseImageMode(prefs.getString(KEY_IMAGE_MODE, null))
+            imageMode = parseImageMode(prefs.getString(KEY_IMAGE_MODE, null)),
+            reviewButtons = parseReviewButtons(prefs.getString(KEY_REVIEW_BUTTONS, null))
         )
     }
 
@@ -328,6 +333,7 @@ object AnkiPreferences {
             putString(KEY_CSS, settings.css)
             putString(KEY_CARD_STYLE, settings.cardStyle.name)
             putString(KEY_IMAGE_MODE, settings.imageMode.name)
+            putString(KEY_REVIEW_BUTTONS, settings.reviewButtons.name)
             if (modelId == null) {
                 remove(KEY_MODEL_ID)
                 remove(KEY_MODEL_FIELDS)
@@ -382,6 +388,9 @@ internal fun parseCardStyle(name: String?): AnkiCardStyle =
 
 internal fun parseImageMode(name: String?): AnkiImageMode =
     AnkiImageMode.entries.firstOrNull { it.name == name } ?: AnkiImageMode.NONE
+
+internal fun parseReviewButtons(name: String?): AnkiReviewButtons =
+    AnkiReviewButtons.entries.firstOrNull { it.name == name } ?: AnkiReviewButtons.FOUR_BUTTONS
 
 /** Keeps only valid Anki deck ids and removes duplicates while preserving selection order. */
 internal fun normalizeStudyDeckIds(ids: Collection<Long>): Set<Long> =

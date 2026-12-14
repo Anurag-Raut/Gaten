@@ -76,7 +76,7 @@ test('validMapping rejects IMAGE as first field but allows it in later positions
   );
 });
 
-test('draftsEqual detects changes in cardStyle and imageMode', () => {
+test('draftsEqual detects changes in cardStyle, imageMode, and reviewButtons', () => {
   const draft = {
     deckName: 'Gaten',
     tags: '',
@@ -88,10 +88,12 @@ test('draftsEqual detects changes in cardStyle and imageMode', () => {
     css: validation.DEFAULT_CSS,
     cardStyle: 'WORD',
     imageMode: 'NONE',
+    reviewButtons: 'FOUR_BUTTONS',
   };
   assert.equal(validation.draftsEqual(draft, {...draft}), true);
   assert.equal(validation.draftsEqual(draft, {...draft, cardStyle: 'SENTENCE'}), false);
   assert.equal(validation.draftsEqual(draft, {...draft, imageMode: 'SPOTLIGHT'}), false);
+  assert.equal(validation.draftsEqual(draft, {...draft, reviewButtons: 'TWO_BUTTONS'}), false);
 });
 
 function loadExportStore({
@@ -118,6 +120,7 @@ function loadExportStore({
       css: '',
       cardStyle,
       imageMode,
+      reviewButtons: 'FOUR_BUTTONS',
       validationError: null,
     }),
     hasScreenshot: async () => hasScreenshot,

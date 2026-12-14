@@ -42,7 +42,8 @@ class SentenceFuriganaTest {
                 FuriganaSpan(3, 4, "ゆめ"),
                 FuriganaSpan(5, 6, "み"),
                 FuriganaSpan(9, 11, "はなひら"),
-                FuriganaSpan(17, 20, "ちんどうちゅう")
+                FuriganaSpan(17, 18, "ちん"),
+                FuriganaSpan(18, 20, "どうちゅう")
             ),
             spans
         )
@@ -84,6 +85,118 @@ class SentenceFuriganaTest {
         assertEquals(
             listOf(FuriganaSpan(0, 2, "ばら")),
             SentenceFurigana.annotate("薔薇", lookup)
+        )
+    }
+
+    @Test
+    fun annotatesReportedSentenceWithContextualReadings() {
+        val sentence = "一番...若干の癖っ毛の人が多い白人圏では髭っていうのは許容されている"
+        val spans = SentenceFurigana.annotate(sentence) { emptyList() }
+        val bySurface = spans.map { sentence.substring(it.start, it.end) to it.reading }
+        assertEquals(
+            true,
+            bySurface.contains("一番" to "いちばん")
+        )
+        assertEquals(
+            true,
+            bySurface.contains("若干" to "じゃっかん")
+        )
+        assertEquals(
+            true,
+            bySurface.contains("多" to "おお")
+        )
+        val hitoIndex = sentence.indexOf("人が多い")
+        assertEquals(
+            FuriganaSpan(hitoIndex, hitoIndex + 1, "ひと"),
+            spans.first { it.start == hitoIndex }
+        )
+        assertEquals(
+            true,
+            bySurface.contains("白人" to "はくじん")
+        )
+        assertEquals(
+            true,
+            bySurface.contains("圏" to "けん")
+        )
+        assertEquals(
+            true,
+            bySurface.contains("許容" to "きょよう")
+        )
+    }
+
+    @Test
+    fun disambiguatesContextualNinHitoJinReadings() {
+        val emptyLookup: (String) -> List<DictEntry> = { emptyList() }
+        val hitoSpans = SentenceFurigana.annotate("人が多い", emptyLookup)
+        assertEquals("ひと", hitoSpans.first { it.start == 0 }.reading)
+
+        val nihonjinSpans = SentenceFurigana.annotate("日本人", emptyLookup)
+        assertEquals(
+            "にっぽんじん",
+            nihonjinSpans.joinToString("") { it.reading }
+        )
+        assertEquals(
+            true,
+            nihonjinSpans.any { it.end == 3 && it.reading.endsWith("じん") }
+        )
+
+        val sanninSpans = SentenceFurigana.annotate("三人", emptyLookup)
+        assertEquals(
+            "さんにん",
+            sanninSpans.joinToString("") { it.reading }
+        )
+        assertEquals(
+            true,
+            sanninSpans.any { it.end == 2 && it.reading.endsWith("にん") }
+        )
+    }
+
+    @Test
+    fun disambiguatesContextualMultiReadingKanji() {
+        val emptyLookup: (String) -> List<DictEntry> = { emptyList() }
+        assertEquals(
+            listOf(FuriganaSpan(0, 2, "きょう")),
+            SentenceFurigana.annotate("今日", emptyLookup)
+        )
+        assertEquals(
+            listOf(FuriganaSpan(0, 2, "おとな")),
+            SentenceFurigana.annotate("大人", emptyLookup)
+        )
+        val ikuSpans = SentenceFurigana.annotate("学校へ行く", emptyLookup)
+        assertEquals(
+            listOf(
+                FuriganaSpan(0, 2, "がっこう"),
+                FuriganaSpan(3, 4, "い")
+            ),
+            ikuSpans
+        )
+        val okonauSpans = SentenceFurigana.annotate("式を行う", emptyLookup)
+        assertEquals(
+            listOf(
+                FuriganaSpan(0, 1, "しき"),
+                FuriganaSpan(2, 3, "おこな")
+            ),
+            okonauSpans
+        )
+    }
+
+    @Test
+    fun fallsBackToDictionaryAndPrefersNonAffixEntries() {
+        val lookup = lookupOf(
+            entry("靉靆", "さふぃっくす", 1, listOf("noun, used as a suffix")),
+            entry("靉靆", "あいたい", 2, listOf("noun")),
+            entry("靐龘", "かうんたー", 3, listOf("counter"))
+        )
+        val sentence = "今日は靉靆と靐龘を見る"
+        val spans = SentenceFurigana.annotate(sentence, lookup)
+        assertEquals(
+            listOf(
+                FuriganaSpan(0, 2, "きょう"),
+                FuriganaSpan(3, 5, "あいたい"),
+                FuriganaSpan(6, 8, "かうんたー"),
+                FuriganaSpan(9, 10, "み")
+            ),
+            spans
         )
     }
 }

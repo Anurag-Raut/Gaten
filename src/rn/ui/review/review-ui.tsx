@@ -53,6 +53,7 @@ import {ScreenHeader} from "../ScreenHeader";
 import {spacing, typeScale} from "../tokens";
 import {useTheme} from "../theme";
 import {AnkiServiceMark, ToriiServiceMark} from "../home/HomeArtwork";
+import type {AnkiReviewButtons} from "../../native/GatenAnki";
 import DeckThumbnail from "./DeckThumbnail";
 import {answerShake} from "./wanikani-cue";
 
@@ -620,36 +621,36 @@ export function ActionFooter({
   );
 }
 
-/** One rating button: the name to show, and the ease Anki expects for it. */
-interface Rating {
+export interface Rating {
   name: string;
   ease: number;
 }
 
-/**
- * The buttons a deck actually uses, from AnkiDroid's own button count: all four when it reports
- * four, Again/Good/Easy when it reports three, Again/Good when it reports two. The ease is
- * positional — button `i` is ease `i + 1` — because that is how AnkiDroid computed the interval
- * labels in the same answer.
- */
-function ratingsFor(buttonCount: number): Rating[] {
+export function ratingsFor(buttonCount: number, mode: AnkiReviewButtons = "FOUR_BUTTONS"): Rating[] {
   const again: Rating = {name: "Again", ease: 1};
   const good: Rating = {name: "Good", ease: 2};
   const easy: Rating = {name: "Easy", ease: 3};
+  let all: Rating[];
   switch (Math.min(4, Math.max(2, buttonCount))) {
     case 2:
-      return [again, good];
+      all = [again, good];
+      break;
     case 3:
-      return [again, good, easy];
+      all = [again, good, easy];
+      break;
     default:
-      // Four buttons: the positional eases run 1..4 — Hard sits at position 2.
-      return [
+      all = [
         again,
         {name: "Hard", ease: 2},
         {name: "Good", ease: 3},
         {name: "Easy", ease: 4},
       ];
+      break;
   }
+  if (mode === "TWO_BUTTONS") {
+    return all.filter((rating) => rating.name === "Again" || rating.name === "Good");
+  }
+  return all;
 }
 
 /**
@@ -662,14 +663,16 @@ function ratingsFor(buttonCount: number): Rating[] {
 export function RatingBar({
   labels,
   enabled,
+  mode = "FOUR_BUTTONS",
   onGrade,
 }: {
   labels: string[];
   enabled: boolean;
+  mode?: AnkiReviewButtons;
   onGrade: (ease: number) => void;
 }) {
   const {colors} = useTheme();
-  const ratings = ratingsFor(labels.length);
+  const ratings = ratingsFor(labels.length, mode);
   return (
     <View style={styles.ratingRow}>
       {ratings.map((rating, index) => {

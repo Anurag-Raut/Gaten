@@ -67,6 +67,7 @@ import type {
   AnkiCardResult,
   AnkiDeckResult,
   AnkiPreferencesResult,
+  AnkiReviewButtons,
 } from "../../native/GatenAnki";
 import type {
   WaniKaniFailure,
@@ -320,6 +321,7 @@ export type ReviewStep =
       revealed: boolean;
       remaining: number | null;
       initialTotal: number | null;
+      reviewButtons: AnkiReviewButtons;
     }
   | { kind: "done"; deckName: string }
   | {
@@ -1066,6 +1068,7 @@ class ReviewStore {
   private held: HeldSnapshot[] = [];
   private idleFlush: ReturnType<typeof setTimeout> | null = null;
   private initialTotal: number | null = null;
+  private reviewButtons: AnkiReviewButtons = "FOUR_BUTTONS";
 
   getState(): ReviewState {
     return this.state;
@@ -1280,6 +1283,13 @@ class ReviewStore {
       void this.sendHeld().catch(() => {});
       this.forgetUndo();
       this.set({deck: null, step: {kind: "opening", source: "anki"}});
+    }
+  }
+
+  setReviewButtons(mode: AnkiReviewButtons) {
+    this.reviewButtons = mode;
+    if (this.state.step.kind === "session" && this.state.step.reviewButtons !== mode) {
+      this.set({step: {...this.state.step, reviewButtons: mode}});
     }
   }
 
@@ -2636,6 +2646,7 @@ class ReviewStore {
             revealed: false,
             remaining,
             initialTotal: this.initialTotal,
+            reviewButtons: this.reviewButtons,
           },
         });
         this.armIdleFlush();
@@ -2801,6 +2812,7 @@ class ReviewStore {
             Anki.card(queue.noteId, queue.ord),
             Anki.getPreferences().catch(() => null),
           ]);
+          this.reviewButtons = preferences?.reviewButtons ?? "FOUR_BUTTONS";
           const same =
             keep != null &&
             keep.card.noteId === card.noteId &&
@@ -2823,6 +2835,7 @@ class ReviewStore {
               revealed: same?.revealed === true,
               remaining,
               initialTotal: this.initialTotal,
+              reviewButtons: this.reviewButtons,
             },
           });
         }
