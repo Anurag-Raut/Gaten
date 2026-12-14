@@ -111,10 +111,12 @@ internal fun CaptionBoxContent(
     onGestureMove: () -> Unit,
     onGestureEnd: () -> Unit,
     onTapWord: (String, Int) -> Unit,
-    onTextBounds: (android.graphics.Rect?) -> Unit = {}
+    onTextBounds: (android.graphics.Rect?) -> Unit = {},
+    captureMode: Boolean = false
 ) {
     FixedFontScale {
         val locked = style.boxLocked
+        val showChrome = !locked && !captureMode
         val shape = RoundedCornerShape(12.dp)
         val accent = MaterialTheme.colorScheme.primary
         val boxBackground = Color(style.boxColor).copy(alpha = style.boxOpacity)
@@ -125,8 +127,8 @@ internal fun CaptionBoxContent(
         var frame = Modifier
             .fillMaxSize()
             .clip(shape)
-        frame = if (locked && style.boxOpacity <= 0f) frame else frame.background(boxBackground, shape)
-        if (!locked) {
+        frame = if ((locked || captureMode) && style.boxOpacity <= 0f) frame else frame.background(boxBackground, shape)
+        if (showChrome) {
             frame = frame
                 .border(BorderStroke(1.dp, accent.copy(alpha = 0.55f)), shape)
                 .pointerInput(Unit) {
@@ -146,10 +148,9 @@ internal fun CaptionBoxContent(
             CaptionLines(
                 uiState = uiState,
                 style = style,
-                // Locking only stops moving and resizing: words stay tappable, and scrolling back
-                // through the transcript still works while paused.
-                tapEnabled = true,
-                scrollEnabled = true,
+                tapEnabled = !captureMode,
+                scrollEnabled = !captureMode,
+                captureMode = captureMode,
                 onTapWord = onTapWord,
                 onTextBounds = onTextBounds,
                 modifier = Modifier
@@ -159,7 +160,7 @@ internal fun CaptionBoxContent(
                         vertical = CaptionVerticalPaddingDp.dp
                     )
             )
-            if (!locked) {
+            if (showChrome) {
                 EdgeHandle(
                     modifier = Modifier.align(Alignment.CenterStart),
                     color = accent,
@@ -196,6 +197,7 @@ private fun CaptionLines(
     style: CaptionStyleConfig,
     tapEnabled: Boolean,
     scrollEnabled: Boolean,
+    captureMode: Boolean,
     onTapWord: (String, Int) -> Unit,
     onTextBounds: (android.graphics.Rect?) -> Unit,
     modifier: Modifier
@@ -333,7 +335,7 @@ private fun CaptionLines(
                                 CaptionText(
                                     text = interim,
                                     style = style,
-                                    alphaFactor = InterimAlpha,
+                                    alphaFactor = if (captureMode) 1f else InterimAlpha,
                                     tapEnabled = tapEnabled,
                                     onTap = { offset -> onTapWord(interim, offset) },
                                     onTextLayout = { result ->

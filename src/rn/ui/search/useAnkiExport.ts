@@ -83,6 +83,7 @@ export interface ExportContext {
   start?: number;
   end?: number;
   sentenceBoxes?: SentenceBox[];
+  cropToSentence?: boolean;
   cardStyle?: AnkiCardStyle;
   imageMode?: AnkiCardImageMode;
   imageUri?: string;
@@ -335,6 +336,9 @@ export function buildAnkiCard(
   };
   if (context?.sentenceBoxes && context.sentenceBoxes.length > 0) {
     card.sentenceBoxes = context.sentenceBoxes;
+  }
+  if (context?.cropToSentence !== undefined) {
+    card.cropToSentence = context.cropToSentence;
   }
   if (imageMode === "uri" && context?.imageUri) {
     card.imageUri = context.imageUri;

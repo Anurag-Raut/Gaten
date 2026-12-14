@@ -59,6 +59,7 @@ import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.JmdictRepository
 import com.gaten.app.dict.ScannedWord
 import com.gaten.app.dict.WordScanner
+import com.gaten.app.ocr.Box
 import com.gaten.app.ui.lookup.LookupSheetHost
 import com.gaten.app.ui.theme.GatenTheme
 import com.gaten.app.ui.theme.Motion
@@ -81,7 +82,8 @@ internal class CaptionLookupController(
     private val service: AccessibilityService,
     private val windowManager: WindowManager,
     private val mediaHold: CaptionMediaHold,
-    screenCapturer: CaptionScreenCapturer<Bitmap> = CaptionScreenCapturer.unavailable()
+    screenCapturer: CaptionScreenCapturer<Bitmap> = CaptionScreenCapturer.unavailable(),
+    private val captionBoxProvider: () -> Box? = { null }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -127,13 +129,20 @@ internal class CaptionLookupController(
                     scanLineWords(lineText, charOffset)
                 }
                 screenshotSession.prepareForLookup()
+                val captionBox = captionBoxProvider()
                 val (words, touched) = wordsDeferred.await()
                 if (GatenAccessibilityService.isLookupActive()) {
                     screenshotSession.clearOwned()
                     resumeAfterLookup()
                     return@launch
                 }
-                showLookupWindow(lineText, words, touched)
+                val sentenceBoxes = listOfNotNull(captionBox)
+                val wordsWithBoxes = if (sentenceBoxes.isEmpty()) {
+                    words
+                } else {
+                    words.map { it.copy(sentenceBoxes = sentenceBoxes) }
+                }
+                showLookupWindow(lineText, wordsWithBoxes, touched)
             }
         }
     }
@@ -241,7 +250,8 @@ internal class CaptionLookupController(
                 source = lineText,
                 words = words,
                 touched = touched,
-                emptyKind = emptyKind
+                emptyKind = emptyKind,
+                cropToSentence = false
             ),
             actions
         )
@@ -256,7 +266,8 @@ internal class CaptionLookupController(
             source = lineText,
             words = words,
             touched = touched,
-            emptyKind = emptyKind
+            emptyKind = emptyKind,
+            cropToSentence = false
         )
 
         val host = CaptionLookupHost()

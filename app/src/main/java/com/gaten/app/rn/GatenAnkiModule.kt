@@ -534,13 +534,18 @@ class GatenAnkiModule(
                 null
             }
         )
+        val cropToSentence = if (card.hasKey("cropToSentence") && !card.isNull("cropToSentence")) {
+            card.getBoolean("cropToSentence")
+        } else {
+            true
+        }
         val screenshot = BitmapRepository.getScreenshot()
         scope.launch {
             try {
                 val result = AnkiExporter.add(
                     reactApplicationContext,
                     ankiCard,
-                    image = { uploadImage(imageMode, imageUri, screenshot, boxes) }
+                    image = { uploadImage(imageMode, imageUri, screenshot, boxes, cropToSentence) }
                 )
                 when (result) {
                     is AddResult.Added -> promise.resolve("added")
@@ -559,13 +564,19 @@ class GatenAnkiModule(
         imageMode: String,
         imageUri: String,
         screenshot: Bitmap?,
-        boxes: List<Box>
+        boxes: List<Box>,
+        cropToSentence: Boolean
     ): String? {
         val bytes = try {
             when (imageMode) {
                 IMAGE_SPOTLIGHT, IMAGE_FULL -> screenshot?.let {
                     SentenceScreenshot.compressJpeg(
-                        SentenceScreenshot.render(it, boxes, spotlight = imageMode == IMAGE_SPOTLIGHT)
+                        SentenceScreenshot.render(
+                            it,
+                            boxes,
+                            spotlight = imageMode == IMAGE_SPOTLIGHT,
+                            cropToSentence = cropToSentence
+                        )
                     )
                 }
 
@@ -602,7 +613,12 @@ class GatenAnkiModule(
     }
 
     @ReactMethod
-    fun generateImagePreview(imageMode: String, sentenceBoxes: ReadableArray?, promise: Promise) {
+    fun generateImagePreview(
+        imageMode: String,
+        sentenceBoxes: ReadableArray?,
+        cropToSentence: Boolean,
+        promise: Promise
+    ) {
         val boxes = boxesOf(sentenceBoxes)
         val screenshot = BitmapRepository.getScreenshot()
         scope.launch {
@@ -612,7 +628,8 @@ class GatenAnkiModule(
                         screenshot,
                         boxes,
                         spotlight = imageMode == IMAGE_SPOTLIGHT,
-                        maxDimension = PREVIEW_DIMENSION
+                        maxDimension = PREVIEW_DIMENSION,
+                        cropToSentence = cropToSentence
                     )
                     "data:image/jpeg;base64," +
                         Base64.encodeToString(SentenceScreenshot.compressJpeg(rendered), Base64.NO_WRAP)

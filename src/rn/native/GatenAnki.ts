@@ -122,6 +122,7 @@ export interface AnkiCardInput {
   imageMode?: AnkiCardImageMode;
   imageUri?: string;
   sentenceBoxes?: SentenceBox[];
+  cropToSentence?: boolean;
 }
 
 export interface AnkiImagePreview {
@@ -161,7 +162,8 @@ interface GatenAnkiNative {
   removeNotes(card: AnkiCardInput, noteIds: number[]): Promise<null>;
   generateImagePreview(
     imageMode: AnkiCardImageMode,
-    sentenceBoxes: SentenceBox[] | null
+    sentenceBoxes: SentenceBox[] | null,
+    cropToSentence: boolean
   ): Promise<AnkiImagePreview>;
   hasScreenshot(): Promise<boolean>;
   pickGalleryImage(): Promise<string | null>;
@@ -344,9 +346,10 @@ export function saveStudyDeckIds(ids: number[] | null): Promise<void> {
 
 export function generateImagePreview(
   imageMode: AnkiCardImageMode,
-  sentenceBoxes: SentenceBox[] | null = null
+  sentenceBoxes: SentenceBox[] | null = null,
+  cropToSentence: boolean = true
 ): Promise<AnkiImagePreview> {
-  return GatenAnki.generateImagePreview(imageMode, sentenceBoxes);
+  return GatenAnki.generateImagePreview(imageMode, sentenceBoxes, cropToSentence);
 }
 
 export function hasScreenshot(): Promise<boolean> {

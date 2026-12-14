@@ -110,6 +110,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
     touched: -1,
     query: "",
     emptyKind: null,
+    cropToSentence: true,
   });
   const [searchOpen, setSearchOpen] = useState(false);
   // Counts the openings of the search layer, which stays mounted while closed.
@@ -236,15 +237,17 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         start: selectedWord.start,
         end: selectedWord.end,
         sentenceBoxes: selectedWord.sentenceBoxes,
+        cropToSentence: state.cropToSentence,
         inOverlay: true,
       };
     }
     return {
       sentence: "",
       surface: displayHeadword(displayedEntry),
+      cropToSentence: state.cropToSentence,
       inOverlay: true,
     };
-  }, [displayedEntry, searchedEntry, selectedWord]);
+  }, [displayedEntry, searchedEntry, selectedWord, state.cropToSentence]);
 
   useEffect(() => {
     if (displayedEntry == null) return;
@@ -259,10 +262,11 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
             start: selectedWord.start,
             end: selectedWord.end,
             sentenceBoxes: selectedWord.sentenceBoxes,
+            cropToSentence: state.cropToSentence,
           }
         : undefined,
     );
-  }, [displayedEntry, searchedEntry, selectedWord]);
+  }, [displayedEntry, searchedEntry, selectedWord, state.cropToSentence]);
 
   // The words this sheet already put in the recent list and the tally. A word counts once per
   // lookup however often the reader flips back to its tab, and a republished state (the sheet
