@@ -259,33 +259,37 @@ object AnkiReview {
      * AnkiDroid schedules them like any other.
      */
     suspend fun decks(context: Context): AnkiDecks = withContext(Dispatchers.IO) {
-        try {
-            preflight(context)?.let { return@withContext AnkiDecks.Failed(it, null) }
-            val decks = ArrayList<AnkiDeck>()
-            val cursor = context.contentResolver.query(DECKS_URI, DECK_PROJECTION, null, null, null)
-                ?: return@withContext AnkiDecks.Failed(
-                    AnkiReviewFailure.PROVIDER,
-                    "AnkiDroid returned no decks cursor"
-                )
-            cursor.use {
-                while (it.moveToNext()) {
-                    val counts = deckCountsFrom(it.string(FlashCardsContract.Deck.DECK_COUNTS))
-                    decks += AnkiDeck(
-                        id = it.long(FlashCardsContract.Deck.DECK_ID),
-                        name = it.string(FlashCardsContract.Deck.DECK_NAME).orEmpty(),
-                        newCount = counts.new,
-                        learnCount = counts.learn,
-                        reviewCount = counts.review,
-                        filtered = filteredFrom(it.string(FlashCardsContract.Deck.DECK_DYN))
+        reviewLock.withLock {
+            try {
+                preflight(context)?.let { return@withLock AnkiDecks.Failed(it, null) }
+                runCatching { flushLocked(context) }
+                    .onFailure { Log.w(TAG, "Flushing held ratings before listing decks failed", it) }
+                val decks = ArrayList<AnkiDeck>()
+                val cursor = context.contentResolver.query(DECKS_URI, DECK_PROJECTION, null, null, null)
+                    ?: return@withLock AnkiDecks.Failed(
+                        AnkiReviewFailure.PROVIDER,
+                        "AnkiDroid returned no decks cursor"
                     )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val counts = deckCountsFrom(it.string(FlashCardsContract.Deck.DECK_COUNTS))
+                        decks += AnkiDeck(
+                            id = it.long(FlashCardsContract.Deck.DECK_ID),
+                            name = it.string(FlashCardsContract.Deck.DECK_NAME).orEmpty(),
+                            newCount = counts.new,
+                            learnCount = counts.learn,
+                            reviewCount = counts.review,
+                            filtered = filteredFrom(it.string(FlashCardsContract.Deck.DECK_DYN))
+                        )
+                    }
                 }
+                AnkiDecks.Available(decks.sortedBy { it.name.lowercase() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Listing AnkiDroid's decks failed", e)
+                AnkiDecks.Failed(reviewFailureOf(e), detailOf(e))
             }
-            AnkiDecks.Available(decks.sortedBy { it.name.lowercase() })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Listing AnkiDroid's decks failed", e)
-            AnkiDecks.Failed(reviewFailureOf(e), detailOf(e))
         }
     }
 
@@ -625,24 +629,27 @@ object AnkiReview {
         flushHeld(held, keep) { send(context.contentResolver, it) }
     }
 
-    /** Sends one held rating, unless its card has stopped waiting for it. */
     private fun send(resolver: ContentResolver, rating: HeldRating): SendOutcome {
-        val queued = readQueue(resolver, rating.deckId, SEND_CHECK_LIMIT).map { it.key }
-        if (!awaitsRating(rating, queued, nowSeconds()) { queuedCard(resolver, it.noteId, it.ord) }) {
-            Log.w(TAG, "Dropping the held rating of card ${rating.noteId}/${rating.ord}: no longer queued")
-            return SendOutcome.NOT_QUEUED
+        val outcome = sendHeldRating(
+            rating = rating,
+            nowSeconds = nowSeconds(),
+            lookup = { lookupCard(resolver, it.noteId, it.ord) },
+            update = {
+                val values = ContentValues().apply {
+                    put(FlashCardsContract.ReviewInfo.NOTE_ID, it.noteId)
+                    put(FlashCardsContract.ReviewInfo.CARD_ORD, it.ord)
+                    put(FlashCardsContract.ReviewInfo.EASE, it.ease)
+                    put(FlashCardsContract.ReviewInfo.TIME_TAKEN, it.timeTakenMs)
+                }
+                resolver.update(SCHEDULE_URI, values, null, null)
+            }
+        )
+        if (outcome == SendOutcome.NOT_QUEUED) {
+            Log.w(TAG, "Dropping the held rating of card ${rating.noteId}/${rating.ord}: schedule changed")
+        } else if (outcome == SendOutcome.NOT_FOUND) {
+            Log.w(TAG, "Dropping the held rating of card ${rating.noteId}/${rating.ord}: card not found")
         }
-        val values = ContentValues().apply {
-            put(FlashCardsContract.ReviewInfo.NOTE_ID, rating.noteId)
-            put(FlashCardsContract.ReviewInfo.CARD_ORD, rating.ord)
-            put(FlashCardsContract.ReviewInfo.EASE, rating.ease)
-            put(FlashCardsContract.ReviewInfo.TIME_TAKEN, rating.timeTakenMs)
-        }
-        val updated = resolver.update(SCHEDULE_URI, values, null, null)
-        // AnkiDroid answers with the number of rows it touched: zero means it found no such card. A
-        // row is "touched" even when the scheduling itself failed, so this is an acknowledgement and
-        // not a promise that the card was rescheduled.
-        return if (updated > 0) SendOutcome.SENT else SendOutcome.NOT_FOUND
+        return outcome
     }
 
     /** [nextUnheld] of [deckId]'s queue, or null when there is none. */
@@ -740,24 +747,43 @@ object AnkiReview {
         }
     }
 
-    /**
-     * A queued card's type and, for a learning card, the second it becomes due.
-     *
-     * Neither column is in the API library Gaten compiles against, and an AnkiDroid whose provider
-     * predates them refuses the whole projection, so a card that cannot be read is reported as
-     * unreadable and counts as due.
-     */
+    private fun lookupCard(resolver: ContentResolver, noteId: Long, ord: Int): CardLookup =
+        try {
+            val cursor = resolver.query(cardUri(noteId, ord), DUE_PROJECTION, null, null, null)
+                ?: error("AnkiDroid returned no card cursor")
+            cursor.use {
+                if (!it.moveToFirst()) {
+                    CardLookup.Missing
+                } else {
+                    CardLookup.Present(
+                        QueuedCard(
+                            type = it.nullableInt(CARD_TYPE_COLUMN),
+                            dueEpochSeconds = it.nullableLong(CARD_DUE_COLUMN)
+                        )
+                    )
+                }
+            }
+        } catch (_: UnsupportedOperationException) {
+            val cursor = resolver.query(cardUri(noteId, ord), CARD_EXISTS_PROJECTION, null, null, null)
+                ?: error("AnkiDroid returned no card cursor")
+            cursor.use {
+                if (it.moveToFirst()) CardLookup.Present(UNREADABLE_CARD) else CardLookup.Missing
+            }
+        }
+
     private fun queuedCard(resolver: ContentResolver, noteId: Long, ord: Int): QueuedCard =
         try {
             resolver.query(cardUri(noteId, ord), DUE_PROJECTION, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    QueuedCard(cursor.int(CARD_TYPE_COLUMN), cursor.long(CARD_DUE_COLUMN))
+                    QueuedCard(
+                        type = cursor.nullableInt(CARD_TYPE_COLUMN),
+                        dueEpochSeconds = cursor.nullableLong(CARD_DUE_COLUMN)
+                    )
                 } else {
                     UNREADABLE_CARD
                 }
             } ?: UNREADABLE_CARD
-        } catch (e: UnsupportedOperationException) {
-            // An AnkiDroid whose card cursor has no type or due column.
+        } catch (_: UnsupportedOperationException) {
             UNREADABLE_CARD
         }
 
@@ -886,6 +912,8 @@ private val SCHEDULE_PROJECTION = arrayOf(
  */
 private val DUE_PROJECTION = arrayOf(CARD_TYPE_COLUMN, CARD_DUE_COLUMN)
 
+private val CARD_EXISTS_PROJECTION = arrayOf(FlashCardsContract.Card.DECK_ID)
+
 private const val CARD_TYPE_COLUMN = "type"
 
 private const val CARD_DUE_COLUMN = "due"
@@ -973,3 +1001,9 @@ private fun Cursor.long(column: String): Long =
 
 private fun Cursor.int(column: String): Int =
     getColumnIndex(column).takeIf { it >= 0 }?.let { getInt(it) } ?: 0
+
+private fun Cursor.nullableLong(column: String): Long? =
+    getColumnIndex(column).takeIf { it >= 0 }?.let { if (isNull(it)) null else getLong(it) }
+
+private fun Cursor.nullableInt(column: String): Int? =
+    getColumnIndex(column).takeIf { it >= 0 }?.let { if (isNull(it)) null else getInt(it) }

@@ -395,25 +395,62 @@ private fun firstUnheldDue(
     return null
 }
 
-/**
- * Whether [rating]'s card is still waiting for it: among the [queued] cards, due now or within the
- * learn-ahead limit it may have been served under, and scheduled as it was then. Anything else means
- * it was answered elsewhere, deleted, buried or moved.
- */
+internal sealed interface CardLookup {
+    data class Present(val schedule: QueuedCard) : CardLookup
+    data object Missing : CardLookup
+}
+
 internal fun awaitsRating(
     rating: HeldRating,
-    queued: List<CardKey>,
-    nowSeconds: Long,
-    schedule: (CardKey) -> QueuedCard
+    current: QueuedCard,
+    nowSeconds: Long
 ): Boolean {
-    if (rating.key !in queued) return false
-    val current = schedule(rating.key)
     val due = dueNow(current.type, current.dueEpochSeconds, nowSeconds) ||
         withinLearnAhead(current.type, current.dueEpochSeconds, nowSeconds)
     return due && sameSchedule(rating.schedule, current)
 }
 
-/** Whether two readings of a card agree. A value either reading could not get settles nothing. */
+internal fun sendHeldRating(
+    rating: HeldRating,
+    nowSeconds: Long,
+    lookup: (CardKey) -> CardLookup,
+    update: (HeldRating) -> Int
+): SendOutcome {
+    when (val before = lookup(rating.key)) {
+        CardLookup.Missing -> return SendOutcome.NOT_FOUND
+        is CardLookup.Present -> {
+            if (!awaitsRating(rating, before.schedule, nowSeconds)) {
+                return SendOutcome.NOT_QUEUED
+            }
+        }
+    }
+    val updated = update(rating)
+    if (updated <= 0) {
+        return when (val after = lookup(rating.key)) {
+            CardLookup.Missing -> SendOutcome.NOT_FOUND
+            is CardLookup.Present -> {
+                if (!sameSchedule(rating.schedule, after.schedule)) {
+                    SendOutcome.NOT_QUEUED
+                } else {
+                    error("AnkiDroid did not accept the rating for card ${rating.noteId}/${rating.ord}")
+                }
+            }
+        }
+    }
+    val after = lookup(rating.key)
+    if (after is CardLookup.Present && scheduleUnchanged(rating.schedule, after.schedule)) {
+        error("AnkiDroid did not reschedule card ${rating.noteId}/${rating.ord}")
+    }
+    return SendOutcome.SENT
+}
+
+private fun scheduleUnchanged(served: QueuedCard, current: QueuedCard): Boolean =
+    served.type != null &&
+        served.dueEpochSeconds != null &&
+        current.type != null &&
+        current.dueEpochSeconds != null &&
+        served == current
+
 private fun sameSchedule(served: QueuedCard, current: QueuedCard): Boolean =
     (served.type == null || current.type == null || served.type == current.type) &&
         (served.dueEpochSeconds == null || current.dueEpochSeconds == null ||

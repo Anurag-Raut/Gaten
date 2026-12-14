@@ -248,13 +248,6 @@ internal class ReviewGate {
 internal const val SCHEDULE_LIMIT = 8
 
 /**
- * How many queued cards are searched for a held card before its rating is sent. Deeper than
- * [SCHEDULE_LIMIT], because a rating recovered later can find its card pushed back by others, and
- * not finding it drops the rating.
- */
-internal const val SEND_CHECK_LIMIT = 100
-
-/**
  * The selection of a schedule read: the queue of the deck whose id is the argument, [limit] cards
  * deep. The provider temporarily selects that deck and puts the previous one back; an id it does not
  * know answers with an empty cursor.
