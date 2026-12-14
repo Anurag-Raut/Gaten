@@ -111,6 +111,7 @@ const EMPTY_SETTINGS: AnkiPreferencesResult = {
   css: "",
   cardStyle: "WORD",
   imageMode: "NONE",
+  reviewButtons: "FOUR_BUTTONS",
   validationError: null,
 };
 

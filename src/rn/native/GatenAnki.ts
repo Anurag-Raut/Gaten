@@ -103,6 +103,7 @@ export interface AnkiPreferencesResult {
   css: string;
   cardStyle: AnkiCardStyle;
   imageMode: AnkiImageMode;
+  reviewButtons: AnkiReviewButtons;
   /** Why the stored configuration is refused, when it is: DECK, TAGS, FRONT, BACK, CSS or MAPPING. */
   validationError: AnkiSettingsError | null;
 }
@@ -110,6 +111,8 @@ export interface AnkiPreferencesResult {
 export type AnkiCardStyle = "WORD" | "SENTENCE";
 
 export type AnkiImageMode = "NONE" | "SPOTLIGHT" | "FULL";
+
+export type AnkiReviewButtons = "FOUR_BUTTONS" | "TWO_BUTTONS";
 
 export type AnkiCardImageMode = "none" | "spotlight" | "full" | "uri";
 

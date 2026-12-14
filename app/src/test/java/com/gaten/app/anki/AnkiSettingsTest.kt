@@ -38,6 +38,7 @@ class AnkiSettingsTest {
         assertEquals("Gaten", AnkiSettings().deckName)
         assertEquals(AnkiCardStyle.WORD, AnkiSettings().cardStyle)
         assertEquals(AnkiImageMode.NONE, AnkiSettings().imageMode)
+        assertEquals(AnkiReviewButtons.FOUR_BUTTONS, AnkiSettings().reviewButtons)
         assertNull(AnkiSettings().validationError())
         assertTrue(AnkiSettings().isDefaultTemplates())
         assertFalse(AnkiSettings.DEFAULT_CSS.contains(Regex("(^|[;{\\s])color\\s*:")))
@@ -81,6 +82,14 @@ class AnkiSettingsTest {
         assertEquals(AnkiCardStyle.WORD, parseCardStyle(null))
         assertEquals(AnkiImageMode.SPOTLIGHT, parseImageMode("SPOTLIGHT"))
         assertEquals(AnkiImageMode.NONE, parseImageMode(null))
+    }
+
+    @Test
+    fun reviewButtonsFallBackWhenUnknown() {
+        assertEquals(AnkiReviewButtons.TWO_BUTTONS, parseReviewButtons("TWO_BUTTONS"))
+        assertEquals(AnkiReviewButtons.FOUR_BUTTONS, parseReviewButtons("FOUR_BUTTONS"))
+        assertEquals(AnkiReviewButtons.FOUR_BUTTONS, parseReviewButtons("unknown"))
+        assertEquals(AnkiReviewButtons.FOUR_BUTTONS, parseReviewButtons(null))
     }
 
     @Test

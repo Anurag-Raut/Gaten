@@ -1,5 +1,7 @@
 package com.gaten.app.dict
 
+import com.atilika.kuromoji.ipadic.Tokenizer
+
 data class FuriganaSpan(
     val start: Int,
     val end: Int,
@@ -8,12 +10,74 @@ data class FuriganaSpan(
 
 object SentenceFurigana {
     private const val MAX_WORDS = 256
+    private val tokenizer: Tokenizer by lazy { Tokenizer() }
 
     fun annotate(
         text: String,
         lookup: (String) -> List<DictEntry>
     ): List<FuriganaSpan> {
         if (text.isEmpty()) return emptyList()
+        val tokens = tokenizer.tokenize(text)
+        val spans = ArrayList<FuriganaSpan>()
+        var unknownStart = -1
+        var unknownEnd = -1
+
+        for (token in tokens) {
+            val reading: String? = token.reading
+            if (!reading.isNullOrBlank() && reading != "*") {
+                if (unknownStart >= 0) {
+                    spans.addAll(
+                        annotateWithDictionary(
+                            text.substring(unknownStart, unknownEnd),
+                            lookup,
+                            unknownStart
+                        )
+                    )
+                    unknownStart = -1
+                    unknownEnd = -1
+                }
+                if (hasKanji(token.surface)) {
+                    val aligned = alignWord(token.surface, token.surface, reading, token.position)
+                    if (aligned.isNotEmpty()) {
+                        spans.addAll(aligned)
+                    }
+                }
+            } else if (hasKanji(token.surface)) {
+                if (unknownStart < 0) {
+                    unknownStart = token.position
+                }
+                unknownEnd = token.position + token.surface.length
+            } else if (unknownStart >= 0) {
+                spans.addAll(
+                    annotateWithDictionary(
+                        text.substring(unknownStart, unknownEnd),
+                        lookup,
+                        unknownStart
+                    )
+                )
+                unknownStart = -1
+                unknownEnd = -1
+            }
+        }
+
+        if (unknownStart >= 0) {
+            spans.addAll(
+                annotateWithDictionary(
+                    text.substring(unknownStart, unknownEnd),
+                    lookup,
+                    unknownStart
+                )
+            )
+        }
+
+        return spans
+    }
+
+    private fun annotateWithDictionary(
+        text: String,
+        lookup: (String) -> List<DictEntry>,
+        baseOffset: Int
+    ): List<FuriganaSpan> {
         val words = WordScanner.scan(text, lookup, maxWords = MAX_WORDS)
             .sortedBy { it.start }
         val spans = ArrayList<FuriganaSpan>()
@@ -25,7 +89,7 @@ object SentenceFurigana {
                 continue
             }
             val reading = bestReading(word) ?: continue
-            val aligned = alignWord(word.surface, word.baseForm, reading, word.start)
+            val aligned = alignWord(word.surface, word.baseForm, reading, baseOffset + word.start)
             if (aligned.isNotEmpty()) {
                 spans.addAll(aligned)
                 cursor = word.end
@@ -88,10 +152,23 @@ object SentenceFurigana {
 
     private fun bestReading(word: ScannedWord): String? {
         for (entry in word.entries) {
+            if (isAffixOnly(entry)) continue
+            val kana = entry.kana.firstOrNull { it.isNotBlank() }
+            if (kana != null) return kana
+        }
+        for (entry in word.entries) {
             val kana = entry.kana.firstOrNull { it.isNotBlank() }
             if (kana != null) return kana
         }
         return null
+    }
+
+    private fun isAffixOnly(entry: DictEntry): Boolean {
+        if (entry.pos.isEmpty()) return false
+        return entry.pos.all { pos ->
+            val lower = pos.lowercase()
+            lower.contains("suffix") || lower.contains("prefix") || lower.contains("counter")
+        }
     }
 
     private data class StemBlock(val start: Int, val end: Int, val kanji: Boolean)

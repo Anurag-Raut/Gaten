@@ -19,3 +19,6 @@
     public static *** v(...);
     public static *** i(...);
 }
+
+-keep class com.atilika.kuromoji.** { *; }
+-dontwarn com.atilika.kuromoji.**

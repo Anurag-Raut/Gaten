@@ -54,6 +54,7 @@ import com.gaten.app.anki.RemoveResult
 import com.gaten.app.anki.SentenceScreenshot
 import com.gaten.app.anki.parseCardStyle
 import com.gaten.app.anki.parseImageMode
+import com.gaten.app.anki.parseReviewButtons
 import com.gaten.app.data.BitmapRepository
 import com.gaten.app.dict.DictEntry
 import com.gaten.app.ocr.Box
@@ -913,7 +914,8 @@ class GatenAnkiModule(
             back = settings.getString("back") ?: AnkiSettings.DEFAULT_BACK,
             css = settings.getString("css") ?: AnkiSettings.DEFAULT_CSS,
             cardStyle = settings.optionalString("cardStyle")?.let(::parseCardStyle) ?: stored.cardStyle,
-            imageMode = settings.optionalString("imageMode")?.let(::parseImageMode) ?: stored.imageMode
+            imageMode = settings.optionalString("imageMode")?.let(::parseImageMode) ?: stored.imageMode,
+            reviewButtons = settings.optionalString("reviewButtons")?.let(::parseReviewButtons) ?: stored.reviewButtons
         )
         AnkiPreferences.save(reactApplicationContext, saved)
         promise.resolve(saved.validationError()?.name)
@@ -930,6 +932,7 @@ class GatenAnkiModule(
         putString("css", css)
         putString("cardStyle", cardStyle.name)
         putString("imageMode", imageMode.name)
+        putString("reviewButtons", reviewButtons.name)
         putString("validationError", validationError()?.name)
     }
 

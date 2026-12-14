@@ -185,6 +185,7 @@ export function draftsEqual(
     css: string;
     cardStyle?: string;
     imageMode?: string;
+    reviewButtons?: string;
   },
   right: {
     deckName: string;
@@ -197,6 +198,7 @@ export function draftsEqual(
     css: string;
     cardStyle?: string;
     imageMode?: string;
+    reviewButtons?: string;
   }
 ): boolean {
   return (
@@ -208,6 +210,7 @@ export function draftsEqual(
     left.css === right.css &&
     left.cardStyle === right.cardStyle &&
     left.imageMode === right.imageMode &&
+    left.reviewButtons === right.reviewButtons &&
     left.modelFields.length === right.modelFields.length &&
     left.fieldSources.length === right.fieldSources.length &&
     left.modelFields.every((name, index) => name === right.modelFields[index]) &&

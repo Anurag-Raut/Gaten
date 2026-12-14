@@ -33,6 +33,7 @@ import type {
   AnkiDeckResult,
   AnkiImageMode,
   AnkiPreferencesResult,
+  AnkiReviewButtons,
   AnkiSettingsError,
   AnkiStatus,
 } from "../../native/GatenAnki";
@@ -99,8 +100,22 @@ const IMAGE_MODE_OPTIONS: {value: AnkiImageMode; title: string; summary: string}
   },
 ];
 
+const REVIEW_BUTTONS_OPTIONS: {value: AnkiReviewButtons; title: string; summary: string}[] = [
+  {
+    value: "FOUR_BUTTONS",
+    title: "Standard (4 buttons)",
+    summary: "Again, Hard, Good, and Easy",
+  },
+  {
+    value: "TWO_BUTTONS",
+    title: "Simple (2 buttons)",
+    summary: "Again and Good only",
+  },
+];
+
 const HELP_PARAGRAPHS = [
   "Without Anki access, Add to Anki is unavailable. Grant access here to add cards.",
+  "Review buttons chooses whether Anki reviews show all four ratings (Again, Hard, Good, Easy) or only Again and Good.",
   "Choose a deck or enter a new name. New decks are created on export.",
   "Separate tags with spaces. Leave blank for none.",
   "Default card style chooses whether new cards show the word or captured sentence on the front. Sentence cards fall back to the word when no sentence is present.",
@@ -278,6 +293,7 @@ export function AnkiSettingsScreen({
             return;
           }
           savedRef.current = draft;
+          reviewStore.setReviewButtons(draft.reviewButtons);
         }
         if (studyDecksDirty) {
           await GatenAnki.saveStudyDeckIds(studyDeckIds);
@@ -486,6 +502,21 @@ export function AnkiSettingsScreen({
             )}
           </View>
         </SettingsGroup>
+
+        <View accessibilityRole="radiogroup" accessibilityLabel="Review buttons">
+          <SettingsGroup title="Review buttons" style={{marginTop: spacing.l}}>
+            {REVIEW_BUTTONS_OPTIONS.map((option) => (
+              <RadioOptionRow
+                key={option.value}
+                title={option.title}
+                summary={option.summary}
+                selected={draft.reviewButtons === option.value}
+                disabled={saving}
+                onPress={() => setDraft({...draft, reviewButtons: option.value})}
+              />
+            ))}
+          </SettingsGroup>
+        </View>
 
         <SettingsGroup title="Export" style={{marginTop: spacing.l}}>
           <View style={{paddingVertical: spacing.m}}>

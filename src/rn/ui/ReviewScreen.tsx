@@ -1087,6 +1087,7 @@ function AnkiSession({
           <RatingBar
             labels={session.buttonLabels}
             enabled={!busy}
+            mode={session.reviewButtons}
             onGrade={(ease) => {
               // The rating that goes back is also what the card flashes with: "Again" is
               // the one answer that means the card was not known.
