@@ -44,7 +44,9 @@ class LiveCaptionService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            mainHandler.post { handleProjectionStopped() }
+            // Registered on [mainHandler], so [generation] here is the session this projection served.
+            val token = generation
+            mainHandler.post { handleProjectionStopped(token) }
         }
     }
 
@@ -164,10 +166,8 @@ class LiveCaptionService : Service() {
                 if (token == generation && recognizer === engine && !paused) CaptionBus.setInterim(text)
             },
             onFinal = { text ->
-                if (token == generation && recognizer === engine) {
-                    // The utterance in flight when the session paused still lands, once, in the history.
-                    if (paused) CaptionBus.completePausedFinal(text) else CaptionBus.appendFinal(text)
-                }
+                // The utterance in flight when the session paused still lands, once, in the history.
+                if (token == generation && recognizer === engine) CaptionBus.acceptFinal(text)
             },
             onError = { message ->
                 mainHandler.post {
@@ -211,8 +211,8 @@ class LiveCaptionService : Service() {
         refreshNotification()
     }
 
-    private fun handleProjectionStopped() {
-        if (projection == null) return
+    private fun handleProjectionStopped(token: Int) {
+        if (token != generation || projection == null) return
         // Our own stops unregister this callback first, so reaching it means Android (or the
         // sharing indicator) ended the capture: say so instead of quietly switching captions off.
         shutdown(CaptionSessionState.ERROR, CaptionFailure.PROJECTION_STOPPED_MESSAGE)

@@ -51,25 +51,39 @@ object CaptionBus {
     private val now: () -> Long = System::currentTimeMillis
 
     fun update(transform: (CaptionUiState) -> CaptionUiState) {
-        _state.update(transform)
+        synchronized(lock) { _state.update(transform) }
     }
 
     fun appendFinal(text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) {
-            _state.update { it.copy(interimText = "") }
-            return
+        synchronized(lock) {
+            if (trimmed.isEmpty()) {
+                _state.update { it.copy(interimText = "") }
+                return
+            }
+            val line = CaptionLine(nextId++, trimmed, now())
+            _state.update { current ->
+                current.copy(lines = (current.lines + line).takeLast(MAX_LINES), interimText = "")
+            }
         }
-        val line = synchronized(lock) {
-            CaptionLine(nextId++, trimmed, now())
-        }
-        _state.update { current ->
-            current.copy(lines = (current.lines + line).takeLast(MAX_LINES), interimText = "")
+    }
+
+    /**
+     * A recognizer's final, routed by the session state under [lock]: paused sessions take only the
+     * one final for the utterance in flight at the pause ([completePausedFinal]); live ones append it.
+     * Deciding here, not on the service's own paused flag, keeps a final racing a pause from landing twice.
+     */
+    fun acceptFinal(text: String) {
+        synchronized(lock) {
+            if (_state.value.sessionState == CaptionSessionState.PAUSED) completePausedFinal(text) else appendFinal(text)
         }
     }
 
     fun setInterim(text: String) {
-        _state.update { it.copy(interimText = text) }
+        synchronized(lock) {
+            if (_state.value.sessionState == CaptionSessionState.PAUSED) return
+            _state.update { it.copy(interimText = text) }
+        }
     }
 
     /**
@@ -122,7 +136,7 @@ object CaptionBus {
         synchronized(lock) {
             promotedLineId = null
             awaitingPausedFinal = false
+            _state.value = CaptionUiState()
         }
-        _state.value = CaptionUiState()
     }
 }

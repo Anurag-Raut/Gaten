@@ -187,4 +187,37 @@ class CaptionStateTest {
 
         assertEquals(listOf("途中"), CaptionBus.state.value.lines.map { it.text })
     }
+
+    @Test
+    fun acceptFinalAppendsWhileListening() {
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+        CaptionBus.setInterim("今日は")
+
+        CaptionBus.acceptFinal("今日はいい天気")
+
+        assertEquals(listOf("今日はいい天気"), CaptionBus.state.value.lines.map { it.text })
+        assertEquals("", CaptionBus.state.value.interimText)
+    }
+
+    @Test
+    fun acceptFinalReplacesThePromotedLineOnceWhilePaused() {
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+        CaptionBus.setInterim("今日はいい天")
+        CaptionBus.pauseCaptions()
+
+        CaptionBus.acceptFinal("今日はいい天気ですね")
+        CaptionBus.acceptFinal("次の文")
+
+        assertEquals(listOf("今日はいい天気ですね"), CaptionBus.state.value.lines.map { it.text })
+    }
+
+    @Test
+    fun interimIsIgnoredWhilePaused() {
+        CaptionBus.update { it.copy(sessionState = CaptionSessionState.LISTENING) }
+        CaptionBus.pauseCaptions()
+
+        CaptionBus.setInterim("聞こえない")
+
+        assertEquals("", CaptionBus.state.value.interimText)
+    }
 }

@@ -274,8 +274,9 @@ class GeminiLiveRecognizer(
                 if (setupComplete) {
                     runCatching { webSocket?.send(GeminiLiveProtocol.buildAudioStreamEndMessage()) }
                 }
-                // The utterance in flight ends here: hand over what was heard instead of discarding it.
-                transcript.flushPending { text -> deliver { onFinal(text) } }
+                // The utterance in flight ends here: hand over what was heard instead of discarding it,
+                // unless the session already resumed (the promoted line then stands on its own).
+                if (paused) transcript.flushPending { text -> deliver { onFinal(text) } }
                 closeSocketLocked(resetSession = false)
             }
         }

@@ -113,10 +113,13 @@ internal class CaptionLookupController(
             if (lineText.isBlank() || isShowing || GatenAccessibilityService.isLookupActive()) return@runOnMain
             val shouldPauseCaptions = CaptionBus.state.value.sessionState != CaptionSessionState.PAUSED
             pausedCaptions = shouldPauseCaptions
+            // [lineText] and [charOffset] are values: the scan never reads the caption box, which the
+            // pause rewrites (the interim line becomes a history line). Pause before launching, since
+            // the launch can run to completion (and resume on an abort) before returning here.
+            if (shouldPauseCaptions) {
+                LiveCaptionService.pause(service)
+            }
             mediaHold.acquire(CaptionMediaHold.Owner.LOOKUP)
-            // The scan owns its own copy of the tapped line ([lineText] and [charOffset] are values),
-            // and starts before the pause is sent: pausing rewrites the caption box (the interim line
-            // becomes a history line), and the lookup must never depend on what the box shows after.
             lookupJob = scope.launch {
                 val wordsDeferred = async(Dispatchers.IO) {
                     scanLineWords(lineText, charOffset)
@@ -129,9 +132,6 @@ internal class CaptionLookupController(
                     return@launch
                 }
                 showLookupWindow(lineText, words, touched)
-            }
-            if (shouldPauseCaptions) {
-                LiveCaptionService.pause(service)
             }
         }
     }

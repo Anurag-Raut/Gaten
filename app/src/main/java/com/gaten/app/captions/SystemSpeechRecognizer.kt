@@ -191,6 +191,7 @@ class SystemSpeechRecognizer(
             current.startListening(intent)
         } catch (t: Throwable) {
             Log.e(TAG, "startListening failed", t)
+            lastErrorCode = null
             scheduleRestart(ERROR_BACKOFF_MS, countFailure = true)
         }
     }
@@ -266,11 +267,13 @@ class SystemSpeechRecognizer(
             if (!isCurrent()) return
             consecutiveFailures = 0
             producedResult = true
+            lastErrorCode = null
             val text = firstResult(results)
             // Delivered even when paused: the service keeps the final for the utterance that was in
             // flight when the pause began, and drops anything else.
             if (text != null) onFinal(text)
-            scheduleRestart(RESULT_RESTART_MS, countFailure = false)
+            // A paused recognizer stays idle; resume() starts the next listen.
+            if (!paused) scheduleRestart(RESULT_RESTART_MS, countFailure = false)
         }
 
         override fun onError(error: Int) {
@@ -282,6 +285,7 @@ class SystemSpeechRecognizer(
                 forceDefault = true
                 OnDeviceRecognizerState.unusable = true
                 consecutiveFailures = 0
+                lastErrorCode = null
                 recognizer?.let { current -> runCatching { current.destroy() } }
                 recognizer = null
                 scheduleRestart(0L, countFailure = false)
