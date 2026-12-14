@@ -32,6 +32,7 @@ import {
 
 type PromptConfig = {
   message: string;
+  detail?: string;
   action: {label: string; accessibilityHint: string};
   icon: IconName;
   tone: "primary" | "error";
@@ -41,6 +42,13 @@ const PROMPT_CONFIG: Record<UpdateBridge.UpdatePrompt, PromptConfig> = {
   available: {
     message: "Update available",
     action: {label: "Update", accessibilityHint: "Opens Google Play to update the app"},
+    icon: "download",
+    tone: "primary",
+  },
+  play_handoff: {
+    message: "Update via Google Play",
+    detail: "If you started the update, Google Play will continue it in the background. You can close Gaten.",
+    action: {label: "View progress", accessibilityHint: "Opens Gaten in Google Play to check the update"},
     icon: "download",
     tone: "primary",
   },
@@ -113,14 +121,14 @@ export function UpdateBanner({visible}: {visible: boolean}) {
     actionLatch.current = true;
     UpdateBridge.accept()
       .then((opened) => {
-        if (!opened) {
+        if (!opened || prompt === "play_handoff") {
           actionLatch.current = false;
         }
       })
       .catch(() => {
         actionLatch.current = false;
       });
-  }, []);
+  }, [prompt]);
 
   const handleDismiss = useCallback(() => {
     if (actionLatch.current) {
@@ -159,6 +167,7 @@ export function UpdateBanner({visible}: {visible: boolean}) {
           accessibilityLiveRegion="polite"
           style={[
             styles.bar,
+            config.detail != null && styles.detailBar,
             {
               backgroundColor: colors.bottom,
               borderColor: colors.outlineVariant,
@@ -185,14 +194,17 @@ export function UpdateBanner({visible}: {visible: boolean}) {
               color={config.tone === "error" ? colors.error : colors.primary}
             />
           </View>
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            style={[typeScale.titleSmall, styles.message, {color: colors.onSurface}]}
-          >
-            {config.message}
-          </Text>
-          <View style={styles.actions}>
+          <View style={styles.message}>
+            <Text style={[typeScale.titleSmall, {color: colors.onSurface}]}>
+              {config.message}
+            </Text>
+            {config.detail && (
+              <Text style={[typeScale.bodyMedium, {color: colors.onSurfaceVariant}]}>
+                {config.detail}
+              </Text>
+            )}
+          </View>
+          <View style={[styles.actions, config.detail != null && styles.detailActions]}>
             <Button
               label={config.action.label}
               accessibilityHint={config.action.accessibilityHint}
@@ -235,6 +247,15 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 14,
     shadowOffset: {width: 0, height: 0},
+  },
+  detailBar: {
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    paddingTop: spacing.m,
+  },
+  detailActions: {
+    width: "100%",
+    justifyContent: "flex-end",
   },
   leadingSlot: {
     width: 32,

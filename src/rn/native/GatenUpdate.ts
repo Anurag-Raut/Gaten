@@ -1,6 +1,6 @@
 import {DeviceEventEmitter, NativeModules, type EmitterSubscription} from "react-native";
 
-export type UpdatePrompt = "available" | "open_failed";
+export type UpdatePrompt = "available" | "open_failed" | "play_handoff";
 
 interface GatenUpdateNative {
   getPrompt(): Promise<UpdatePrompt | null>;
