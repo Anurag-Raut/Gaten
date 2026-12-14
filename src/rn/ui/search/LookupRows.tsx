@@ -37,6 +37,7 @@ export interface LookupRowAction {
  * buttons in it keep their own targets.
  */
 export function LookupWordRow({
+  flush = false,
   hit,
   last,
   onPress,
@@ -45,6 +46,7 @@ export function LookupWordRow({
   onLongPress,
 }: {
   hit: SearchResult;
+  flush?: boolean;
   last: boolean;
   onPress: () => void;
   trailing?: ReactNode;
@@ -95,6 +97,7 @@ export function LookupWordRow({
       }
       style={[
         styles.row,
+        flush && styles.flush,
         stacked && styles.rowStacked,
         trailing != null && styles.rowWithTrailing,
       ]}
@@ -186,6 +189,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.m,
     paddingVertical: spacing.xs,
   },
+  flush: {paddingHorizontal: 0},
   rowStacked: {flexDirection: "column", alignItems: "stretch", gap: spacing.xs},
   rowWithTrailing: {flex: 1, minWidth: 0, paddingRight: spacing.s},
   word: {flex: 1, minWidth: 0},

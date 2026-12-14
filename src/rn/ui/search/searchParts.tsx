@@ -300,10 +300,10 @@ function RecentLookupList({
   const latest = entries.slice(0, RECENT_SHOWN);
   const older = entries.slice(RECENT_SHOWN);
   const row = (hit: SearchResult, last: boolean) => (
-    <LookupWordRow key={hit.id} hit={hit} last={last} onPress={() => onOpen(hit)} />
+    <LookupWordRow flush key={hit.id} hit={hit} last={last} onPress={() => onOpen(hit)} />
   );
   return (
-    <View style={styles.prompt}>
+    <View style={styles.recentList}>
       {latest.map((hit, index) => row(hit, index === latest.length - 1 && !expanded))}
       {older.length > 0 ? (
         <>
@@ -564,13 +564,13 @@ export const SEARCH_LIST_CONTENT = {
 
 const styles = StyleSheet.create({
   prompt: {padding: spacing.l},
+  recentList: {paddingVertical: spacing.l},
   // Starts on the rows' own text edge, with a full-height target.
   showMore: {
     alignSelf: "flex-start",
     minHeight: 48,
     minWidth: 48,
     justifyContent: "center",
-    paddingHorizontal: spacing.m,
   },
   art: {alignItems: "center", paddingTop: spacing.xl},
   artCaption: {marginTop: spacing.m, maxWidth: ART_MAX_WIDTH, textAlign: "center"},
