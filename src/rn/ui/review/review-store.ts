@@ -1188,15 +1188,14 @@ class ReviewStore {
     this.setBusy(true);
     this.collapseDetails();
     try {
-      // The session is over, so its ratings go now, and the counts are read after they have.
       let unsent: unknown = null;
       try {
-        await this.sendHeld();
+        await this.sendHeld(false);
       } catch (error) {
         unsent = error;
       }
       this.forgetUndo();
-      await loadAnkiDecks();
+      await loadAnkiDecks(true);
       const {failure, decks, studyDecks, configuredDeckName} = getAnkiDecks();
       if (failure === "NOT_INSTALLED" || failure === "PERMISSION" || failure === "NOT_SET_UP") {
         // Stated where the reader tapped: an empty deck list would read as "nothing to study", and
@@ -2581,7 +2580,7 @@ class ReviewStore {
             );
             this.set({ canUndo: this.held.length > 0 });
           }
-          void loadAnkiDecks();
+          if (this.held.length === 0) void loadAnkiDecks(true);
         }
         this.nextCard();
       } catch (error) {
@@ -2666,8 +2665,7 @@ class ReviewStore {
     if (this.state.canUndo) this.set({ canUndo: false });
   }
 
-  /** Sends every held rating. Rejects as the bridge does, the unsent ones staying held. */
-  private async sendHeld(): Promise<void> {
+  private async sendHeld(refreshDecks = true): Promise<void> {
     this.cancelIdleFlush();
     try {
       const { flushedThrough } = await Anki.flush();
@@ -2676,9 +2674,7 @@ class ReviewStore {
       this.trimHeld(heldInfoOf(error).flushedThrough);
       throw error;
     }
-    // The cards are off their decks now, so the counts Home's card and the picker share are read
-    // again.
-    void loadAnkiDecks();
+    if (refreshDecks) void loadAnkiDecks(true);
   }
 
   private cancelIdleFlush() {
@@ -2797,7 +2793,7 @@ class ReviewStore {
       try {
         if (sendFirst) await this.sendHeld();
         const queue = await Anki.nextCard(deck.id);
-        if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
+        if (this.trimHeld(queue.flushedThrough) && this.held.length === 0) void loadAnkiDecks(true);
         if (queue.kind === "empty") {
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {

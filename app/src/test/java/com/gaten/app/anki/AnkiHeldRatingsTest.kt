@@ -449,7 +449,7 @@ class AnkiHeldRatingsTest {
     fun aCardServedEarlyStillAwaitsItsRating() {
         val early = learningIn(600)
 
-        assertTrue(awaitsRating(rating(early), listOf(CardKey(5, 0)), now) { early })
+        assertTrue(awaitsRating(rating(early), early, now))
     }
 
     @Test
@@ -469,17 +469,8 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
-    fun aCardFarDownTheQueueStillAwaitsItsRating() {
-        val queued = (100L until 160L).map { CardKey(it, 0) } + CardKey(5, 0)
-
-        assertTrue(awaitsRating(rating(), queued.take(SEND_CHECK_LIMIT), now) { newCard })
-        assertTrue(queued.size > SCHEDULE_LIMIT)
-    }
-
-    @Test
-    fun theSendCheckReadsTheScheduleDeeperThanTheNextCard() {
+    fun scheduleSelectionUsesRequestedLimit() {
         assertEquals("limit=8, deckID=?", scheduleSelection(SCHEDULE_LIMIT))
-        assertEquals("limit=100, deckID=?", scheduleSelection(SEND_CHECK_LIMIT))
     }
 
     @Test
@@ -603,40 +594,158 @@ class AnkiHeldRatingsTest {
         HeldRatings(MemoryStorage()).rate(5, schedule = schedule)!!
 
     @Test
-    fun aCardStillAmongTheDueRowsAwaitsItsRatingEvenWhenNotFirst() {
-        val queued = listOf(CardKey(1, 0), CardKey(2, 0), CardKey(5, 0))
+    fun aCardWithMatchingScheduleAwaitsItsRatingWithoutBeingInTopHundred() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(5, schedule = newCard)
+        val rescheduled = QueuedCard(type = 1, dueEpochSeconds = now + 600)
+        var updated = 0
 
-        assertTrue(awaitsRating(rating(), queued, now) { newCard })
-    }
+        flushHeld(held) {
+            sendHeldRating(
+                rating = it,
+                nowSeconds = now,
+                lookup = {
+                    if (updated == 0) CardLookup.Present(newCard) else CardLookup.Present(rescheduled)
+                },
+                update = {
+                    updated += 1
+                    1
+                }
+            )
+        }
 
-    @Test
-    fun aCardThatLeftTheQueueDoesNotAwaitItsRating() {
-        assertFalse(awaitsRating(rating(), listOf(CardKey(1, 0), CardKey(5, 1)), now) { newCard })
-        assertFalse(awaitsRating(rating(), emptyList(), now) { newCard })
+        assertEquals(1, updated)
+        assertTrue(held.isEmpty)
+        assertTrue(HeldRatings(storage).isEmpty)
     }
 
     @Test
     fun aQueuedCardThatIsNotDueDoesNotAwaitItsRating() {
         val later = QueuedCard(type = 1, dueEpochSeconds = now + 1500)
 
-        assertFalse(awaitsRating(rating(later), listOf(CardKey(5, 0)), now) { later })
+        assertFalse(awaitsRating(rating(later), later, now))
     }
 
     @Test
     fun aCardRescheduledSinceItWasServedIsNotRatedAgain() {
         val served = QueuedCard(type = 1, dueEpochSeconds = now - 100)
-        // Answered Again elsewhere, or by a send whose reply was lost: due once more, but moved.
         val moved = QueuedCard(type = 1, dueEpochSeconds = now + 30)
 
-        assertFalse(awaitsRating(rating(served), listOf(CardKey(5, 0)), now) { moved })
-        assertFalse(awaitsRating(rating(newCard), listOf(CardKey(5, 0)), now) { served })
+        assertFalse(awaitsRating(rating(served), moved, now))
+        assertFalse(awaitsRating(rating(newCard), served, now))
     }
 
     @Test
-    fun aCardWhoseScheduleCannotBeReadIsJudgedByTheQueueAlone() {
+    fun aCardWhoseScheduleCannotBeReadAwaitsItsRating() {
         val unreadable = QueuedCard(type = null, dueEpochSeconds = null)
 
-        assertTrue(awaitsRating(rating(unreadable), listOf(CardKey(5, 0)), now) { newCard })
-        assertTrue(awaitsRating(rating(newCard), listOf(CardKey(5, 0)), now) { unreadable })
+        assertTrue(awaitsRating(rating(unreadable), newCard, now))
+        assertTrue(awaitsRating(rating(newCard), unreadable, now))
+    }
+
+    @Test
+    fun aRatingStaysHeldWhenUpdateReturnsPositiveButScheduleDoesNotChange() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1, schedule = newCard)
+        held.rate(2, schedule = reviewCard)
+
+        assertThrows(IllegalStateException::class.java) {
+            flushHeld(held) { rating ->
+                sendHeldRating(
+                    rating = rating,
+                    nowSeconds = now,
+                    lookup = { CardLookup.Present(rating.schedule) },
+                    update = { 1 }
+                )
+            }
+        }
+
+        assertEquals(listOf(1L, 2L), held.entries.map { it.noteId })
+        assertEquals(listOf(1L, 2L), HeldRatings(storage).entries.map { it.noteId })
+    }
+
+    @Test
+    fun aRatingStaysHeldWhenUpdateReturnsZeroAndCardStillMatches() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1, schedule = newCard)
+        held.rate(2, schedule = reviewCard)
+
+        assertThrows(IllegalStateException::class.java) {
+            flushHeld(held) { rating ->
+                sendHeldRating(
+                    rating = rating,
+                    nowSeconds = now,
+                    lookup = { CardLookup.Present(rating.schedule) },
+                    update = { 0 }
+                )
+            }
+        }
+
+        assertEquals(listOf(1L, 2L), held.entries.map { it.noteId })
+        assertEquals(listOf(1L, 2L), HeldRatings(storage).entries.map { it.noteId })
+    }
+
+    @Test
+    fun aRatingIsDroppedWhenCardIsMissingOrRescheduledExternally() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        held.rate(1, schedule = newCard)
+        held.rate(2, schedule = QueuedCard(type = 1, dueEpochSeconds = now - 100))
+        held.rate(3, schedule = reviewCard)
+        val outcomes = mutableListOf<SendOutcome>()
+        var updateCalls = 0
+
+        flushHeld(held) {
+            val outcome = sendHeldRating(
+                rating = it,
+                nowSeconds = now,
+                lookup = { key ->
+                    when (key.noteId) {
+                        1L -> CardLookup.Missing
+                        2L -> CardLookup.Present(QueuedCard(type = 1, dueEpochSeconds = now + 30))
+                        else -> if (updateCalls == 0) CardLookup.Present(reviewCard) else CardLookup.Missing
+                    }
+                },
+                update = {
+                    updateCalls += 1
+                    0
+                }
+            )
+            outcomes += outcome
+            outcome
+        }
+
+        assertEquals(listOf(SendOutcome.NOT_FOUND, SendOutcome.NOT_QUEUED, SendOutcome.NOT_FOUND), outcomes)
+        assertEquals(1, updateCalls)
+        assertTrue(held.isEmpty)
+        assertTrue(HeldRatings(storage).isEmpty)
+    }
+
+    @Test
+    fun anUnreadableProviderTreatsPositiveUpdateAsSent() {
+        val storage = MemoryStorage()
+        val held = HeldRatings(storage)
+        val unreadable = QueuedCard(type = null, dueEpochSeconds = null)
+        held.rate(1, schedule = newCard)
+        held.rate(2, schedule = unreadable)
+        val outcomes = mutableListOf<SendOutcome>()
+
+        flushHeld(held) {
+            val outcome = sendHeldRating(
+                rating = it,
+                nowSeconds = now,
+                lookup = { CardLookup.Present(unreadable) },
+                update = { 1 }
+            )
+            outcomes += outcome
+            outcome
+        }
+
+        assertEquals(listOf(SendOutcome.SENT, SendOutcome.SENT), outcomes)
+        assertTrue(held.isEmpty)
+        assertTrue(HeldRatings(storage).isEmpty)
     }
 }

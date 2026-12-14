@@ -66,8 +66,8 @@ let state: AnkiDecksState = {
 
 const listeners = new Set<() => void>();
 
-/** The read in flight, so a card and the picker opening together spend one run of calls. */
 let inFlight: Promise<void> | null = null;
+let decksGeneration = 0;
 let todayInFlight: Promise<void> | null = null;
 let todayGeneration = 0;
 
@@ -102,9 +102,9 @@ export function getAnkiDecks(): AnkiDecksState {
   return state;
 }
 
-/** Reads one distinct-card study-day count without delaying or failing the independent deck read. */
-function loadToday(): void {
-  if (todayInFlight != null) return;
+function loadToday(force = false): void {
+  if (!force && todayInFlight != null) return;
+  todayGeneration += 1;
   const generation = todayGeneration;
   set({todayRefreshing: true});
   const tracked = (async () => {
@@ -129,16 +129,12 @@ function loadToday(): void {
   todayInFlight = tracked;
 }
 
-/**
- * Reads AnkiDroid's status, its deck list, the study selection and the export deck together. A caller
- * that arrives while a read is in flight joins that read instead of asking the provider the same
- * questions twice, which is what makes a grade able to refresh the counts under a card the reader is
- * about to come back to.
- */
-export function loadAnkiDecks(): Promise<void> {
-  if (inFlight) {
+export function loadAnkiDecks(force = false): Promise<void> {
+  if (!force && inFlight) {
     return inFlight;
   }
+  decksGeneration += 1;
+  const generation = decksGeneration;
   set({
     status: state.decks == null ? "loading" : state.status,
     refreshing: true,
@@ -146,17 +142,17 @@ export function loadAnkiDecks(): Promise<void> {
   const tracked = (async () => {
     try {
       const status = await Anki.status();
+      if (generation !== decksGeneration) return;
       if (status !== "ready") {
         throw {code: status === "notInstalled" ? "ANKI_NOT_INSTALLED" : "ANKI_PERMISSION"};
       }
-      loadToday();
+      loadToday(force);
       const [decks, configuredDeckName, includedIds] = await Promise.all([
         Anki.decks(),
-        // A reader who has not chosen an export deck yet is not a failure: the picker's own default
-        // stands in for the choice, so nothing here reads as broken for them.
         Anki.getConfiguredDeckName().catch(() => ""),
         Anki.getStudyDeckIds(),
       ]);
+      if (generation !== decksGeneration) return;
       set({
         status: "ready",
         failure: null,
@@ -166,6 +162,7 @@ export function loadAnkiDecks(): Promise<void> {
         refreshing: false,
       });
     } catch (error) {
+      if (generation !== decksGeneration) return;
       const failure = failureOf(error);
       const gone = failure === "NOT_INSTALLED" || failure === "PERMISSION";
       if (gone) {
