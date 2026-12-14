@@ -529,6 +529,7 @@ class GatenAccessibilityService : AccessibilityService() {
 
     /** Invalidates capture callbacks and closes without resuming playback or retaining the frame. */
     private fun cancelLookup() {
+        val screenLookupActive = captureToken.busy || overlay.isShowing
         captureToken.abort()
         cancelAccessibilityPass()
         lookupFromBubble = false
@@ -542,8 +543,11 @@ class GatenAccessibilityService : AccessibilityService() {
             // even when its window has just disappeared.
             mediaPauser.discard()
         }
-        BitmapRepository.clear()
-        captionController?.restoreAfterCapture()
+        // A caption lookup owns its frame and overlay visibility independently.
+        if (screenLookupActive) {
+            BitmapRepository.clear()
+            captionController?.restoreAfterCapture()
+        }
     }
 
     override fun onInterrupt() {}

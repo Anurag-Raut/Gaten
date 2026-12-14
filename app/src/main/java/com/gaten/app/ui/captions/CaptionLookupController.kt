@@ -381,7 +381,9 @@ internal class CaptionLookupController(
         if (resume) {
             resumeAfterLookup()
         } else {
-            mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
+            // On focus loss, resuming a lookup-paused session must not restart background audio.
+            if (pausedCaptions && resumeCaptions) mediaHold.drop()
+            else mediaHold.release(CaptionMediaHold.Owner.LOOKUP, resume = false)
             resumeCaptionsIfPausedByLookup(resumeCaptions)
         }
     }
