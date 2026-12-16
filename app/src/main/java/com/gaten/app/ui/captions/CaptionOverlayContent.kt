@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -75,6 +76,7 @@ import com.gaten.app.captions.CaptionStyleConfig
 import com.gaten.app.captions.CaptionUiState
 import com.gaten.app.ui.theme.Typography
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal const val CaptionLineHeightFactor = 1.38f
 internal const val CaptionVerticalPaddingDp = 8
@@ -209,25 +211,29 @@ private fun CaptionLines(
     val finals = remember(uiState.lines) { uiState.lines.filter { it.text.isNotBlank() } }
     val interim = remember(uiState.interimText) { uiState.interimText.trim() }
     val hasContent = finals.isNotEmpty() || interim.isNotEmpty()
-    val defaultLineHeightPx = with(density) { captionLineHeightSp(style.fontSizeSp).sp.toPx() }
-    var measuredLineHeightPx by remember(style.fontSizeSp) { mutableStateOf<Float?>(null) }
-    val lineHeightPx = measuredLineHeightPx ?: defaultLineHeightPx
+    val lineHeightPx = with(density) { captionLineHeightSp(style.fontSizeSp).sp.toPx() }
     val currentOnTextBounds by rememberUpdatedState(onTextBounds)
 
     var viewportWidthPx by remember { mutableIntStateOf(0) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     val finalLineCounts = remember { mutableStateMapOf<Long, Int>() }
+    val finalLayouts = remember { mutableStateMapOf<Long, TextLayoutResult>() }
+    val finalBounds = remember { mutableStateMapOf<Long, CaptionItemBounds>() }
+    var activeBounds by remember { mutableStateOf<CaptionItemBounds?>(null) }
     var interimLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // A resize recomposes before Android measures the text at its new width.
-    val interimLineCount = interimLayout?.takeIf {
+    val validInterimLayout = interimLayout?.takeIf {
         it.layoutInput.constraints.maxWidth == viewportWidthPx &&
             it.layoutInput.style.fontSize == style.fontSizeSp.sp
-    }?.lineCount ?: 0
+    }
+    val interimLineCount = validInterimLayout?.lineCount ?: 0
     val tracker = remember { CaptionLayoutTracker() }
 
     LaunchedEffect(finals) {
         val activeIds = finals.mapTo(HashSet()) { it.id }
         finalLineCounts.keys.retainAll(activeIds)
+        finalLayouts.keys.retainAll(activeIds)
+        finalBounds.keys.retainAll(activeIds)
     }
     LaunchedEffect(interim.isEmpty()) {
         if (interim.isEmpty()) interimLayout = null
@@ -243,22 +249,55 @@ private fun CaptionLines(
         lineHeightPx = lineHeightPx,
         fontSizeSp = style.fontSizeSp
     )
-    val targetScrollPx = computeWholeLineScrollPx(
-        targetTopLine = snapshot.targetTopLine,
-        lineHeightPx = lineHeightPx,
-        maxScrollPx = scrollState.maxValue
-    )
 
-    LaunchedEffect(autoPin, targetScrollPx, scrollState.maxValue) {
-        if (autoPin) {
-            scrollState.scrollTo(targetScrollPx)
+    val lineTops = buildList {
+        finals.forEach { line ->
+            val bounds = finalBounds[line.id] ?: return@forEach
+            val layout = finalLayouts[line.id] ?: return@forEach
+            for (i in 0 until layout.lineCount) {
+                add(bounds.topPx + layout.getLineTop(i))
+            }
+        }
+        val boxBounds = activeBounds
+        if (boxBounds != null && interim.isNotEmpty() && validInterimLayout != null) {
+            for (i in 0 until validInterimLayout.lineCount) {
+                add(boxBounds.topPx + validInterimLayout.getLineTop(i))
+            }
+        }
+    }
+    val activeItemVisible = interim.isNotEmpty() || snapshot.reservedActiveLines > 0
+    val contentBottomPx = if (activeItemVisible) {
+        activeBounds?.let { it.topPx + it.heightPx } ?: 0f
+    } else {
+        val lastLine = finals.lastOrNull()
+        val bounds = lastLine?.let { finalBounds[it.id] }
+        bounds?.let { it.topPx + it.heightPx } ?: 0f
+    }
+    // Until every item on screen has been laid out at least once, the positions above are
+    // incomplete: hold the current scroll instead of jumping to the top for a frame.
+    val layoutComplete = finals.all { finalBounds[it.id] != null && finalLayouts[it.id] != null } &&
+        (!activeItemVisible || activeBounds != null) &&
+        (interim.isEmpty() || validInterimLayout != null)
+    val pinnedScroll = computeLinePinnedScroll(
+        lineTops = lineTops,
+        contentBottomPx = contentBottomPx,
+        viewportHeightPx = viewportHeightPx
+    )
+    val targetScrollPx = pinnedScroll.scrollPx.roundToInt()
+
+    LaunchedEffect(activeItemVisible) {
+        // The active box leaves the layout; its last bounds must not be reused when it returns.
+        if (!activeItemVisible) activeBounds = null
+    }
+
+    LaunchedEffect(autoPin, layoutComplete, targetScrollPx, scrollState.maxValue) {
+        if (autoPin && layoutComplete) {
+            scrollState.scrollTo(targetScrollPx.coerceIn(0, scrollState.maxValue))
         }
     }
 
     val reservedActiveHeightDp = with(density) { (snapshot.reservedActiveLines * lineHeightPx).toDp() }
-    val bottomSlackDp = with(density) {
-        computeBottomSlackPx(viewportHeightPx, snapshot.visibleWholeLines, lineHeightPx).toDp()
-    }
+    val bottomSlackDp = with(density) { pinnedScroll.bottomSlackPx.toDp() }
 
     Box(
         modifier = modifier.onSizeChanged { size ->
@@ -318,8 +357,15 @@ private fun CaptionLines(
                                 onTap = { offset -> onTapWord(line.text, offset) },
                                 onTextLayout = { result ->
                                     finalLineCounts[line.id] = result.lineCount
-                                    if (result.lineCount > 0 && result.size.height > 0) {
-                                        measuredLineHeightPx = result.size.height.toFloat() / result.lineCount
+                                    finalLayouts[line.id] = result
+                                },
+                                modifier = Modifier.onGloballyPositioned { coordinates ->
+                                    val bounds = CaptionItemBounds(
+                                        topPx = coordinates.positionInParent().y,
+                                        heightPx = coordinates.size.height.toFloat()
+                                    )
+                                    if (finalBounds[line.id] != bounds) {
+                                        finalBounds[line.id] = bounds
                                     }
                                 }
                             )
@@ -330,6 +376,15 @@ private fun CaptionLines(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = reservedActiveHeightDp)
+                                .onGloballyPositioned { coordinates ->
+                                    val bounds = CaptionItemBounds(
+                                        topPx = coordinates.positionInParent().y,
+                                        heightPx = coordinates.size.height.toFloat()
+                                    )
+                                    if (activeBounds != bounds) {
+                                        activeBounds = bounds
+                                    }
+                                }
                         ) {
                             if (interim.isNotEmpty()) {
                                 CaptionText(
@@ -340,9 +395,6 @@ private fun CaptionLines(
                                     onTap = { offset -> onTapWord(interim, offset) },
                                     onTextLayout = { result ->
                                         interimLayout = result
-                                        if (result.lineCount > 0 && result.size.height > 0) {
-                                            measuredLineHeightPx = result.size.height.toFloat() / result.lineCount
-                                        }
                                     }
                                 )
                             }
@@ -357,6 +409,11 @@ private fun CaptionLines(
     }
 }
 
+private data class CaptionItemBounds(
+    val topPx: Float,
+    val heightPx: Float
+)
+
 /** Draw the optional outline behind the tappable text and map taps to this segment's offsets. */
 @Composable
 private fun CaptionText(
@@ -365,7 +422,8 @@ private fun CaptionText(
     alphaFactor: Float,
     tapEnabled: Boolean,
     onTap: (Int) -> Unit,
-    onTextLayout: (TextLayoutResult) -> Unit
+    onTextLayout: (TextLayoutResult) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val opacity = style.textOpacity * alphaFactor
     val shadow = if (style.textShadow) {
@@ -387,7 +445,7 @@ private fun CaptionText(
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnTextLayout by rememberUpdatedState(onTextLayout)
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
         if (outlined) {
             val strokeWidth = if (style.textOutline == CaptionOutline.THICK) 8f else 4f
             Text(

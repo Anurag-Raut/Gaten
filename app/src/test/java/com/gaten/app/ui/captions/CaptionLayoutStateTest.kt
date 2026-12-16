@@ -219,11 +219,62 @@ class CaptionLayoutStateTest {
     }
 
     @Test
-    fun wholeLineScrollAndBottomSlackMatchNonIntegerViewportHeights() {
+    fun visibleWholeLinesRoundViewportHeight() {
         val visible = computeVisibleWholeLines(viewportHeightPx = 120, lineHeightPx = 50f)
         assertEquals(2, visible)
-        assertEquals(20f, computeBottomSlackPx(120, visible, 50f), 0.01f)
-        assertEquals(100, computeWholeLineScrollPx(targetTopLine = 2, lineHeightPx = 50f, maxScrollPx = 150))
-        assertEquals(0, computeWholeLineScrollPx(targetTopLine = 0, lineHeightPx = 50f, maxScrollPx = 150))
+    }
+
+    @Test
+    fun unevenSegmentHeightsPinLastLineInsideViewport() {
+        // Five visual lines across segments with heights (lineCount * 50 + 6).
+        val lineTops = listOf(0f, 56f, 106f, 162f, 212f)
+        val contentBottom = 268f
+        val viewportHeight = 150
+
+        val result = computeLinePinnedScroll(lineTops, contentBottom, viewportHeight)
+
+        assertEquals(162f, result.scrollPx, 0.01f)
+        assertEquals(44f, result.bottomSlackPx, 0.01f)
+        assertEquals(true, lineTops.contains(result.scrollPx))
+        assertEquals(true, contentBottom - result.scrollPx <= viewportHeight)
+    }
+
+    @Test
+    fun contentShorterThanViewportDoesNotScroll() {
+        val result = computeLinePinnedScroll(
+            lineTops = listOf(0f, 50f),
+            contentBottomPx = 100f,
+            viewportHeightPx = 150
+        )
+
+        assertEquals(0f, result.scrollPx, 0.01f)
+        assertEquals(50f, result.bottomSlackPx, 0.01f)
+    }
+
+    @Test
+    fun singleLineTallerThanViewportIsBottomAligned() {
+        val result = computeLinePinnedScroll(
+            lineTops = listOf(0f),
+            contentBottomPx = 200f,
+            viewportHeightPx = 100
+        )
+
+        assertEquals(100f, result.scrollPx, 0.01f)
+        assertEquals(0f, result.bottomSlackPx, 0.01f)
+        assertEquals(100f, 200f - result.scrollPx, 0.01f)
+    }
+
+    @Test
+    fun nonMultipleViewportHeightPinsWholeLineTop() {
+        val viewportHeight = 120
+        val lineTops = listOf(0f, 50f, 100f, 150f, 200f, 250f)
+        val contentBottom = 300f
+
+        val result = computeLinePinnedScroll(lineTops, contentBottom, viewportHeight)
+
+        assertEquals(200f, result.scrollPx, 0.01f)
+        assertEquals(20f, result.bottomSlackPx, 0.01f)
+        assertEquals(true, lineTops.contains(result.scrollPx))
+        assertEquals(true, contentBottom - result.scrollPx <= viewportHeight)
     }
 }
