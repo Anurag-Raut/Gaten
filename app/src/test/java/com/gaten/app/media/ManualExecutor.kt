@@ -35,6 +35,11 @@ internal class ManualExecutor : ScheduledExecutorService {
         }
     }
 
+    /** Runs only the next queued task, leaving work it queues for later. */
+    fun runNext() {
+        queued.removeFirstOrNull()?.run()
+    }
+
     /** How much work is still waiting, so a test can tell a cancelled task from a queued one. */
     val pending: Int get() = queued.size
 
