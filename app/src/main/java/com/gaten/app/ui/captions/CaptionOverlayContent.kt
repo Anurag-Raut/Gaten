@@ -273,6 +273,11 @@ private fun CaptionLines(
         val bounds = lastLine?.let { finalBounds[it.id] }
         bounds?.let { it.topPx + it.heightPx } ?: 0f
     }
+    // Until every item on screen has been laid out at least once, the positions above are
+    // incomplete: hold the current scroll instead of jumping to the top for a frame.
+    val layoutComplete = finals.all { finalBounds[it.id] != null && finalLayouts[it.id] != null } &&
+        (!activeItemVisible || activeBounds != null) &&
+        (interim.isEmpty() || validInterimLayout != null)
     val pinnedScroll = computeLinePinnedScroll(
         lineTops = lineTops,
         contentBottomPx = contentBottomPx,
@@ -280,8 +285,13 @@ private fun CaptionLines(
     )
     val targetScrollPx = pinnedScroll.scrollPx.roundToInt()
 
-    LaunchedEffect(autoPin, targetScrollPx, scrollState.maxValue) {
-        if (autoPin) {
+    LaunchedEffect(activeItemVisible) {
+        // The active box leaves the layout; its last bounds must not be reused when it returns.
+        if (!activeItemVisible) activeBounds = null
+    }
+
+    LaunchedEffect(autoPin, layoutComplete, targetScrollPx, scrollState.maxValue) {
+        if (autoPin && layoutComplete) {
             scrollState.scrollTo(targetScrollPx.coerceIn(0, scrollState.maxValue))
         }
     }
