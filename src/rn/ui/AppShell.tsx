@@ -58,6 +58,7 @@ import {AnalyticsScreen} from "./analytics/AnalyticsScreen";
 import {
   SearchKanjiScreen,
   SearchRadicalScreen,
+  SearchVocabularyScreen,
   SearchWordScreen,
 } from "./SearchScreen";
 import {ReviewScreen} from "./ReviewScreen";
@@ -132,7 +133,7 @@ function openKanji(navigation: HomeStackNavigation, character: string): void {
     return;
   }
   // No tick here: the tile the reader tapped is a control of its own and plays one (PressableScale).
-  if (top.name === "Kanji" || top.name === "Radical") {
+  if (top.name === "Kanji" || top.name === "Radical" || top.name === "Vocabulary") {
     navigation.replace("Kanji", {character});
   } else {
     navigation.push("Kanji", {character});
@@ -153,10 +154,30 @@ function openRadical(navigation: HomeStackNavigation, id: number): void {
     return;
   }
   // Same as the kanji: the radical row the reader tapped plays its own tick.
-  if (top.name === "Radical" || top.name === "Kanji") {
+  if (top.name === "Radical" || top.name === "Kanji" || top.name === "Vocabulary") {
     navigation.replace("Radical", {id});
   } else {
     navigation.push("Radical", {id});
+  }
+}
+
+/** The vocabulary reference, with the same toggle semantics as the kanji's. */
+function openVocabulary(navigation: HomeStackNavigation, word: string): void {
+  const top = topRoute(navigation);
+  const params = top.params;
+  if (
+    top.name === "Vocabulary" &&
+    params !== undefined &&
+    "word" in params &&
+    params.word === word
+  ) {
+    navigation.goBack();
+    return;
+  }
+  if (top.name === "Vocabulary" || top.name === "Kanji" || top.name === "Radical") {
+    navigation.replace("Vocabulary", {word});
+  } else {
+    navigation.push("Vocabulary", {word});
   }
 }
 
@@ -240,6 +261,9 @@ function HomeWordRoute({
       onOpenKanji={(character) =>
         whenFocused(navigation, () => openKanji(navigation, character))
       }
+      onOpenVocabulary={(word) =>
+        whenFocused(navigation, () => openVocabulary(navigation, word))
+      }
     />
   );
 }
@@ -265,6 +289,20 @@ function HomeRadicalRoute({
   return (
     <SearchRadicalScreen
       id={route.params.id}
+      onBack={() => navigation.goBack()}
+      onOpenRadical={(id) => whenFocused(navigation, () => openRadical(navigation, id))}
+      onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
+    />
+  );
+}
+
+function HomeVocabularyRoute({
+  route,
+  navigation,
+}: NativeStackScreenProps<HomeStackParamList, "Vocabulary">) {
+  return (
+    <SearchVocabularyScreen
+      word={route.params.word}
       onBack={() => navigation.goBack()}
       onOpenRadical={(id) => whenFocused(navigation, () => openRadical(navigation, id))}
       onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
@@ -351,6 +389,7 @@ function HomeTabStack() {
       <HomeStack.Screen name="Word" component={HomeWordRoute} />
       <HomeStack.Screen name="Kanji" component={HomeKanjiRoute} />
       <HomeStack.Screen name="Radical" component={HomeRadicalRoute} />
+      <HomeStack.Screen name="Vocabulary" component={HomeVocabularyRoute} />
       <HomeStack.Screen name="SettingsPage" component={SettingsPageRoute} />
     </HomeStack.Navigator>
   );

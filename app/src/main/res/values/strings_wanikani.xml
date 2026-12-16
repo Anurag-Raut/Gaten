@@ -48,7 +48,10 @@
     <string name="wk_meaning">Meaning</string>
     <string name="wk_onyomi">On&#8217;yomi</string>
     <string name="wk_kunyomi">Kun&#8217;yomi</string>
+    <string name="wk_reading">Reading</string>
     <string name="wk_radicals">Radicals</string>
+    <string name="wk_kanji">Kanji</string>
+    <string name="wk_level">Level %1$d</string>
     <string name="wk_meaning_mnemonic">Meaning mnemonic</string>
     <string name="wk_reading_mnemonic">Reading mnemonic</string>
     <string name="wk_saved">Saved for offline use</string>
@@ -59,8 +62,10 @@
     <string name="wk_retry">Try again</string>
     <string name="wk_open_app">Open Gaten</string>
     <string name="wk_no_entry_kanji">No WaniKani entry for %1$s</string>
+    <string name="wk_no_entry_vocabulary">No WaniKani entry for %1$s</string>
     <string name="wk_no_entry_radical">No WaniKani entry for this radical</string>
     <string name="wk_restricted_kanji">%1$s is outside your subscription</string>
+    <string name="wk_restricted_vocabulary">%1$s is outside your subscription</string>
     <string name="wk_restricted_radical">This radical is outside your subscription</string>
     <string name="wk_needs_token">Connect WaniKani in Gaten</string>
     <string name="wk_auth">Reconnect WaniKani in Gaten</string>

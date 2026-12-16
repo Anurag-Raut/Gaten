@@ -8,6 +8,7 @@ package com.gaten.app.wanikani
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -89,6 +90,151 @@ class WaniKaniClientTest {
         assertEquals("Ground", (cached.subject as WaniKaniSubject.Kanji).components.single().name)
         assertEquals(requests, api.requests.size)
         assertEquals(emptyList<String>(), api.imageRequests)
+    }
+
+    @Test
+    fun `a vocabulary is fetched with its kanji components, then answered from the cache`() = runBlocking {
+        val api = fakeApi(
+            user = paidUser(),
+            vocabulary = WaniKaniJson.collection(
+                WaniKaniJson.vocabulary(
+                    id = 2467,
+                    character = "怠ける",
+                    meaning = "To neglect",
+                    reading = "おこたる",
+                    componentIds = listOf(440),
+                    partsOfSpeech = listOf("verb", "ichidan"),
+                    audiosJson = "[${WaniKaniJson.audio("https://cdn.wanikani.com/audio/1.mp3")}]"
+                )
+            ),
+            components = WaniKaniJson.collection(
+                WaniKaniJson.kanji(id = 440, character = "怠", primaryMeaning = "Lazy", componentIds = emptyList())
+            )
+        )
+        val client = client(api)
+        assertEquals(WaniKaniConnection.Connected(60), client.connect(TOKEN))
+
+        val fresh = client.lookup(WaniKaniTarget.Vocabulary("怠ける"), false) as WaniKaniLookup.Available
+        assertFalse(fresh.cached)
+        assertFalse(fresh.stale)
+        assertNull(fresh.cacheFailure)
+        val vocabulary = fresh.subject as WaniKaniSubject.Vocabulary
+        assertEquals("vocabulary", vocabulary.type)
+        assertEquals("怠ける", vocabulary.characters)
+        assertEquals(2467, vocabulary.id)
+        assertEquals(listOf("To neglect"), vocabulary.meanings)
+        assertEquals("To neglect", vocabulary.primaryMeaning)
+        assertEquals(listOf("おこたる"), vocabulary.readings)
+        assertEquals(listOf("verb", "ichidan"), vocabulary.partsOfSpeech)
+        assertEquals("A single ground stroke.", plainWaniKaniText(vocabulary.meaningMnemonic))
+        assertEquals("It is read いち.", plainWaniKaniText(vocabulary.readingMnemonic))
+        assertEquals(listOf(WaniKaniContextSentence("一", "one")), vocabulary.contextSentences)
+        assertEquals(1, vocabulary.audios.size)
+        assertEquals(WaniKaniComponent(440, "怠", "Lazy"), vocabulary.components.single())
+        val vocabRequest = api.requests.first { it.contains("types=") }
+        assertTrue(vocabRequest.contains("types=vocabulary,kana_vocabulary"))
+        assertTrue(vocabRequest.contains("slugs=怠ける"))
+        assertTrue(api.requests.any { it == "subjects?ids=440" })
+
+        val requests = api.requests.size
+        val cached = client.lookup(WaniKaniTarget.Vocabulary("怠ける"), false) as WaniKaniLookup.Available
+        assertTrue(cached.cached)
+        assertFalse(cached.stale)
+        assertEquals(requests, api.requests.size)
+        assertEquals(
+            WaniKaniComponent(440, "怠", "Lazy"),
+            (cached.subject as WaniKaniSubject.Vocabulary).components.single()
+        )
+    }
+
+    @Test
+    fun `a kana vocabulary decodes without readings or a reading mnemonic`() = runBlocking {
+        val api = fakeApi(
+            user = paidUser(),
+            vocabulary = WaniKaniJson.collection(
+                WaniKaniJson.kanaVocabulary(id = 917, character = "ねこ", meaning = "Cat", level = 1)
+            )
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        val vocabulary = (client.lookup(WaniKaniTarget.Vocabulary("ねこ"), false) as WaniKaniLookup.Available)
+            .subject as WaniKaniSubject.Vocabulary
+        assertEquals("kana_vocabulary", vocabulary.type)
+        assertEquals("ねこ", vocabulary.characters)
+        assertEquals("Cat", vocabulary.primaryMeaning)
+        assertEquals(emptyList<String>(), vocabulary.readings)
+        assertEquals("", vocabulary.readingMnemonic)
+        assertEquals(listOf("noun"), vocabulary.partsOfSpeech)
+    }
+
+    @Test
+    fun `a missing vocabulary is negatively cached and asked about only once`() = runBlocking {
+        val api = fakeApi(user = paidUser(), vocabulary = WaniKaniJson.collection())
+        val client = client(api)
+        client.connect(TOKEN)
+
+        val requests = api.requests.size
+        assertEquals(WaniKaniLookup.NoEntry, client.lookup(WaniKaniTarget.Vocabulary("存在しない"), false))
+        assertEquals(requests + 1, api.requests.size)
+        assertEquals(WaniKaniLookup.NoEntry, client.lookup(WaniKaniTarget.Vocabulary("存在しない"), false))
+        assertEquals(requests + 1, api.requests.size)
+    }
+
+    @Test
+    fun `a vocabulary above the granted level is restricted and not cached`() = runBlocking {
+        val api = fakeApi(
+            user = freeUser(),
+            vocabulary = WaniKaniJson.collection(
+                WaniKaniJson.vocabulary(id = 2467, character = "怠ける", level = 5, componentIds = emptyList())
+            )
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        assertEquals(WaniKaniLookup.Restricted, client.lookup(WaniKaniTarget.Vocabulary("怠ける"), false))
+        assertNull(WaniKaniStore(dir).subject(2467))
+    }
+
+    @Test
+    fun `the kanji 怠 and the vocabulary 怠 keep separate cache keys`() = runBlocking {
+        val api = fakeApi(
+            user = paidUser(),
+            kanji = WaniKaniJson.collection(
+                WaniKaniJson.kanji(id = 440, character = "怠", primaryMeaning = "Lazy", componentIds = emptyList())
+            ),
+            vocabulary = WaniKaniJson.collection(
+                WaniKaniJson.vocabulary(
+                    id = 2468,
+                    character = "怠",
+                    meaning = "To neglect",
+                    reading = "おこたる",
+                    componentIds = emptyList()
+                )
+            )
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        val kanji = client.lookup(WaniKaniTarget.Kanji("怠"), false) as WaniKaniLookup.Available
+        val vocabulary = client.lookup(WaniKaniTarget.Vocabulary("怠"), false) as WaniKaniLookup.Available
+        assertTrue(kanji.subject is WaniKaniSubject.Kanji)
+        assertTrue(vocabulary.subject is WaniKaniSubject.Vocabulary)
+        assertEquals(440, kanji.subject.id)
+        assertEquals(2468, vocabulary.subject.id)
+        assertEquals("Lazy", kanji.subject.primaryMeaning)
+        assertEquals("To neglect", vocabulary.subject.primaryMeaning)
+
+        val requests = api.requests.size
+        val cachedKanji = client.lookup(WaniKaniTarget.Kanji("怠"), false) as WaniKaniLookup.Available
+        val cachedVocabulary = client.lookup(WaniKaniTarget.Vocabulary("怠"), false) as WaniKaniLookup.Available
+        assertTrue(cachedKanji.cached)
+        assertTrue(cachedVocabulary.cached)
+        assertEquals(440, cachedKanji.subject.id)
+        assertEquals(2468, cachedVocabulary.subject.id)
+        assertEquals(requests, api.requests.size)
+        assertNull(WaniKaniStore(dir).missingCharacter("怠"))
+        assertNull(WaniKaniStore(dir).missingVocabulary("怠"))
     }
 
     @Test
@@ -513,12 +659,16 @@ class WaniKaniClientTest {
     private fun fakeApi(
         user: String? = null,
         kanji: String? = null,
+        vocabulary: String? = null,
         components: String? = null,
         subject: String? = null,
         failure: WaniKaniFailure = WaniKaniFailure.OFFLINE
     ) = FakeWaniKaniApi { path, query ->
+        val types = query.firstOrNull { it.first == "types" }?.second
         when {
             path == "user" && user != null -> WaniKaniFetch.Body(user)
+            path == "subjects" && query.any { it.first == "slugs" } &&
+                vocabulary != null && types?.contains("vocabulary") == true -> WaniKaniFetch.Body(vocabulary)
             path == "subjects" && query.any { it.first == "slugs" } && kanji != null -> WaniKaniFetch.Body(kanji)
             path == "subjects" && query.any { it.first == "ids" } && components != null -> WaniKaniFetch.Body(components)
             subject != null && path.startsWith("subjects/") -> WaniKaniFetch.Body(subject)

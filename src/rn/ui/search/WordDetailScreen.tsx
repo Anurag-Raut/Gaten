@@ -23,7 +23,7 @@ import {useFocusEffect} from "@react-navigation/native";
 import {Button, Icon, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
-import {KanjiPillList} from "../reference/KanjiPillList";
+import {KanjiPillList, VocabularyPillList} from "../reference/KanjiPillList";
 import {MeaningSection} from "../reference/ReferenceSenses";
 import {PressableScale, heldTone} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
@@ -41,6 +41,7 @@ import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
 import {ProgressLine} from "../wanikani/LookupProgressMark";
 import {lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
+import {useWaniKaniVocabulary} from "../wanikani/useWaniKaniVocabulary";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {AnkiCardCustomizer, type AnkiCardSentenceContext} from "./AnkiCardCustomizer";
 import {useAnkiExport, type AnkiExport, type ExportContext, type ExportState} from "./useAnkiExport";
@@ -56,9 +57,16 @@ export interface SearchWordScreenProps {
   origin?: WordOrigin;
   onBack: () => void;
   onOpenKanji: (character: string) => void;
+  onOpenVocabulary: (word: string) => void;
 }
 
-export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchWordScreenProps) {
+export function SearchWordScreen({
+  entryId,
+  origin,
+  onBack,
+  onOpenKanji,
+  onOpenVocabulary,
+}: SearchWordScreenProps) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
   const {width} = useWindowDimensions();
@@ -173,7 +181,10 @@ export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchW
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
             characters={distinctIdeographs(displayHeadword(hit))}
+            vocabularyWord={displayHeadword(hit)}
+            vocabularyReloadKey={wanikaniConfigured ? 1 : 0}
             onOpenKanji={onOpenKanji}
+            onOpenVocabulary={onOpenVocabulary}
           />
         )}
         <ExampleSentencesSection term={displayHeadword(hit)} />
@@ -296,32 +307,67 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
 export function WordKanjiSection({
   characters,
   label = "WaniKani kanji",
+  vocabularyWord = null,
+  vocabularyReloadKey = 0,
   onOpenKanji,
+  onOpenVocabulary,
   flat = false,
 }: {
   characters: string[];
   /** The selected reference's name: WaniKani's kanji, or Remembering the Kanji. */
   label?: string;
+  /** The word whose WaniKani vocabulary row is drawn above the kanji. */
+  vocabularyWord?: string | null;
+  vocabularyReloadKey?: number;
   onOpenKanji: (character: string) => void;
+  onOpenVocabulary: (word: string) => void;
   /** The hosted tree already paints the surface: the tiles keep their size but drop their box. */
   flat?: boolean;
 }) {
   const {colors} = useTheme();
-  if (characters.length === 0) return null;
+  const vocabulary = useWaniKaniVocabulary(vocabularyWord, vocabularyReloadKey);
+  if (characters.length === 0 && vocabulary == null) return null;
 
   return (
     <View style={[styles.kanjiSection, {borderBottomColor: colors.outlineVariant}]}>
-      <View style={styles.kanjiHeading}>
-        <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
-          {label}
-        </Text>
-        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-          {characters.length} {characters.length === 1 ? "character" : "characters"}
-        </Text>
-      </View>
-      <View style={styles.kanjiTiles}>
-        <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
-      </View>
+      {vocabulary != null && (
+        <View>
+          <View style={styles.kanjiHeading}>
+            <Text
+              accessibilityRole="header"
+              style={[typeScale.titleSmall, {color: colors.onSurface}]}
+            >
+              WaniKani vocabulary
+            </Text>
+          </View>
+          <View style={styles.kanjiTiles}>
+            <VocabularyPillList
+              word={vocabulary.characters}
+              meaning={vocabulary.primaryMeaning}
+              flat={flat}
+              onSelect={onOpenVocabulary}
+            />
+          </View>
+        </View>
+      )}
+      {characters.length > 0 && (
+        <View style={vocabulary != null ? styles.referenceGroupSpaced : undefined}>
+          <View style={styles.kanjiHeading}>
+            <Text
+              accessibilityRole="header"
+              style={[typeScale.titleSmall, {color: colors.onSurface}]}
+            >
+              {label}
+            </Text>
+            <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+              {characters.length} {characters.length === 1 ? "character" : "characters"}
+            </Text>
+          </View>
+          <View style={styles.kanjiTiles}>
+            <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -684,6 +730,7 @@ const styles = StyleSheet.create({
   // Ends on the section rule like the sections above, so the entry's last boundary is drawn once by
   // whichever section is last.
   kanjiSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
+  referenceGroupSpaced: {marginTop: spacing.l},
   kanjiHeading: {flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
   kanjiTiles: {marginTop: spacing.m},
   examplesSection: {paddingVertical: spacing.l, borderBottomWidth: 1},

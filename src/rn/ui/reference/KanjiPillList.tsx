@@ -18,6 +18,52 @@ import { kanjiPillAccessibilityLabel } from "./kanji-meanings";
 import { ReferenceTile, ReferenceTileGroup } from "./ReferenceText";
 import { useKanjiMeanings } from "./useKanjiMeanings";
 
+/** The one WaniKani vocabulary pill under its heading, styled as the kanji pills beside it. */
+export function VocabularyPillList({
+  word,
+  meaning,
+  selected,
+  flat = false,
+  onSelect,
+  showProgress = true,
+}: {
+  word: string;
+  meaning: string;
+  /** Given by a caller whose pill opens in place: true while its page is open. */
+  selected?: boolean;
+  /** The hosted tree already paints the surface: the pill keeps its size but drops its box. */
+  flat?: boolean;
+  onSelect: (word: string) => void;
+  showProgress?: boolean;
+}) {
+  const requests = useMemo(
+    () => (showProgress ? lookupRequests(word) : []),
+    [word, showProgress],
+  );
+  const progress = useLookupProgress(requests);
+  const itemProgress = progress.items.get(requestKey({ kind: "word", text: word }))?.progress;
+  const showPips = itemProgress != null && showsMark(itemProgress);
+  return (
+    <ReferenceTileGroup>
+      <ReferenceTile
+        glyph={word}
+        name={meaning}
+        flat={flat}
+        selected={selected}
+        accessory={showPips ? <ProgressPips progress={itemProgress} size={4} gap={2} /> : undefined}
+        accessibilityLabel={describeWithProgress(
+          meaning.length > 0
+            ? `${word}, ${meaning}, open vocabulary details`
+            : `${word}, open vocabulary details`,
+          itemProgress,
+        )}
+        accessibilityHint="Opens the vocabulary details"
+        onPress={() => onSelect(word)}
+      />
+    </ReferenceTileGroup>
+  );
+}
+
 export function KanjiPillList({
   characters,
   selected,

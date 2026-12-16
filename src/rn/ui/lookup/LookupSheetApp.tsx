@@ -67,7 +67,7 @@ import {
   WordKanjiSection,
 } from "../search/WordDetailScreen";
 import {MeaningSection} from "../reference/ReferenceSenses";
-import {SearchKanjiScreen, SearchRadicalScreen} from "../search/ReferenceScreen";
+import {SearchKanjiScreen, SearchRadicalScreen, SearchVocabularyScreen} from "../search/ReferenceScreen";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {AnkiCardCustomizer, type AnkiCardSentenceContext} from "../search/AnkiCardCustomizer";
 import {useAnkiExport} from "../search/useAnkiExport";
@@ -83,7 +83,8 @@ import {sheetCounting} from "./lookupCounting";
 /** A page over the entry, walked down by Back before the lookup itself closes. */
 type ReferenceTarget =
   | {kind: "kanji"; character: string}
-  | {kind: "radical"; id: number};
+  | {kind: "radical"; id: number}
+  | {kind: "vocabulary"; word: string};
 
 /**
  * The results list's row gap, flattened for the sheet. It is a module-scope component rather than
@@ -393,7 +394,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
       ? "entry"
       : reference.kind === "kanji"
         ? `kanji:${reference.character}`
-        : `radical:${reference.id}`;
+        : reference.kind === "vocabulary"
+          ? `vocabulary:${reference.word}`
+          : `radical:${reference.id}`;
 
   // The panel's laid-out rect, in the backdrop's own coordinates — the Pressable fills the backdrop,
   // so a press's locationX/locationY are read in the same space. Null until the first layout.
@@ -466,6 +469,14 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                   showSettings={false}
                   overlay
                 />
+              ) : reference.kind === "vocabulary" ? (
+                <SearchVocabularyScreen
+                  word={reference.word}
+                  onBack={closeReference}
+                  onOpenRadical={(id) => setReferences((s) => [...s, {kind: "radical", id}])}
+                  showSettings={false}
+                  overlay
+                />
               ) : (
                 <SearchRadicalScreen
                   id={reference.id}
@@ -500,6 +511,7 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                 setPickSerial((serial) => serial + 1);
               }}
               onOpenKanji={(character) => setReferences((s) => [...s, {kind: "kanji", character}])}
+              onOpenVocabulary={(word) => setReferences((s) => [...s, {kind: "vocabulary", word}])}
               onOpenCustomizer={() => setCustomizerOpen(true)}
               onSearch={() => setSearchOpen(true)}
               onSelectAgain={() => bridge.selectAgain()}
@@ -659,6 +671,7 @@ function EntryDetail({
   wanikaniConfigured,
   onSelectWord,
   onOpenKanji,
+  onOpenVocabulary,
   onOpenCustomizer,
   onSearch,
   onSelectAgain,
@@ -676,6 +689,7 @@ function EntryDetail({
   wanikaniConfigured: boolean;
   onSelectWord: (index: number) => void;
   onOpenKanji: (character: string) => void;
+  onOpenVocabulary: (word: string) => void;
   onOpenCustomizer: () => void;
   onSearch: () => void;
   onSelectAgain: () => void;
@@ -753,7 +767,10 @@ function EntryDetail({
             flat
             label={kanjiReferenceLabel(kanjiReference)}
             characters={distinctIdeographs(displayHeadword(entry))}
+            vocabularyWord={displayHeadword(entry)}
+            vocabularyReloadKey={wanikaniConfigured ? 1 : 0}
             onOpenKanji={onOpenKanji}
+            onOpenVocabulary={onOpenVocabulary}
           />
         )}
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly

@@ -77,12 +77,13 @@ sealed interface WaniKaniTarget {
 
     /** A component of a kanji already shown, by WaniKani subject id. */
     data class Radical(val id: Int) : WaniKaniTarget
+
+    /** A word from the dictionary result, looked up as vocabulary or kana vocabulary by its characters. */
+    data class Vocabulary(val word: String) : WaniKaniTarget
 }
 
 /**
- * One WaniKani subject as the UI renders it. Only the two kinds the reader can tap exist here:
- * a [Kanji] or a [Radical]. Vocabulary and kana vocabulary are never targets, and a subject of
- * another kind is reported as [WaniKaniLookup.NoEntry].
+ * One WaniKani subject as the UI renders it: a [Kanji], a [Radical] or a [Vocabulary].
  */
 sealed interface WaniKaniSubject {
 
@@ -144,6 +145,31 @@ sealed interface WaniKaniSubject {
         val svg: String?,
         override val documentUrl: String?
     ) : WaniKaniSubject
+
+    /** A vocabulary word, with its own meaning and reading mnemonics. */
+    data class Vocabulary(
+        override val id: Int,
+        /** `vocabulary` or `kana_vocabulary`, as WaniKani names the subject. */
+        val type: String,
+        val characters: String,
+        override val level: Int,
+        /** The readings WaniKani accepts, folded to hiragana, the primary one first. Empty for kana vocabulary. */
+        val readings: List<String>,
+        val partsOfSpeech: List<String>,
+        /** The kanji this word is built from, in WaniKani's order. */
+        val components: List<WaniKaniComponent>,
+        override val meanings: List<String>,
+        override val primaryMeaning: String,
+        override val meaningMnemonic: String,
+        /** The reading mnemonic as plain text; empty for kana vocabulary. */
+        val readingMnemonic: String,
+        val contextSentences: List<WaniKaniContextSentence>,
+        val audios: List<WaniKaniAudio>,
+        override val documentUrl: String?
+    ) : WaniKaniSubject
+
+    val word: String?
+        get() = (this as? Vocabulary)?.characters
 }
 
 /**

@@ -57,6 +57,8 @@ export type HomeStackParamList = {
   Kanji: {character: string};
   /** A WaniKani radical, by its id. */
   Radical: {id: number};
+  /** A WaniKani vocabulary word, by its characters. */
+  Vocabulary: {word: string};
   SettingsPage: SettingsPageParams;
 };
 

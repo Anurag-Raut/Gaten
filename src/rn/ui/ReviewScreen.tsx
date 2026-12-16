@@ -66,7 +66,7 @@ import {
 } from "./review/provider-setup-help";
 import {WaniKaniPanel} from "./wanikani/WaniKaniPanel";
 import {RtkKanjiPanel} from "./rtk/RtkKanjiPanel";
-import {KanjiPillList} from "./reference/KanjiPillList";
+import {KanjiPillList, VocabularyPillList} from "./reference/KanjiPillList";
 import {MeaningSection} from "./reference/ReferenceSenses";
 import {
   ExampleSentencesBody,
@@ -76,6 +76,7 @@ import {
 import {splitAnkiSenses} from "./reference/anki-senses";
 import {senseLines} from "./search/meaningList";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "./kanjiReference";
+import {useWaniKaniVocabulary} from "./wanikani/useWaniKaniVocabulary";
 import {
   ankiSessionProgress,
   shouldConfirmLeaving,
@@ -405,6 +406,7 @@ export function ReviewScreen({
             theme={theme}
             session={step}
             busy={review.busy}
+            expandedVocabulary={review.expandedVocabulary}
             expandedKanji={review.expandedKanji}
             expandedRadical={review.expandedRadical}
             canUndo={review.canUndo}
@@ -414,6 +416,7 @@ export function ReviewScreen({
             onBack={leave}
             onReveal={() => reviewActions.reveal()}
             onGrade={(ease) => reviewActions.grade(step, ease)}
+            onVocabulary={(word) => reviewActions.toggleVocabulary(word)}
             onKanji={(character) => reviewActions.toggleKanji(character)}
             onRadical={(id) => reviewActions.toggleRadical(id)}
             onCloseDetails={() => reviewActions.closeDetails()}
@@ -644,6 +647,7 @@ function AnkiSession({
   theme,
   session,
   busy,
+  expandedVocabulary,
   expandedKanji,
   expandedRadical,
   canUndo,
@@ -653,6 +657,7 @@ function AnkiSession({
   onBack,
   onReveal,
   onGrade,
+  onVocabulary,
   onKanji,
   onRadical,
   onCloseDetails,
@@ -662,6 +667,7 @@ function AnkiSession({
   theme: Theme;
   session: Extract<ReviewStep, {kind: "session"}>;
   busy: boolean;
+  expandedVocabulary: string | null;
   expandedKanji: string | null;
   expandedRadical: number | null;
   /** Whether a rating is still held on the device, and so can be taken back. */
@@ -674,6 +680,7 @@ function AnkiSession({
   onBack: () => void;
   onReveal: () => void;
   onGrade: (ease: number) => void;
+  onVocabulary: (word: string) => void;
   onKanji: (character: string) => void;
   onRadical: (id: number) => void;
   onCloseDetails: () => void;
@@ -774,12 +781,20 @@ function AnkiSession({
   }, [session.token, referenceReload]);
 
   const kanjiAllowed = showKanjiStrip(kanjiReference, wanikaniConfigured);
+  // The vocabulary pill above the kanji is drawn only for WaniKani with a token; RTK has none.
+  const vocabulary = useWaniKaniVocabulary(
+    session.revealed ? exampleTerm : null,
+    referenceReload,
+  );
   // Keep the headword available when the reader looks up another kanji in the sentence.
   const kanjiCharacters =
     isSentenceCard && expandedKanji != null && !kanji.includes(expandedKanji)
       ? [...kanji, expandedKanji]
       : kanji;
-  const showKanjiSection = session.revealed && kanjiAllowed && kanjiCharacters.length > 0;
+  const vocabularyCharacters = vocabulary?.characters ?? null;
+  const showKanjiSection =
+    session.revealed &&
+    ((kanjiAllowed && kanjiCharacters.length > 0) || vocabularyCharacters != null);
 
   // The rating just sent, from the card it was sent for on: a new card starts with nothing
   // flashing, and the sweep is half FLASH_MS fading in and half fading out.
@@ -828,17 +843,23 @@ function AnkiSession({
   }, [session.token]);
 
   // Opening brings the details into view; closing simply settles. On a word card this is keyed on
-  // *whether* a kanji is open, so switching pills leaves the surface where it is. A sentence card's
-  // kanji are tapped up in the sentence, away from the details, so every new one scrolls to them.
-  const detailsOpen = expandedKanji != null;
+  // *whether* details are open, so switching pills leaves the surface where it is. A sentence card's
+  // kanji are tapped up in the sentence, away from the details, so every new page scrolls to them.
+  const detailsOpen = expandedVocabulary != null || expandedKanji != null;
+  const detailKey =
+    expandedVocabulary != null
+      ? `vocabulary:${expandedVocabulary}`
+      : expandedKanji != null
+        ? `kanji:${expandedKanji}`
+        : null;
   useEffect(() => {
     if (isSentenceCard) {
-      if (expandedKanji == null || !showKanjiSection) {
+      if (detailKey == null || !showKanjiSection) {
         lastScrolledKanji.current = null;
         return;
       }
-      if (lastScrolledKanji.current === expandedKanji) return;
-      lastScrolledKanji.current = expandedKanji;
+      if (lastScrolledKanji.current === detailKey) return;
+      lastScrolledKanji.current = detailKey;
     } else {
       if (wasDetailsOpen.current === detailsOpen) return;
       wasDetailsOpen.current = detailsOpen;
@@ -854,7 +875,7 @@ function AnkiSession({
       }
     }, 240);
     return () => clearTimeout(timer);
-  }, [isSentenceCard, expandedKanji, detailsOpen, showKanjiSection]);
+  }, [isSentenceCard, detailKey, detailsOpen, showKanjiSection]);
 
   // The card the delete question was asked about, so the next card never inherits it.
   const [deleteToken, setDeleteToken] = useState<number | null>(null);
@@ -985,21 +1006,52 @@ function AnkiSession({
               stripY.current = e.nativeEvent.layout.y;
             }}
           >
-            <Text
-              accessibilityRole="header"
-              style={[typeScale.titleSmall, styles.waniKaniTitle, {color: colors.onSurface}]}
-            >
-              {kanjiReferenceLabel(kanjiReference)}
-            </Text>
-            <KanjiPillList characters={kanjiCharacters} selected={expandedKanji} onSelect={onKanji} />
+            {vocabulary != null && (
+              <View>
+                <Text
+                  accessibilityRole="header"
+                  style={[typeScale.titleSmall, styles.waniKaniTitle, {color: colors.onSurface}]}
+                >
+                  WaniKani vocabulary
+                </Text>
+                <VocabularyPillList
+                  word={vocabulary.characters}
+                  meaning={vocabulary.primaryMeaning}
+                  selected={expandedVocabulary === vocabulary.characters}
+                  onSelect={onVocabulary}
+                />
+              </View>
+            )}
+            {kanjiAllowed && kanjiCharacters.length > 0 && (
+              <View style={vocabulary != null ? styles.referenceGroupSpaced : undefined}>
+                <Text
+                  accessibilityRole="header"
+                  style={[typeScale.titleSmall, styles.waniKaniTitle, {color: colors.onSurface}]}
+                >
+                  {kanjiReferenceLabel(kanjiReference)}
+                </Text>
+                <KanjiPillList characters={kanjiCharacters} selected={expandedKanji} onSelect={onKanji} />
+              </View>
+            )}
             {/* The details open by growing to their own height and closing by collapsing it, with
                 the page inside fading in: the strip above is what was tapped, so nothing here
                 moves sideways under it. */}
             <View style={styles.detailsTop}>
-              <DetailsReveal open={expandedKanji != null} pageKey={expandedKanji ?? "none"}>
-                {expandedKanji == null ? null : (
+              <DetailsReveal open={detailsOpen} pageKey={detailKey ?? "none"}>
+                {detailKey == null ? null : (
                   <View style={styles.detailsWidth}>
-                    {kanjiReference === "rtk" ? (
+                    {expandedVocabulary != null ? (
+                      <WaniKaniPanel
+                        target={{kind: "vocabulary", word: expandedVocabulary}}
+                        showBack={false}
+                        scrollable={false}
+                        compact={false}
+                        embedded
+                        onRadical={onRadical}
+                        onSettings={onOpenSettings}
+                        reloadKey={referenceReload}
+                      />
+                    ) : expandedKanji != null && kanjiReference === "rtk" ? (
                       // RTK has no radicals, so there is no level below its page to open.
                       <RtkKanjiPanel
                         character={expandedKanji}
@@ -1007,7 +1059,7 @@ function AnkiSession({
                         scrollable={false}
                         embedded
                       />
-                    ) : (
+                    ) : expandedKanji != null ? (
                       <>
                         <WaniKaniPanel
                           target={{kind: "kanji", character: expandedKanji}}
@@ -1043,7 +1095,7 @@ function AnkiSession({
                           </DetailsReveal>
                         </View>
                       </>
-                    )}
+                    ) : null}
                   </View>
                 )}
               </DetailsReveal>
@@ -1851,6 +1903,7 @@ const styles = StyleSheet.create({
   examplesTitle: {flex: 1},
   waniKaniSection: {marginTop: spacing.xl},
   waniKaniTitle: {marginBottom: spacing.s},
+  referenceGroupSpaced: {marginTop: spacing.l},
   // The answer's headword block mirrors the question side, which centres the front word: the
   // expression and its reading are centred together, and the meaning below stays left-aligned.
   answerHeadword: {textAlign: "center"},

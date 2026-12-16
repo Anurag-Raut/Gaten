@@ -52,6 +52,17 @@ export interface SearchRadicalScreenProps {
   overlay?: boolean;
 }
 
+export interface SearchVocabularyScreenProps {
+  word: string;
+  onBack: () => void;
+  onOpenRadical: (id: number) => void;
+  onOpenSettingsPage?: (page: "wanikani") => void;
+  /** @see SearchKanjiScreenProps.showSettings */
+  showSettings?: boolean;
+  /** @see SearchKanjiScreenProps.overlay */
+  overlay?: boolean;
+}
+
 function ReferencePage({
   target,
   onBack,
@@ -88,7 +99,13 @@ function ReferencePage({
     >
       {!overlay && (
         <ScreenHeader
-          title={target.kind === "kanji" ? "Kanji details" : "Radical details"}
+          title={
+            target.kind === "kanji"
+              ? "Kanji details"
+              : target.kind === "vocabulary"
+                ? "Vocabulary details"
+                : "Radical details"
+          }
           onBack={onBack}
         />
       )}
@@ -147,6 +164,26 @@ export function SearchRadicalScreen({
   return (
     <ReferencePage
       target={{kind: "radical", id}}
+      onBack={onBack}
+      onOpenRadical={onOpenRadical}
+      onOpenSettingsPage={onOpenSettingsPage}
+      showSettings={showSettings}
+      overlay={overlay}
+    />
+  );
+}
+
+export function SearchVocabularyScreen({
+  word,
+  onBack,
+  onOpenRadical,
+  onOpenSettingsPage,
+  showSettings,
+  overlay,
+}: SearchVocabularyScreenProps) {
+  return (
+    <ReferencePage
+      target={{kind: "vocabulary", word}}
       onBack={onBack}
       onOpenRadical={onOpenRadical}
       onOpenSettingsPage={onOpenSettingsPage}

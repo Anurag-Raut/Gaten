@@ -128,6 +128,7 @@ internal object WaniKaniJson {
         contextSentences: List<Pair<String, String>> = listOf("一" to "one"),
         meaningMnemonic: String = "A single <radical>ground</radical> stroke.",
         readingMnemonic: String = "It is read <reading>いち</reading>.",
+        partsOfSpeech: List<String> = listOf("noun"),
         /** The raw `pronunciation_audios` array; see [audio]. */
         audiosJson: String = "[]"
     ): String = """
@@ -148,7 +149,8 @@ internal object WaniKaniJson {
             "slug": "$character",
             "document_url": "https://www.wanikani.com/vocabulary/%E4%B8%80",
             "pronunciation_audios": $audiosJson,
-            "component_subject_ids": [${componentIds.joinToString(", ")}]
+            "component_subject_ids": [${componentIds.joinToString(", ")}],
+            "parts_of_speech": [${partsOfSpeech.joinToString(", ") { "\"$it\"" }}]
           }
         }
     """.trimIndent()
@@ -161,7 +163,8 @@ internal object WaniKaniJson {
     fun kanaVocabulary(
         id: Int = 917,
         character: String = "ねこ",
-        meaning: String = "Cat"
+        meaning: String = "Cat",
+        level: Int = 5
     ): String = """
         {
           "id": $id,
@@ -170,7 +173,7 @@ internal object WaniKaniJson {
           "data_updated_at": "2020-07-22T21:12:17.303117Z",
           "data": {
             "characters": "$character",
-            "level": 5,
+            "level": $level,
             "meanings": [{"meaning": "$meaning", "primary": true, "accepted_answer": true}],
             "auxiliary_meanings": [],
             "slug": "$character",

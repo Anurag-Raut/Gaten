@@ -472,6 +472,12 @@ class GatenWaniKaniModule(
         lookup(WaniKaniTarget.Radical(id.toInt()), refresh, promise)
     }
 
+    /** The WaniKani vocabulary (or kana vocabulary) whose characters are [word]. */
+    @ReactMethod
+    fun lookupVocabulary(word: String, refresh: Boolean, promise: Promise) {
+        lookup(WaniKaniTarget.Vocabulary(word), refresh, promise)
+    }
+
     private fun lookup(target: WaniKaniTarget, refresh: Boolean, promise: Promise) {
         scope.launch {
             try {
@@ -1445,6 +1451,45 @@ class GatenWaniKaniModule(
                 subject.character?.let { putString("character", it) }
                 putInt("level", subject.level)
                 subject.svg?.let { putString("svg", it) }
+            }
+
+            is WaniKaniSubject.Vocabulary -> {
+                putString("kind", "vocabulary")
+                putInt("id", subject.id)
+                putString("type", subject.type)
+                putString("characters", subject.characters)
+                putInt("level", subject.level)
+                putArray("readings", subject.readings.toJsArray())
+                putArray("partsOfSpeech", subject.partsOfSpeech.toJsArray())
+                putArray(
+                    "components",
+                    Arguments.createArray().apply {
+                        subject.components.forEach { component ->
+                            pushMap(
+                                Arguments.createMap().apply {
+                                    putInt("id", component.id)
+                                    component.character?.let { putString("character", it) }
+                                    component.name?.let { putString("name", it) }
+                                }
+                            )
+                        }
+                    }
+                )
+                putString("readingMnemonic", subject.readingMnemonic)
+                putArray(
+                    "contextSentences",
+                    Arguments.createArray().apply {
+                        subject.contextSentences.forEach { sentence ->
+                            pushMap(
+                                Arguments.createMap().apply {
+                                    putString("japanese", sentence.japanese)
+                                    putString("english", sentence.english)
+                                }
+                            )
+                        }
+                    }
+                )
+                putArray("audios", subject.audios.toJsAudios())
             }
         }
         putArray("meanings", meanings.toJsArray())

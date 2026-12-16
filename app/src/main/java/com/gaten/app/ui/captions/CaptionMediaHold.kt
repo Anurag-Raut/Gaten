@@ -25,9 +25,9 @@ internal class CaptionMediaHold(
     val isHeld: Boolean get() = owners.isNotEmpty()
 
     /**
-     * Adds [owner]. Pauses on every new owner, not only the first: the media pauser skips while it
-     * still holds a pause, and a video the user started while captions were paused is stopped when
-     * a lookup opens over it.
+     * Adds [owner]. Pauses on every new owner, not only the first: the media pauser pauses whatever
+     * is playing now even while it already holds a pause, so a video the user started while captions
+     * were paused is stopped when a lookup opens over it.
      */
     fun acquire(owner: Owner) {
         if (owners.add(owner)) pause()
