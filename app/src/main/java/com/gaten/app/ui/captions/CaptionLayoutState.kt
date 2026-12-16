@@ -1,7 +1,6 @@
 package com.gaten.app.ui.captions
 
 import kotlin.math.floor
-import kotlin.math.roundToInt
 
 internal data class CaptionLayoutSnapshot(
     val finalVisualLines: Int = 0,
@@ -101,20 +100,31 @@ internal fun computeVisibleWholeLines(viewportHeightPx: Int, lineHeightPx: Float
     return floor((viewportHeightPx + 0.5f) / lineHeightPx).toInt().coerceAtLeast(1)
 }
 
-internal fun computeWholeLineScrollPx(
-    targetTopLine: Int,
-    lineHeightPx: Float,
-    maxScrollPx: Int
-): Int {
-    if (targetTopLine <= 0 || lineHeightPx <= 0f || maxScrollPx <= 0) return 0
-    return (targetTopLine * lineHeightPx).roundToInt().coerceIn(0, maxScrollPx)
-}
+internal data class LinePinnedScroll(
+    val scrollPx: Float,
+    val bottomSlackPx: Float
+)
 
-internal fun computeBottomSlackPx(
-    viewportHeightPx: Int,
-    visibleWholeLines: Int,
-    lineHeightPx: Float
-): Float {
-    if (viewportHeightPx <= 0 || lineHeightPx <= 0f) return 0f
-    return (viewportHeightPx - visibleWholeLines * lineHeightPx).coerceAtLeast(0f)
+/** Pick the smallest laid-out line top that keeps the content bottom inside the viewport.
+ * Falls back to bottom alignment when a single line is taller than the viewport. */
+internal fun computeLinePinnedScroll(
+    lineTops: List<Float>,
+    contentBottomPx: Float,
+    viewportHeightPx: Int
+): LinePinnedScroll {
+    if (viewportHeightPx <= 0 || contentBottomPx <= 0f) {
+        return LinePinnedScroll(0f, 0f)
+    }
+    val tolerancePx = viewportHeightPx + 0.5f
+    if (contentBottomPx <= tolerancePx) {
+        val slack = (viewportHeightPx - contentBottomPx).coerceAtLeast(0f)
+        return LinePinnedScroll(0f, slack)
+    }
+    val targetTop = lineTops
+        .sorted()
+        .firstOrNull { top -> contentBottomPx - top <= tolerancePx }
+        ?.coerceAtLeast(0f)
+    val target = targetTop ?: (contentBottomPx - viewportHeightPx).coerceAtLeast(0f)
+    val slack = (target + viewportHeightPx - contentBottomPx).coerceAtLeast(0f)
+    return LinePinnedScroll(target, slack)
 }
