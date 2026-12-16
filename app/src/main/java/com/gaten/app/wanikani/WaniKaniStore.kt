@@ -66,17 +66,7 @@ internal class WaniKaniStore(
     }
 
     /** Every cached character -> subject id pair. */
-    fun index(): Map<String, Int> {
-        val text = read(indexFile) ?: return emptyMap()
-        val entries = LinkedHashMap<String, Int>()
-        for (line in text.lineSequence()) {
-            val separator = line.indexOf('\t')
-            if (separator <= 0) continue
-            val id = line.substring(separator + 1).toIntOrNull() ?: continue
-            entries[line.substring(0, separator)] = id
-        }
-        return entries
-    }
+    fun index(): Map<String, Int> = readIndex(indexFile)
 
     /**
      * Records that [character] is subject [id], which is what lets a tap on an already seen kanji be
@@ -90,12 +80,44 @@ internal class WaniKaniStore(
         val entries = index().toMutableMap()
         if (entries[character] == id) return true
         entries[character] = id
+        val written = writeIndex(indexFile, entries)
+        if (written) forgetMissing(key(CHARACTER, character))
+        return written
+    }
+
+    /** Every cached word -> subject id pair, kept apart from the kanji index so keys cannot collide. */
+    fun vocabularyIndex(): Map<String, Int> = readIndex(vocabularyIndexFile)
+
+    /**
+     * Records that [word] is vocabulary subject [id]. Its own index keeps a single-kanji word such as
+     * 怠 apart from kanji 怠, which has its own subject and id.
+     */
+    fun putVocabularyIndex(word: String, id: Int): Boolean {
+        val entries = vocabularyIndex().toMutableMap()
+        if (entries[word] == id) return true
+        entries[word] = id
+        val written = writeIndex(vocabularyIndexFile, entries)
+        if (written) forgetMissing(key(VOCABULARY, word))
+        return written
+    }
+
+    private fun readIndex(file: File): Map<String, Int> {
+        val text = read(file) ?: return emptyMap()
+        val entries = LinkedHashMap<String, Int>()
+        for (line in text.lineSequence()) {
+            val separator = line.indexOf('\t')
+            if (separator <= 0) continue
+            val id = line.substring(separator + 1).toIntOrNull() ?: continue
+            entries[line.substring(0, separator)] = id
+        }
+        return entries
+    }
+
+    private fun writeIndex(file: File, entries: Map<String, Int>): Boolean {
         val text = entries.entries.sortedBy { it.key }.joinToString(separator = "\n", postfix = "\n") {
             "${it.key}\t${it.value}"
         }
-        val written = write(indexFile, text)
-        if (written) forgetMissing(key(CHARACTER, character))
-        return written
+        return write(file, text)
     }
 
     /** The cached SVG document of the image at [url], or null when it is not cached. */
@@ -110,6 +132,13 @@ internal class WaniKaniStore(
     /** Records that WaniKani has no subject for [character], as observed on [epochDay]. */
     fun putMissingCharacter(character: String, epochDay: Long): Boolean =
         putMissing(key(CHARACTER, character), epochDay)
+
+    /** The epoch day WaniKani was last found to have no vocabulary subject for [word], or null. */
+    fun missingVocabulary(word: String): Long? = missing()[key(VOCABULARY, word)]
+
+    /** Records that WaniKani has no vocabulary subject for [word], as observed on [epochDay]. */
+    fun putMissingVocabulary(word: String, epochDay: Long): Boolean =
+        putMissing(key(VOCABULARY, word), epochDay)
 
     /** The epoch day WaniKani was last found to have no subject with [id], or null. */
     fun missingSubject(id: Int): Long? = missing()[key(SUBJECT, id.toString())]
@@ -259,6 +288,7 @@ internal class WaniKaniStore(
     private val imagesDir get() = File(dir, IMAGES)
     private val statsDir get() = File(dir, STATS)
     private val indexFile get() = File(dir, INDEX)
+    private val vocabularyIndexFile get() = File(dir, VOCABULARY_INDEX)
     private val missingFile get() = File(dir, MISSING)
     private val entitlementFile get() = File(dir, ENTITLEMENT)
 
@@ -267,6 +297,7 @@ internal class WaniKaniStore(
         const val IMAGES = "images"
         const val STATS = "stats"
         const val INDEX = "index.tsv"
+        const val VOCABULARY_INDEX = "vocabulary-index.tsv"
         const val MISSING = "missing.tsv"
         const val ENTITLEMENT = "entitlement.json"
 
@@ -276,8 +307,9 @@ internal class WaniKaniStore(
         /** What the whole cache may take before the least recently used content is deleted. */
         const val CACHE_BUDGET_BYTES = 50L * 1024 * 1024
 
-        /** The namespaces of the not-found answers: a character, or a subject id. */
+        /** The namespaces of the not-found answers: a kanji character, a vocabulary word, or a subject id. */
         const val CHARACTER = 'c'
+        const val VOCABULARY = 'w'
         const val SUBJECT = 'i'
 
         fun key(namespace: Char, value: String) = "$namespace:$value"

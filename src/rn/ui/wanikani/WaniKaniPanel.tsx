@@ -27,6 +27,7 @@ import * as GatenWaniKani from "../../native/GatenWaniKani";
 import type {
   KanjiSubject,
   RadicalSubject,
+  VocabularySubject,
   WaniKaniFailure,
   WaniKaniLookupResult,
   WaniKaniSubject,
@@ -35,13 +36,17 @@ import {Button, Icon, IconButton} from "../components";
 import {
   FIRST_SECTION_GAP,
   ReferenceBody,
+  ReferenceReading,
   ReferenceSection,
   ReferenceTile,
   ReferenceTileGroup,
   ReferenceValue,
 } from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
+import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
+import {PronunciationButton} from "../review/PronunciationButton";
+import {WaniKaniComposition} from "../review/WaniKaniAnswerDetails";
 import {useTheme} from "../theme";
 import {ProgressPips} from "./LookupProgressMark";
 import {filledPips, lookupRequests, requestKey, statusLine} from "./lookupProgressModel";
@@ -55,10 +60,11 @@ import {
   typeScale,
 } from "../tokens";
 
-/** What was tapped: a kanji by its character, or a radical by its WaniKani subject id. */
+/** What was tapped: a kanji by its character, a radical by its id, or a vocabulary word. */
 export type WaniKaniTarget =
   | {kind: "kanji"; character: string}
-  | {kind: "radical"; id: number};
+  | {kind: "radical"; id: number}
+  | {kind: "vocabulary"; word: string};
 
 export interface WaniKaniPanelProps {
   target: WaniKaniTarget;
@@ -150,7 +156,11 @@ export function WaniKaniPanel({
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
   const targetKey =
-    target.kind === "kanji" ? `kanji:${target.character}` : `radical:${target.id}`;
+    target.kind === "kanji"
+      ? `kanji:${target.character}`
+      : target.kind === "vocabulary"
+        ? `vocabulary:${target.word}`
+        : `radical:${target.id}`;
   // The answered page and the target it answers, together: a new target has no answer yet, the way
   // the Compose panel's `remember(target)` dropped it as it recomposed — so the skeleton is drawn
   // for the page being looked up rather than the last one's page under the new heading.
@@ -173,7 +183,9 @@ export function WaniKaniPanel({
         const result =
           target.kind === "kanji"
             ? await GatenWaniKani.lookupKanji(target.character, retryCount > 0)
-            : await GatenWaniKani.lookupRadical(target.id, retryCount > 0);
+            : target.kind === "vocabulary"
+              ? await GatenWaniKani.lookupVocabulary(target.word, retryCount > 0)
+              : await GatenWaniKani.lookupRadical(target.id, retryCount > 0);
         if (!cancelled) {
           setAnswer({key: targetKey, result, failure: null});
         }
@@ -197,14 +209,20 @@ export function WaniKaniPanel({
   const heading = subject
     ? subject.kind === "kanji"
       ? subject.character
-      : subject.primaryMeaning
+      : subject.kind === "vocabulary"
+        ? subject.characters
+        : subject.primaryMeaning
     : target.kind === "kanji"
       ? target.character
-      : "Radical";
-  // A kanji is this page's anchor, so it is drawn at the headword size before and after the lookup;
-  // a radical's anchor is its drawing, which lives in the body.
+      : target.kind === "vocabulary"
+        ? target.word
+        : "Radical";
+  // A kanji or word is this page's anchor, so it is drawn at the headword size before and after the
+  // lookup; a radical's anchor is its drawing, which lives in the body.
   const headingIsCharacter =
-    (subject !== null && subject.kind === "kanji") || target.kind === "kanji";
+    (subject !== null && (subject.kind === "kanji" || subject.kind === "vocabulary")) ||
+    target.kind === "kanji" ||
+    target.kind === "vocabulary";
 
   const body = (
     <View
@@ -230,6 +248,7 @@ export function WaniKaniPanel({
           flat={flat}
           kanji={lookup.subject.kind === "kanji" ? lookup.subject : null}
           radical={lookup.subject.kind === "radical" ? lookup.subject : null}
+          vocabulary={lookup.subject.kind === "vocabulary" ? lookup.subject : null}
           stale={lookup.stale}
           cacheFailure={lookup.cacheFailure}
           onRadical={onRadical}
@@ -242,7 +261,9 @@ export function WaniKaniPanel({
           message={
             target.kind === "kanji"
               ? `WaniKani has no entry for ${target.character}.`
-              : "WaniKani has no entry for this radical."
+              : target.kind === "vocabulary"
+                ? `WaniKani has no entry for ${target.word}.`
+                : "WaniKani has no entry for this radical."
           }
         />
       )}
@@ -251,34 +272,36 @@ export function WaniKaniPanel({
           message={
             target.kind === "kanji"
               ? `${target.character} is above the levels your WaniKani account includes.`
-              : "This radical is above the levels your WaniKani account includes."
+              : target.kind === "vocabulary"
+                ? `${target.word} is above the levels your WaniKani account includes.`
+                : "This radical is above the levels your WaniKani account includes."
           }
         />
       )}
       {lookup?.status === "needsToken" && (
         <ReferenceNotice
-          message="Connect WaniKani to see kanji and radical pages here."
+          message="Connect WaniKani to see kanji, vocabulary and radical pages here."
           action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
         />
       )}
       {lookup?.status === "authRejected" && (
         <ReferenceNotice
-          message="WaniKani rejected the saved token. Connect WaniKani again to keep seeing kanji and radical pages here."
+          message="WaniKani rejected the saved token. Connect WaniKani again to keep seeing kanji, vocabulary and radical pages here."
           action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
         />
       )}
     </View>
   );
 
-  // A kanji's character is the page's anchor, so it sits in the heading row beside the page
-  // actions. A radical's anchor is its drawing and its name is the body's primary content: a
+  // A kanji's character or a word is the page's anchor, so it sits in the heading row beside the
+  // page actions. A radical's anchor is its drawing and its name is the body's primary content: a
   // heading here would say the name twice and leave a toolbar over the page. Only the overlay's
   // back action stays in that row for a radical.
-  const isKanjiPage = target.kind === "kanji";
+  const hasHeadingRow = target.kind !== "radical";
 
   return (
     <View style={styles.root}>
-      {isKanjiPage && !embedded ? (
+      {hasHeadingRow && !embedded ? (
         <View style={[
           styles.headerRow,
           !showBack && {...CONTENT_COLUMN, paddingHorizontal: contentInsetFor(width)},
@@ -327,7 +350,7 @@ export function WaniKaniPanel({
             )}
           </View>
         </View>
-      ) : !isKanjiPage ? (
+      ) : !hasHeadingRow ? (
         showBack && onBack && (
           <View style={styles.headerRow}>
             <IconButton
@@ -378,6 +401,7 @@ function KanjiStatusLine({character}: {character: string}) {
 function AvailableContent({
   kanji,
   radical,
+  vocabulary,
   stale,
   cacheFailure,
   onRadical,
@@ -387,6 +411,7 @@ function AvailableContent({
 }: {
   kanji: KanjiSubject | null;
   radical: RadicalSubject | null;
+  vocabulary: VocabularySubject | null;
   stale: boolean;
   cacheFailure: WaniKaniFailure | undefined;
   onRadical?: (id: number) => void;
@@ -398,7 +423,8 @@ function AvailableContent({
   flat: boolean;
 }) {
   const {colors, dark} = useTheme();
-  const subject: KanjiSubject | RadicalSubject | null = kanji ?? radical;
+  const subject: KanjiSubject | RadicalSubject | VocabularySubject | null =
+    kanji ?? radical ?? vocabulary;
   const meanings = subject?.meanings ?? [];
   const primaryMeaning = subject?.primaryMeaning ?? "";
   const alternates = meanings.filter((meaning) => meaning !== primaryMeaning);
@@ -466,6 +492,31 @@ function AvailableContent({
           )}
         </ReferenceSection>
       )}
+      {vocabulary != null &&
+        (vocabulary.readings.length > 0 ||
+          vocabulary.readingMnemonic.trim() !== "" ||
+          vocabulary.audios.length > 0) && (
+          <ReferenceSection title="Reading">
+            {(vocabulary.readings.length > 0 || vocabulary.audios.length > 0) && (
+              <ReferenceReading
+                readings={
+                  vocabulary.readings.length > 0
+                    ? vocabulary.readings
+                    : [vocabulary.characters]
+                }
+              >
+                <PronunciationButton
+                  subjectId={vocabulary.id}
+                  reading={vocabulary.readings[0] ?? vocabulary.characters}
+                  audios={vocabulary.audios}
+                />
+              </ReferenceReading>
+            )}
+            {vocabulary.readingMnemonic.trim() !== "" && (
+              <ReferenceBody selectable>{vocabulary.readingMnemonic}</ReferenceBody>
+            )}
+          </ReferenceSection>
+        )}
       {kanji != null && kanji.components.length > 0 && onRadical != null && (
         <ReferenceSection title="Radical composition">
           <ReferenceTileGroup>
@@ -483,6 +534,14 @@ function AvailableContent({
               );
             })}
           </ReferenceTileGroup>
+        </ReferenceSection>
+      )}
+      {vocabulary != null && (
+        <WaniKaniComposition type={vocabulary.type} components={vocabulary.components} />
+      )}
+      {vocabulary != null && vocabulary.contextSentences.length > 0 && (
+        <ReferenceSection title="Example sentences">
+          <ReferenceExampleList examples={vocabulary.contextSentences} />
         </ReferenceSection>
       )}
       {(cacheFailure !== undefined || stale) && (

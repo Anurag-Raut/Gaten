@@ -60,7 +60,7 @@ internal fun decodeSubjectBody(text: String): SubjectBody {
  * Every subject in a `GET /subjects` collection response; items of other kinds are dropped.
  *
  * Null when the body is not a collection at all: a malformed answer and an empty one mean different
- * things to the caller - "try again" against "WaniKani has no such kanji" - and must not be confused.
+ * things to the caller - "try again" against "WaniKani has no such subject" - and must not be confused.
  */
 internal fun decodeSubjectCollection(text: String): List<DecodedSubject>? {
     val items = jsonObject(text)?.optJSONArray("data") ?: return null
@@ -505,15 +505,22 @@ private fun jsonObject(text: String): JSONObject? = try {
     null
 }
 
-/** The public subject in one resource object, or null when it is not a kanji or a radical. */
+/** The public subject in one resource object, or null when it is not a kind the reference decodes. */
 private fun decodeSubject(resource: JSONObject): DecodedSubject? {
     val id = resource.optInt("id", 0)
     if (id <= 0) return null
     val data = resource.optJSONObject("data") ?: return null
     val kind = resource.optionalText("object")
-    if (kind != "kanji" && kind != "radical") return null
+    if (kind != "kanji" && kind != "radical" && kind != "vocabulary" && kind != "kana_vocabulary") return null
 
-    val meanings = decodeMeanings(data.optJSONArray("meanings"))
+    val isVocabulary = kind == "vocabulary" || kind == "kana_vocabulary"
+    val meanings = if (isVocabulary) {
+        // Reuse the review/lesson vocabulary decoder: accepted meanings, whitelist included, primary
+        // first, falling back to the slug when nothing is accepted.
+        decodeReviewMeanings(data).ifEmpty { data.optionalText("slug")?.let { listOf(it) } ?: return null }
+    } else {
+        decodeMeanings(data.optJSONArray("meanings"))
+    }
     val characters = data.optionalText("characters")
     // A subject with no meanings at all is not expected, and a radical's slug is its meaning
     // downcased: it is the last thing to fall back on so a chip is never blank.
@@ -522,26 +529,28 @@ private fun decodeSubject(resource: JSONObject): DecodedSubject? {
     val level = data.optInt("level", 0)
     val documentUrl = decodeDocumentUrl(data.optionalText("document_url"))
     val meaningMnemonic = markedWaniKaniText(data.optionalText("meaning_mnemonic") ?: "")
-    val subject = if (kind == "kanji") {
-        val character = characters ?: return null
-        WaniKaniSubject.Kanji(
-            id = id,
-            character = character,
-            level = level,
-            onyomi = decodeReadings(data.optJSONArray("readings"), "onyomi"),
-            kunyomi = decodeReadings(data.optJSONArray("readings"), "kunyomi"),
-            // Only the ids: the client fills the character, name and image in from the cache, so a
-            // subject can be shown while its components are still unknown.
-            components = decodeIds(data.optJSONArray("component_subject_ids"))
-                .map { WaniKaniComponent(it, null, null) },
-            meanings = meanings,
-            primaryMeaning = primaryMeaning,
-            meaningMnemonic = meaningMnemonic,
-            readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
-            documentUrl = documentUrl
-        )
-    } else {
-        WaniKaniSubject.Radical(
+    val subject = when (kind) {
+        "kanji" -> {
+            val character = characters ?: return null
+            WaniKaniSubject.Kanji(
+                id = id,
+                character = character,
+                level = level,
+                onyomi = decodeReadings(data.optJSONArray("readings"), "onyomi"),
+                kunyomi = decodeReadings(data.optJSONArray("readings"), "kunyomi"),
+                // Only the ids: the client fills the character, name and image in from the cache, so a
+                // subject can be shown while its components are still unknown.
+                components = decodeIds(data.optJSONArray("component_subject_ids"))
+                    .map { WaniKaniComponent(it, null, null) },
+                meanings = meanings,
+                primaryMeaning = primaryMeaning,
+                meaningMnemonic = meaningMnemonic,
+                readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
+                documentUrl = documentUrl
+            )
+        }
+
+        "radical" -> WaniKaniSubject.Radical(
             id = id,
             character = characters,
             level = level,
@@ -551,8 +560,44 @@ private fun decodeSubject(resource: JSONObject): DecodedSubject? {
             svg = null,
             documentUrl = documentUrl
         )
+
+        else -> {
+            val word = characters ?: return null
+            WaniKaniSubject.Vocabulary(
+                id = id,
+                type = kind,
+                characters = word,
+                level = level,
+                readings = decodeReviewReadings(data.optJSONArray("readings")),
+                partsOfSpeech = decodeStrings(data.optJSONArray("parts_of_speech")),
+                components = decodeIds(data.optJSONArray("component_subject_ids"))
+                    .map { WaniKaniComponent(it, null, null) },
+                meanings = meanings,
+                primaryMeaning = primaryMeaning,
+                meaningMnemonic = meaningMnemonic,
+                readingMnemonic = if (kind == "kana_vocabulary") {
+                    ""
+                } else {
+                    markedWaniKaniText(data.optionalText("reading_mnemonic") ?: "")
+                },
+                contextSentences = decodeContextSentences(data.optJSONArray("context_sentences")),
+                audios = decodeAudiosFor(kind, data),
+                documentUrl = documentUrl
+            )
+        }
     }
     return DecodedSubject(id, level, decodeImageUrl(data.optJSONArray("character_images")), subject, resource.toString())
+}
+
+/** The strings in a JSON array, dropping anything that is not non-empty text. */
+private fun decodeStrings(array: JSONArray?): List<String> {
+    if (array == null) return emptyList()
+    val values = ArrayList<String>(array.length())
+    for (index in 0 until array.length()) {
+        val value = array.optString(index, "")
+        if (value.isNotEmpty()) values.add(value)
+    }
+    return values
 }
 
 /** The meanings, the primary one first, without repeats. */

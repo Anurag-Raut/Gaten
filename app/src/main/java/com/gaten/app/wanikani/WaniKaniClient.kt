@@ -819,6 +819,9 @@ internal class WaniKaniClient(
                 if (isSingleIdeograph(target.character)) lookupKanji(target.character, token, maxLevel, refresh)
                 else WaniKaniLookup.NoEntry
             is WaniKaniTarget.Radical -> lookupRadical(target.id, token, maxLevel, refresh)
+            is WaniKaniTarget.Vocabulary ->
+                if (target.word.isNotBlank()) lookupVocabulary(target.word, token, maxLevel, refresh)
+                else WaniKaniLookup.NoEntry
         }
     }
 
@@ -836,7 +839,11 @@ internal class WaniKaniClient(
         if (!refresh) {
             if (cachedId != null) {
                 val cached = store.subject(cachedId)?.let { decodeSubjectResource(it) }
-                if (cached != null) return fromCache(cached, maxLevel, stale = false)
+                if (cached != null && cached.subject is WaniKaniSubject.Kanji &&
+                    cached.subject.character == character
+                ) {
+                    return fromCache(cached, maxLevel, stale = false)
+                }
             } else if (isMissingFresh(store.missingCharacter(character))) {
                 // WaniKani had no subject for this character when it was last asked, and that answer
                 // is still young enough to trust: tapping it again costs no request.
@@ -880,11 +887,72 @@ internal class WaniKaniClient(
         }
     }
 
+    /**
+     * The vocabulary (or kana vocabulary) of [word], by slug: `types=vocabulary,kana_vocabulary`
+     * plus `slugs=<word>` returns at most the one word WaniKani knows with those characters.
+     */
+    private suspend fun lookupVocabulary(
+        word: String,
+        token: String,
+        maxLevel: Int,
+        refresh: Boolean
+    ): WaniKaniLookup {
+        val cachedId = store.vocabularyIndex()[word]
+        if (!refresh) {
+            if (cachedId != null) {
+                val cached = store.subject(cachedId)?.let { decodeSubjectResource(it) }
+                if (cached != null && cached.subject is WaniKaniSubject.Vocabulary &&
+                    cached.subject.characters == word
+                ) {
+                    return fromCache(cached, maxLevel, stale = false)
+                }
+            } else if (isMissingFresh(store.missingVocabulary(word))) {
+                return WaniKaniLookup.NoEntry
+            }
+        }
+        val query = listOf("types" to "vocabulary,kana_vocabulary", "slugs" to word)
+        return when (val fetch = api.get("subjects", query, token)) {
+            is WaniKaniFetch.Body -> {
+                val subjects = decodeSubjectCollection(fetch.text)
+                if (subjects == null) {
+                    fromCacheOrFailure(cachedId, maxLevel, WaniKaniFailure.MALFORMED)
+                } else {
+                    val vocabulary = subjects.firstOrNull {
+                        it.subject is WaniKaniSubject.Vocabulary && it.subject.characters == word
+                    }
+                    when {
+                        vocabulary == null -> {
+                            store.putMissingVocabulary(word, today())
+                            WaniKaniLookup.NoEntry
+                        }
+                        vocabulary.level > maxLevel -> WaniKaniLookup.Restricted
+                        else -> {
+                            val writes = CacheWrites()
+                            cache(vocabulary, writes)
+                            refreshComponents(vocabulary, token, writes, refresh)
+                            WaniKaniLookup.Available(
+                                render(vocabulary, refetchImages = true, maxLevel, writes),
+                                cached = false,
+                                stale = false,
+                                cacheFailure = writes.failure
+                            )
+                        }
+                    }
+                }
+            }
+            WaniKaniFetch.Unauthorized -> WaniKaniLookup.AuthRejected
+            WaniKaniFetch.NotFound -> WaniKaniLookup.NoEntry
+            is WaniKaniFetch.Failed -> fromCacheOrFailure(cachedId, maxLevel, fetch.failure)
+        }
+    }
+
     /** A subject by id: the radical behind a component of a kanji that is already on screen. */
     private suspend fun lookupRadical(id: Int, token: String, maxLevel: Int, refresh: Boolean): WaniKaniLookup {
         if (!refresh) {
             val cached = store.subject(id)?.let { decodeSubjectResource(it) }
-            if (cached != null) return fromCache(cached, maxLevel, stale = false)
+            if (cached != null && cached.subject is WaniKaniSubject.Radical) {
+                return fromCache(cached, maxLevel, stale = false)
+            }
             if (isMissingFresh(store.missingSubject(id))) return WaniKaniLookup.NoEntry
         }
         return when (val fetch = api.get("subjects/$id", emptyList(), token)) {
@@ -896,6 +964,10 @@ internal class WaniKaniClient(
                 }
                 is SubjectBody.Subject -> {
                     val subject = body.decoded
+                    if (subject.subject !is WaniKaniSubject.Radical) {
+                        store.putMissingSubject(id, today())
+                        return WaniKaniLookup.NoEntry
+                    }
                     when {
                         subject.level > maxLevel -> WaniKaniLookup.Restricted
                         else -> {
@@ -1002,8 +1074,11 @@ internal class WaniKaniClient(
      */
     private fun cache(decoded: DecodedSubject, writes: CacheWrites) {
         writes.note(store.saveSubject(decoded.id, decoded.json))
-        val subject = decoded.subject
-        if (subject is WaniKaniSubject.Kanji) writes.note(store.putIndex(subject.character, decoded.id))
+        when (val subject = decoded.subject) {
+            is WaniKaniSubject.Kanji -> writes.note(store.putIndex(subject.character, decoded.id))
+            is WaniKaniSubject.Vocabulary -> writes.note(store.putVocabularyIndex(subject.characters, decoded.id))
+            is WaniKaniSubject.Radical -> Unit
+        }
     }
 
     /**
@@ -1021,8 +1096,11 @@ internal class WaniKaniClient(
         refresh: Boolean
     ) {
         val subject = decoded.subject
-        if (subject !is WaniKaniSubject.Kanji) return
-        val ids = subject.components.map { it.id }
+        val ids = when (subject) {
+            is WaniKaniSubject.Kanji -> subject.components.map { it.id }
+            is WaniKaniSubject.Vocabulary -> subject.components.map { it.id }
+            is WaniKaniSubject.Radical -> return
+        }
         val wanted = if (refresh) ids else ids.filter { store.subject(it) == null }
         if (wanted.isEmpty()) return
         val fetch = api.get("subjects", listOf("ids" to wanted.joinToString(",")), token)
@@ -1052,25 +1130,36 @@ internal class WaniKaniClient(
             is WaniKaniSubject.Radical ->
                 subject.copy(svg = imageOf(subject.character, decoded.imageUrl, refetchImages, writes))
             is WaniKaniSubject.Kanji -> subject.copy(
-                components = subject.components.map { component ->
-                    val cached = store.subject(component.id)?.let { decodeSubjectResource(it) }
-                    // A component shows its own level's name, so the subscription is checked against
-                    // that subject rather than assumed from the kanji that named it: the cache could
-                    // hold a component the account no longer grants, or a payload whose level differs
-                    // from the one that referenced it. The bare id is still a chip to tap.
-                    if (cached == null || cached.level > maxLevel) {
-                        component
-                    } else {
-                        if (refetchImages) prefetchImage(cached, writes)
-                        WaniKaniComponent(
-                            id = component.id,
-                            character = cached.subject.characterOrNull,
-                            name = cached.subject.primaryMeaning
-                        )
-                    }
-                }
+                components = resolveComponents(subject.components, refetchImages, maxLevel, writes)
+            )
+            is WaniKaniSubject.Vocabulary -> subject.copy(
+                components = resolveComponents(subject.components, refetchImages, maxLevel, writes)
             )
         }
+
+    /** Fills each component in from the cache, keeping the bare id for one the grant does not cover. */
+    private suspend fun resolveComponents(
+        components: List<WaniKaniComponent>,
+        refetchImages: Boolean,
+        maxLevel: Int,
+        writes: CacheWrites
+    ): List<WaniKaniComponent> = components.map { component ->
+        val cached = store.subject(component.id)?.let { decodeSubjectResource(it) }
+        // A component shows its own level's name, so the subscription is checked against that subject
+        // rather than assumed from the kanji or vocabulary that named it: the cache could hold a
+        // component the account no longer grants, or a payload whose level differs from the one that
+        // referenced it. The bare id is still a chip to tap.
+        if (cached == null || cached.level > maxLevel) {
+            component
+        } else {
+            if (refetchImages) prefetchImage(cached, writes)
+            WaniKaniComponent(
+                id = component.id,
+                character = cached.subject.characterOrNull,
+                name = cached.subject.primaryMeaning
+            )
+        }
+    }
 
     /**
      * Caches the image of a component that has no character to be drawn as, while WaniKani is being
@@ -1175,6 +1264,7 @@ private val WaniKaniSubject.characterOrNull: String?
     get() = when (this) {
         is WaniKaniSubject.Kanji -> character
         is WaniKaniSubject.Radical -> character
+        is WaniKaniSubject.Vocabulary -> characters
     }
 
 /**

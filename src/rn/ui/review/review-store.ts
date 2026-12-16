@@ -348,6 +348,7 @@ export interface ReviewState {
   step: ReviewStep;
   deck: AnkiDeckResult | null;
   busy: boolean;
+  expandedVocabulary: string | null;
   expandedKanji: string | null;
   expandedRadical: number | null;
   /** Whether an Anki rating is still held on the device, and so can be taken back. */
@@ -1026,6 +1027,7 @@ class ReviewStore {
     step: { kind: "opening", source: "anki" },
     deck: null,
     busy: false,
+    expandedVocabulary: null,
     expandedKanji: null,
     expandedRadical: null,
     canUndo: false,
@@ -1155,7 +1157,7 @@ class ReviewStore {
   }
 
   private collapseDetails() {
-    this.set({ expandedKanji: null, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: null, expandedRadical: null });
   }
 
   /**
@@ -2708,11 +2710,18 @@ class ReviewStore {
     }, HELD_IDLE_FLUSH_MS);
   }
 
+  /** Toggles the inline details: the open word closes them, another one swaps them, and the kanji
+   *  and radical under them go back with either. */
+  toggleVocabulary(word: string) {
+    const open = this.state.expandedVocabulary !== word ? word : null;
+    this.set({ expandedVocabulary: open, expandedKanji: null, expandedRadical: null });
+  }
+
   /** Toggles the inline details: the open kanji closes them, another one swaps them, and the
-   *  radical under them goes back with either. */
+   *  radical under them and any vocabulary page go back with either. */
   toggleKanji(character: string) {
     const open = this.state.expandedKanji !== character ? character : null;
-    this.set({ expandedKanji: open, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: open, expandedRadical: null });
   }
 
   /** Toggles one radical inside the open details. */
@@ -2724,7 +2733,7 @@ class ReviewStore {
 
   /** Closes the inline details from the panel's own control. */
   closeDetails() {
-    this.set({ expandedKanji: null, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: null, expandedRadical: null });
   }
 
   /**

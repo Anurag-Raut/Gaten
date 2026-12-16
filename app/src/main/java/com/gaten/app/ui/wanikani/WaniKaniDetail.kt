@@ -159,11 +159,16 @@ internal fun WaniKaniDetailPanel(
     // modest title here instead of shouting at the same size.
     val heading = when {
         subject is WaniKaniSubject.Kanji -> subject.character
+        subject is WaniKaniSubject.Vocabulary -> subject.characters
         subject is WaniKaniSubject.Radical -> subject.primaryMeaning
         target is WaniKaniTarget.Kanji -> target.character
+        target is WaniKaniTarget.Vocabulary -> target.word
         else -> stringResource(R.string.wk_radical)
     }
-    val headingIsCharacter = subject is WaniKaniSubject.Kanji || target is WaniKaniTarget.Kanji
+    val headingIsCharacter = subject is WaniKaniSubject.Kanji ||
+        subject is WaniKaniSubject.Vocabulary ||
+        target is WaniKaniTarget.Kanji ||
+        target is WaniKaniTarget.Vocabulary
 
     Column(modifier = modifier.fillMaxWidth()) {
         PageHeader(
@@ -207,6 +212,9 @@ internal fun WaniKaniDetailPanel(
                             is WaniKaniTarget.Kanji ->
                                 stringResource(R.string.wk_no_entry_kanji, target.character)
 
+                            is WaniKaniTarget.Vocabulary ->
+                                stringResource(R.string.wk_no_entry_vocabulary, target.word)
+
                             is WaniKaniTarget.Radical ->
                                 stringResource(R.string.wk_no_entry_radical)
                         },
@@ -221,6 +229,9 @@ internal fun WaniKaniDetailPanel(
                         text = when (target) {
                             is WaniKaniTarget.Kanji ->
                                 stringResource(R.string.wk_restricted_kanji, target.character)
+
+                            is WaniKaniTarget.Vocabulary ->
+                                stringResource(R.string.wk_restricted_vocabulary, target.word)
 
                             is WaniKaniTarget.Radical ->
                                 stringResource(R.string.wk_restricted_radical)
@@ -381,6 +392,32 @@ private fun SubjectPage(
                 ) {
                     subject.components.forEach { component ->
                         ComponentAction(component, type, onClick = { onRadical(component.id) })
+                    }
+                }
+            }
+            Mnemonic(R.string.wk_meaning_mnemonic, subject.meaningMnemonic, type)
+            Mnemonic(R.string.wk_reading_mnemonic, subject.readingMnemonic, type)
+        }
+
+        is WaniKaniSubject.Vocabulary -> {
+            Caption(stringResource(R.string.wk_level, subject.level), type)
+            Meanings(subject.primaryMeaning, subject.meanings, type)
+            if (subject.readings.isNotEmpty()) {
+                Readings(stringResource(R.string.wk_reading), subject.readings, type)
+            }
+            if (subject.components.isNotEmpty()) {
+                Caption(stringResource(R.string.wk_kanji), type)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    subject.components.forEach { component ->
+                        Text(
+                            text = component.character ?: component.name ?: "…",
+                            style = type.headword,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
