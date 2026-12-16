@@ -241,6 +241,23 @@ class MediaPauserTest {
     }
 
     @Test
+    fun twoPlayingSessionsOfOneAppAreBothPausedAndBothResumed() {
+        val tabA = FakeSession("com.android.chrome", playing).apply { stateAfterPause = paused }
+        val tabB = FakeSession("com.android.chrome", playing).apply { stateAfterPause = paused }
+        val fixture = Fixture(listOf(tabA, tabB))
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(1, tabA.pauseCalls)
+        assertEquals(1, tabB.pauseCalls)
+        assertEquals(1, tabA.playCalls)
+        assertEquals(1, tabB.playCalls)
+    }
+
+    @Test
     fun aSecondPauseWhileHoldingStopsANewlyPlayingSessionAndResumesEachOnce() {
         val youtube = FakeSession("com.google.android.youtube", playing).apply {
             stateAfterPause = paused

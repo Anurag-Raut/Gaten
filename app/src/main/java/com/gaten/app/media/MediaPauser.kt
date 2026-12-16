@@ -297,6 +297,9 @@ class MediaPauser internal constructor(
         // it: a stale controller in the list used to end this loop silently, so every session after
         // it — YouTube included — was never paused and no line was ever logged.
         val pausedNow = mutableListOf<MediaSessionHandle>()
+        // Entries from an earlier pause of this cycle; only those are merged by package, so two
+        // sessions of one app paused together (two playing browser tabs) are both played back.
+        val recordedEarlier = paused.size
         var anyPausedOrStopped = false
         for (controller in active) {
             val state = try {
@@ -319,9 +322,9 @@ class MediaPauser internal constructor(
                 // The state read above — before the pause was dispatched — is what resume restores
                 // by; re-reading after the call would race the player's own state update.
                 if (!abandoned) {
-                    val recorded = paused.indexOfFirst {
-                        it.first.packageName == controller.packageName
-                    }
+                    val recorded = (0 until recordedEarlier).firstOrNull {
+                        paused[it].first.packageName == controller.packageName
+                    } ?: -1
                     if (recorded >= 0) {
                         paused[recorded] = controller to state
                     } else {
