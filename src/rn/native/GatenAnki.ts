@@ -8,6 +8,7 @@
  * a localised message.
  */
 import { NativeModules } from "react-native";
+import type {SentenceBox} from "./GatenLookupSheet";
 
 /** Whether review can run on this device. */
 export type AnkiStatus = "notInstalled" | "needsPermission" | "ready";
@@ -32,12 +33,13 @@ export interface HeldState {
 
 /** The card a token answers, as the queue described it. */
 export interface ServedCard {
-  /** The only thing grade() may answer with; spent by the first grade that reaches it. */
+  /** The only thing grade() may answer with, spent by the first grade that reaches it. */
   token: number;
   noteId: number;
   ord: number;
   buttonLabels: string[];
   mediaFiles: string[];
+  remaining?: number | null;
 }
 
 /** What the queue answered: the next card to rate, or none, the newest rating maybe still held. */
@@ -68,6 +70,12 @@ export type GradeResult = HeldState & ({ result: "held"; seq: number } | { resul
 export type UndoResult = HeldState &
   (({ kind: "undone"; seq: number } & ServedCard) | { kind: "nothing" });
 
+/** What can be done to the card on screen besides rating it. */
+export type CardAction = "bury" | "suspend" | "delete";
+
+/** What a card action did: done, or nothing (a stale screen). */
+export type CardActionResult = HeldState & { result: "done" | "ignored" };
+
 /** One note a removal would delete. */
 export interface RemovableNote {
   noteId: number;
@@ -89,13 +97,40 @@ export interface AnkiPreferencesResult {
   tags: string;
   modelId: number | null;
   modelFields: string[];
-  /** One AnkiField name per field of the chosen note type: EXPRESSION, READING, MEANING or EMPTY. */
   fieldSources: string[];
   front: string;
   back: string;
   css: string;
+  cardStyle: AnkiCardStyle;
+  imageMode: AnkiImageMode;
+  reviewButtons: AnkiReviewButtons;
   /** Why the stored configuration is refused, when it is: DECK, TAGS, FRONT, BACK, CSS or MAPPING. */
   validationError: AnkiSettingsError | null;
+}
+
+export type AnkiCardStyle = "WORD" | "SENTENCE";
+
+export type AnkiImageMode = "NONE" | "SPOTLIGHT" | "FULL";
+
+export type AnkiReviewButtons = "FOUR_BUTTONS" | "TWO_BUTTONS";
+
+export type AnkiCardImageMode = "none" | "spotlight" | "full" | "uri";
+
+export interface AnkiCardInput {
+  expression: string;
+  reading: string;
+  meaning: string;
+  sentence?: string;
+  sentenceFront?: boolean;
+  imageMode?: AnkiCardImageMode;
+  imageUri?: string;
+  sentenceBoxes?: SentenceBox[];
+  cropToSentence?: boolean;
+}
+
+export interface AnkiImagePreview {
+  uri: string | null;
+  hasScreenshot: boolean;
 }
 
 export type AnkiSettingsError =
@@ -121,17 +156,21 @@ interface GatenAnkiNative {
   card(noteId: number, ord: number): Promise<AnkiCardResult>;
   grade(token: number, ease: number, timeTakenMs: number): Promise<GradeResult>;
   undo(): Promise<UndoResult>;
+  cardAction(token: number, action: CardAction): Promise<CardActionResult>;
   flush(): Promise<HeldState>;
   collection(): Promise<AnkiCollectionResult>;
   modelFields(modelId: number): Promise<string[]>;
-  addNote(card: { expression: string; reading: string; meaning: string }): Promise<
-    "added" | "duplicate"
-  >;
-  removalPlan(card: { expression: string; reading: string; meaning: string }): Promise<RemovalPlan>;
-  removeNotes(
-    card: { expression: string; reading: string; meaning: string },
-    noteIds: number[]
-  ): Promise<null>;
+  addNote(card: AnkiCardInput): Promise<"added" | "duplicate">;
+  removalPlan(card: AnkiCardInput): Promise<RemovalPlan>;
+  removeNotes(card: AnkiCardInput, noteIds: number[]): Promise<null>;
+  generateImagePreview(
+    imageMode: AnkiCardImageMode,
+    sentenceBoxes: SentenceBox[] | null,
+    cropToSentence: boolean
+  ): Promise<AnkiImagePreview>;
+  hasScreenshot(): Promise<boolean>;
+  pickGalleryImage(): Promise<string | null>;
+  hasAllCachedMedia(mediaFiles: string[]): Promise<boolean>;
   getPreferences(): Promise<AnkiPreferencesResult>;
   savePreferences(settings: AnkiPreferencesResult): Promise<AnkiSettingsError | null>;
   /** Null means all decks (the default); an empty list means no decks selected. */
@@ -143,7 +182,7 @@ interface GatenAnkiNative {
     glosses: string[];
     pos: string[];
   }): Promise<boolean>;
-  isDuplicate(card: { expression: string; reading: string; meaning: string }): Promise<boolean>;
+  isDuplicate(card: AnkiCardInput): Promise<boolean>;
   requestPermission(): Promise<boolean>;
   openAnkiDroid(): Promise<boolean>;
 }
@@ -206,6 +245,14 @@ export function undo(): Promise<UndoResult> {
   return GatenAnki.undo();
 }
 
+/**
+ * Buries, suspends or deletes the card the token was issued for. AnkiDroid is told at once, so undo
+ * does not cover it. Deleting removes the card's whole note.
+ */
+export function cardAction(token: number, action: CardAction): Promise<CardActionResult> {
+  return GatenAnki.cardAction(token, action);
+}
+
 /** Sends every held rating, oldest first; a rejection leaves the unsent ones held. */
 export function flush(): Promise<HeldState> {
   return GatenAnki.flush();
@@ -222,26 +269,18 @@ export function modelFields(modelId: number): Promise<string[]> {
 }
 
 /** Adds one note into the configured deck; `duplicate` when the note is already there. */
-export function addNote(card: {
-  expression: string;
-  reading: string;
-  meaning: string;
-}): Promise<"added" | "duplicate"> {
+export function addNote(card: AnkiCardInput): Promise<"added" | "duplicate"> {
   return GatenAnki.addNote(card);
 }
 
 /** What removing [card] would delete, read before the reader confirms it. Writes nothing. */
-export function removalPlan(card: {
-  expression: string;
-  reading: string;
-  meaning: string;
-}): Promise<RemovalPlan> {
+export function removalPlan(card: AnkiCardInput): Promise<RemovalPlan> {
   return GatenAnki.removalPlan(card);
 }
 
 /** Deletes the confirmed notes of [card], with their cards and review history. */
 export function removeNotes(
-  card: { expression: string; reading: string; meaning: string },
+  card: AnkiCardInput,
   noteIds: number[]
 ): Promise<null> {
   return GatenAnki.removeNotes(card, noteIds);
@@ -271,11 +310,7 @@ export function shareToAnkiDroid(entry: {
  * settings. A provider failure, a broken configuration or a vanished note type reads as `false`
  * — never an error.
  */
-export function isDuplicate(card: {
-  expression: string;
-  reading: string;
-  meaning: string;
-}): Promise<boolean> {
+export function isDuplicate(card: AnkiCardInput): Promise<boolean> {
   return GatenAnki.isDuplicate(card);
 }
 
@@ -310,4 +345,24 @@ export function getStudyDeckIds(): Promise<number[] | null> {
 /** Saves selected review deck ids independently of the export destination. */
 export function saveStudyDeckIds(ids: number[] | null): Promise<void> {
   return GatenAnki.saveStudyDeckIds(ids);
+}
+
+export function generateImagePreview(
+  imageMode: AnkiCardImageMode,
+  sentenceBoxes: SentenceBox[] | null = null,
+  cropToSentence: boolean = true
+): Promise<AnkiImagePreview> {
+  return GatenAnki.generateImagePreview(imageMode, sentenceBoxes, cropToSentence);
+}
+
+export function hasScreenshot(): Promise<boolean> {
+  return GatenAnki.hasScreenshot();
+}
+
+export function pickGalleryImage(): Promise<string | null> {
+  return GatenAnki.pickGalleryImage();
+}
+
+export function hasAllCachedMedia(mediaFiles: string[]): Promise<boolean> {
+  return GatenAnki.hasAllCachedMedia(mediaFiles);
 }

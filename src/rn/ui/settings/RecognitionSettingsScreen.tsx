@@ -29,8 +29,11 @@ import type {
   RecognitionSettings,
 } from "../../native/GatenRecognition";
 import {Button, Icon} from "../components";
+import {ModelOptionsMenu} from "../ModelOptionsMenu";
+import {DeleteModelConfirmDialog} from "../DeleteModelConfirmDialog";
 import {DownloadBar} from "../DownloadBar";
 import {DownloadConfirmDialog} from "../DownloadConfirmDialog";
+import type {IconName} from "../icons";
 import {downloadProgressText} from "../onboarding/onboarding-steps";
 import {PressableScale} from "../PressableScale";
 import {
@@ -73,6 +76,7 @@ function RecommendedBadge({label}: {label: string}) {
 
 /** One selectable engine: title, the benefit line, and a check on the selected one. */
 function ModeRow({
+  icon,
   title,
   summary,
   summaryLive = false,
@@ -80,8 +84,10 @@ function ModeRow({
   badge,
   selected,
   disabled,
+  trailing,
   onPress,
 }: {
+  icon: IconName;
   title: string;
   summary: string;
   /** Announce a changing state line (a running download) as it replaces the benefit line. */
@@ -90,51 +96,56 @@ function ModeRow({
   badge?: string;
   selected: boolean;
   disabled?: boolean;
+  trailing?: React.ReactNode;
   onPress: () => void;
 }) {
   const {colors} = useTheme();
   return (
-    <PressableScale
-      accessibilityRole="radio"
-      accessibilityState={{selected, disabled}}
-      accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
-      accessibilityHint={summary}
-      disabled={disabled}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: spacing.m,
-        minHeight: 60,
-        paddingVertical: spacing.m,
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      <RowIcon name="text_snippet" />
-      <View style={{flex: 1, minWidth: 0}}>
-        <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
-          <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
-          {badge != null && <RecommendedBadge label={badge} />}
-        </View>
-        <Text
-          accessibilityLiveRegion={summaryLive ? "polite" : undefined}
-          style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
-        >
-          {summary}
-        </Text>
-        {status != null && (
+    <View style={{flexDirection: "row", alignItems: "center"}}>
+      <PressableScale
+        accessibilityRole="radio"
+        accessibilityState={{selected, disabled}}
+        accessibilityLabel={badge != null ? `${title}, ${badge}` : title}
+        accessibilityHint={summary}
+        disabled={disabled}
+        onPress={onPress}
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: spacing.m,
+          minHeight: 60,
+          paddingVertical: spacing.m,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >
+        <RowIcon name={icon} />
+        <View style={{flex: 1, minWidth: 0}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: spacing.s}}>
+            <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>{title}</Text>
+            {badge != null && <RecommendedBadge label={badge} />}
+          </View>
           <Text
-            style={[
-              typeScale.labelMedium,
-              {color: colors.onSurfaceVariant, marginTop: spacing.xs},
-            ]}
+            accessibilityLiveRegion={summaryLive ? "polite" : undefined}
+            style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.xs}]}
           >
-            {status}
+            {summary}
           </Text>
-        )}
-      </View>
-      {selected && <Icon name="check" size={20} color={colors.accent} />}
-    </PressableScale>
+          {status != null && (
+            <Text
+              style={[
+                typeScale.labelMedium,
+                {color: colors.onSurfaceVariant, marginTop: spacing.xs},
+              ]}
+            >
+              {status}
+            </Text>
+          )}
+        </View>
+        {selected && <Icon name="check" size={20} color={colors.accent} />}
+      </PressableScale>
+      {trailing}
+    </View>
   );
 }
 
@@ -143,18 +154,20 @@ function EngineRow({
   engine,
   selected,
   downloading,
+  deleting = false,
   progress,
   disabled,
   onPress,
+  onDelete,
 }: {
   engine: EngineStatus;
   selected: boolean;
   downloading: boolean;
-  /** The live report for this engine, or null before the first event. */
+  deleting?: boolean;
   progress: DownloadProgress | null;
   disabled?: boolean;
-  /** Selects an installed engine; for one that is not installed, asks to download it. */
   onPress: () => void;
+  onDelete?: () => void;
 }) {
   const {colors} = useTheme();
   // A running download with no event yet still says it is working: the module may be delivering
@@ -174,6 +187,7 @@ function EngineRow({
   return (
     <View>
       <ModeRow
+        icon={engine.bundled ? "text_snippet" : "memory"}
         title={engine.name}
         summary={summary}
         summaryLive={progressShown != null}
@@ -181,6 +195,16 @@ function EngineRow({
         badge={engine.recommended ? "Recommended" : undefined}
         selected={selected}
         disabled={disabled}
+        trailing={
+          !engine.bundled && engine.installed && !downloading && onDelete != null ? (
+            <ModelOptionsMenu
+              bytes={engine.downloadBytes}
+              deleting={deleting}
+              disabled={disabled}
+              onDelete={onDelete}
+            />
+          ) : undefined
+        }
         onPress={onPress}
       />
       {!engine.installed && progressShown != null && (
@@ -219,6 +243,8 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
   // The engine whose confirmation dialog is open. It is deliberately not the same state as
   // [requested]: the row must keep its normal not-installed state until the reader confirms.
   const [confirming, setConfirming] = useState<EngineStatus | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<EngineStatus | null>(null);
+  const [deleting, setDeleting] = useState(false);
   // One mode save at a time: the native writes run on a multi-threaded IO dispatcher, so two quick
   // taps must not race which persisted value wins.
   const [saving, setSaving] = useState(false);
@@ -351,6 +377,54 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
     if (mounted.current) startDownload(engine.id);
   };
 
+  const requestDelete = (engine: EngineStatus) => {
+    if (
+      deleting ||
+      saving ||
+      requested !== null ||
+      confirming !== null ||
+      confirmingDelete !== null ||
+      nativeDownloading.includes(engine.id)
+    ) {
+      return;
+    }
+    setConfirmingDelete(engine);
+  };
+
+  const cancelDeleteRequest = () => {
+    if (mounted.current) setConfirmingDelete(null);
+  };
+
+  const startDelete = () => {
+    if (!mounted.current || deleting || saving || requested !== null) return;
+    readSeq.current += 1;
+    setDeleting(true);
+    void GatenRecognition.deleteOcrPack()
+      .then((next) => {
+        if (mounted.current) {
+          setSettings(next);
+          setProgress(null);
+        }
+      })
+      .catch((error: unknown) => {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : "The model could not be deleted.";
+        void GatenPlatform.toast(message);
+        refresh();
+      })
+      .finally(() => {
+        if (mounted.current) setDeleting(false);
+      });
+  };
+
+  const confirmDelete = () => {
+    if (confirmingDelete == null) return;
+    setConfirmingDelete(null);
+    if (mounted.current) startDelete();
+  };
+
   const mode = settings?.mode ?? ML_KIT;
   const engines = settings?.engines ?? [];
 
@@ -368,10 +442,14 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
               engine={engine}
               selected={mode === engine.id}
               downloading={requested === engine.id || nativeDownloading.includes(engine.id)}
+              deleting={deleting}
               progress={progress?.engine === engine.id ? progress : null}
-              disabled={saving}
+              disabled={saving || deleting}
               onPress={() =>
                 engine.installed ? selectMode(engine.id) : requestDownload(engine)
+              }
+              onDelete={
+                !engine.bundled && engine.installed ? () => requestDelete(engine) : undefined
               }
             />
           ))}
@@ -383,6 +461,14 @@ export function RecognitionSettingsScreen({onClose}: {onClose: () => void}) {
           bytes={confirming.downloadBytes}
           onCancel={cancelDownloadRequest}
           onConfirm={confirmDownload}
+        />
+      )}
+      {confirmingDelete != null && (
+        <DeleteModelConfirmDialog
+          kind="ocr"
+          bytes={confirmingDelete.downloadBytes}
+          onCancel={cancelDeleteRequest}
+          onConfirm={confirmDelete}
         />
       )}
     </>

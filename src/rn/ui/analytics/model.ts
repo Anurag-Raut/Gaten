@@ -625,13 +625,10 @@ export function daysOnLevel(
 }
 
 /**
- * The mean of the finished levels' durations, in fractional days, or null when no level has a
- * measurable run. The level the snapshot names is left out even when its run has a pass time — the
- * average is what a level costs, and the level the account is standing on is the one run whose cost
- * is not settled yet — and so is anything above it, which a snapshot's level makes impossible and a
- * stale history could still carry.
+ * Median days across measurable, passed levels below the current level. Exclude the current
+ * level even if already passed, and ignore stale history above it.
  */
-export function averageLevelDays(
+export function medianLevelDays(
   history: LevelAttempt[],
   now: number,
   currentLevel: number
@@ -649,12 +646,14 @@ export function averageLevelDays(
   if (days.length === 0) {
     return null;
   }
-  return days.reduce((sum, day) => sum + day, 0) / days.length;
+  days.sort((a, b) => a - b);
+  const middle = Math.floor(days.length / 2);
+  return days.length % 2 === 1 ? days[middle] : (days[middle - 1] + days[middle]) / 2;
 }
 
 /**
  * Days on a level as the headline says them: whole days, so "5 days on this level" reads as time
- * elapsed rather than as a measurement — the chart and the average are where the tenths belong. Null
+ * elapsed rather than as a measurement — the chart and the median are where the tenths belong. Null
  * when the start is unknown, because a sentence with a hole in it is worse than no sentence at all.
  */
 export function daysOnLevelLabel(days: number | null): string | null {

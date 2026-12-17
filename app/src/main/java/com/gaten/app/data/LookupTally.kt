@@ -28,8 +28,12 @@ import org.json.JSONObject
  * Each word also keeps the entry snapshot its last lookup carried (the recent-lookups shape), so Home
  * can draw and open it without asking the dictionary again.
  *
- * The rules live in [TallyBook], which knows nothing of Android, so they are tested on the JVM; this
- * object only reads and writes the one preferences key under one lock.
+ * The reader can hide a word from Home's "Looked up often" for good. The hidden ids live under their
+ * own key ([HiddenFrequent]), apart from the tally, so pruning a word's old lookups never brings it
+ * back; a hidden word is still counted, and only [top] leaves it out.
+ *
+ * The rules live in [TallyBook] and [HiddenFrequent], which know nothing of Android, so they are
+ * tested on the JVM; this object only reads and writes the preferences keys under one lock.
  */
 object LookupTally {
     const val WINDOW_MS = 30L * 24 * 60 * 60 * 1000
@@ -41,6 +45,7 @@ object LookupTally {
 
     private const val PREFERENCES = "gaten_lookup_tally"
     private const val KEY = "tally"
+    private const val HIDDEN_KEY = "hidden_from_frequent"
 
     private val mutex = Mutex()
 
@@ -66,9 +71,38 @@ object LookupTally {
         }
     }
 
-    /** The words looked up at least [minCount] times in the window, most often first. */
+    private fun readHidden(context: Context): HiddenFrequent =
+        HiddenFrequent.fromJson(preferences(context).getString(HIDDEN_KEY, null))
+
+    /**
+     * The words looked up at least [minCount] times in the window, most often first, without the ones
+     * the reader hid from the frequent list. Hidden words are left out before [limit] is applied, so
+     * the list still fills from the words below them.
+     */
     suspend fun top(context: Context, now: Long, minCount: Int = 2, limit: Int): List<TallyRow> =
-        mutex.withLock { withContext(Dispatchers.IO) { read(context).top(now, minCount, limit) } }
+        mutex.withLock {
+            withContext(Dispatchers.IO) {
+                read(context).top(now, minCount, limit, readHidden(context).ids)
+            }
+        }
+
+    /** Hides [entryId] from the frequent list for good; its lookups keep being counted. */
+    suspend fun hideFromFrequent(context: Context, entryId: Int) =
+        updateHidden(context) { it.hide(entryId) }
+
+    /** Shows [entryId] in the frequent list again — the undo of [hideFromFrequent]. */
+    suspend fun unhideFromFrequent(context: Context, entryId: Int) =
+        updateHidden(context) { it.unhide(entryId) }
+
+    private suspend fun updateHidden(context: Context, change: (HiddenFrequent) -> Unit) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val hidden = readHidden(context)
+            change(hidden)
+            if (!preferences(context).edit().putString(HIDDEN_KEY, hidden.toJson()).commit()) {
+                throw IOException("The hidden word was not saved")
+            }
+        }
+    }
 
     /** How many times the word [entryId] was looked up in the window. */
     suspend fun count(context: Context, entryId: Int, now: Long): Int =
@@ -112,9 +146,10 @@ class TallyBook private constructor(
     fun count(entryId: Int, now: Long): Int =
         words[entryId]?.lookups?.count { inWindow(it.at, now) } ?: 0
 
-    fun top(now: Long, minCount: Int, limit: Int): List<TallyRow> =
-        words.values
-            .map { word ->
+    fun top(now: Long, minCount: Int, limit: Int, hidden: Set<Int> = emptySet()): List<TallyRow> =
+        words.entries
+            .filter { it.key !in hidden }
+            .map { (_, word) ->
                 val recent = word.lookups.filter { inWindow(it.at, now) }
                 TallyRow(word.entry, recent.size, recent.maxOfOrNull { it.at } ?: Long.MIN_VALUE)
             }
@@ -178,6 +213,39 @@ class TallyBook private constructor(
                 words[key.toInt()] = Word(value.getJSONObject("entry"), lookups)
             }
             return TallyBook(words)
+        }
+    }
+}
+
+/**
+ * The entry ids the reader hid from Home's "Looked up often", stored as a JSON array of ids. Hiding
+ * is for good: nothing prunes this set, and an id stays hidden whether or not the word is still in
+ * the tally.
+ */
+class HiddenFrequent private constructor(private val hidden: MutableSet<Int>) {
+    val ids: Set<Int> get() = hidden.toSet()
+
+    operator fun contains(entryId: Int): Boolean = entryId in hidden
+
+    fun hide(entryId: Int) {
+        require(entryId != 0) { "Entry id is missing" }
+        hidden.add(entryId)
+    }
+
+    fun unhide(entryId: Int) {
+        hidden.remove(entryId)
+    }
+
+    fun toJson(): String = JSONArray().apply { hidden.sorted().forEach { put(it) } }.toString()
+
+    companion object {
+        fun empty(): HiddenFrequent = HiddenFrequent(mutableSetOf())
+
+        /** Reads the stored value; null or blank is an empty set, anything unreadable throws. */
+        fun fromJson(stored: String?): HiddenFrequent {
+            if (stored.isNullOrBlank()) return empty()
+            val array = JSONArray(stored)
+            return HiddenFrequent(MutableList(array.length()) { array.getInt(it) }.toMutableSet())
         }
     }
 }

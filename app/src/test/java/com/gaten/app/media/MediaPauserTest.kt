@@ -8,6 +8,7 @@ package com.gaten.app.media
 
 import android.media.session.PlaybackState
 import android.view.KeyEvent
+import com.gaten.app.ui.captions.CaptionMediaHold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -226,7 +227,9 @@ class MediaPauserTest {
 
     @Test
     fun aSessionIsStoppedAtMostOncePerCycle() {
-        val youtube = FakeSession("com.google.android.youtube", playing)
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
         val fixture = Fixture(listOf(youtube))
 
         fixture.pauser.pause()
@@ -235,6 +238,103 @@ class MediaPauserTest {
         fixture.runPending()
 
         assertEquals(1, youtube.pauseCalls)
+    }
+
+    @Test
+    fun twoPlayingSessionsOfOneAppAreBothPausedAndBothResumed() {
+        val tabA = FakeSession("com.android.chrome", playing).apply { stateAfterPause = paused }
+        val tabB = FakeSession("com.android.chrome", playing).apply { stateAfterPause = paused }
+        val fixture = Fixture(listOf(tabA, tabB))
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(1, tabA.pauseCalls)
+        assertEquals(1, tabB.pauseCalls)
+        assertEquals(1, tabA.playCalls)
+        assertEquals(1, tabB.playCalls)
+    }
+
+    @Test
+    fun aSecondPauseWhileHoldingStopsANewlyPlayingSessionAndResumesEachOnce() {
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
+        val music = FakeSession("com.spotify.music", paused)
+        val fixture = Fixture(listOf(youtube, music))
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        assertEquals(1, youtube.pauseCalls)
+        assertEquals(0, music.pauseCalls)
+
+        // The user starts another player while the first pause still holds.
+        music.state = playing
+        music.stateAfterPause = paused
+        fixture.pauser.pause()
+        fixture.runPending()
+
+        assertEquals(1, youtube.pauseCalls)
+        assertEquals(1, music.pauseCalls)
+
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(1, youtube.playCalls)
+        assertEquals(1, music.playCalls)
+    }
+
+    @Test
+    fun aReplayedSessionIsPausedAgainAndResumedOnce() {
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
+        val fixture = Fixture(listOf(youtube))
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        assertEquals(1, youtube.pauseCalls)
+
+        // The user manually presses play on the video while the hold stays open.
+        youtube.state = playing
+        fixture.pauser.pause()
+        fixture.runPending()
+
+        assertEquals(2, youtube.pauseCalls)
+
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(1, youtube.playCalls)
+    }
+
+    @Test
+    fun aLookupWhileCaptionsStayPausedStopsAVideoTheUserRestarted() {
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
+        val fixture = Fixture(listOf(youtube))
+        val hold = CaptionMediaHold(
+            pause = { fixture.pauser.pause() },
+            resume = { fixture.pauser.resume() },
+            discard = { fixture.pauser.discard() }
+        )
+
+        hold.acquire(CaptionMediaHold.Owner.SESSION)
+        fixture.runPending()
+        assertEquals(1, youtube.pauseCalls)
+
+        youtube.state = playing
+        hold.acquire(CaptionMediaHold.Owner.LOOKUP)
+        fixture.runPending()
+        assertEquals(2, youtube.pauseCalls)
+
+        hold.release(CaptionMediaHold.Owner.LOOKUP)
+        hold.release(CaptionMediaHold.Owner.SESSION)
+        fixture.runPending()
+        assertEquals(1, youtube.playCalls)
     }
 
     // --- one bad session must not take the rest with it ---
@@ -289,7 +389,7 @@ class MediaPauserTest {
     @Test
     fun withoutNotificationAccessTheKeyEventsAreThePauseAndThePlay() {
         val youtube = FakeSession("com.google.android.youtube", playing)
-        val fixture = Fixture(listOf(youtube), access = false)
+        val fixture = Fixture(listOf(youtube), access = false, musicActive = true)
 
         fixture.pauser.pause()
         fixture.runPending()
@@ -307,30 +407,10 @@ class MediaPauserTest {
     }
 
     @Test
-    fun aDeniedSessionLookupFallsBackToTheKeyEvent() {
-        val fixture = Fixture(listOf(FakeSession("com.google.android.youtube", playing)))
-        fixture.sessions.denied = true
-
-        fixture.pauser.pause()
-        fixture.runPending()
-
-        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
-    }
-
-    @Test
-    fun aDeadSessionServiceFallsBackToTheKeyEvent() {
-        val fixture = Fixture(listOf(FakeSession("com.google.android.youtube", playing)))
-        fixture.sessions.broken = RuntimeException("media session service is gone")
-
-        fixture.pauser.pause()
-        fixture.runPending()
-
-        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
-    }
-
-    @Test
     fun theKeyEventOnlyFiresWhenNothingWasPausableAndMusicIsPlaying() {
-        val youtube = FakeSession("com.google.android.youtube", playing)
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
         val withSession = Fixture(listOf(youtube), musicActive = true)
         withSession.pauser.pause()
         withSession.runPending()
@@ -345,6 +425,224 @@ class MediaPauserTest {
         sessionless.pauser.pause()
         sessionless.runPending()
         assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), sessionless.keys.dispatched)
+    }
+
+    @Test
+    fun aPausedSessionGetsThePauseKeyButIsNeverResumedWithAPlayKey() {
+        // Chrome keeps its audio stream open for seconds after a pause: the session already says
+        // PAUSED while isMusicActive still says true. The pause key still goes out for sessionless
+        // playback, but it is not recorded for resume: a play key would start the paused session.
+        for (state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED)) {
+            val chrome = FakeSession("com.android.chrome", MediaPlayback(state, 0f))
+            val fixture = Fixture(listOf(chrome), musicActive = true)
+
+            fixture.pauser.pause()
+            fixture.runPending()
+
+            assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+            assertEquals(0, chrome.pauseCalls)
+
+            fixture.pauser.resume()
+            fixture.runPending()
+
+            assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+            assertEquals(0, chrome.pauseCalls)
+            assertEquals(0, chrome.playCalls)
+        }
+    }
+
+    @Test
+    fun aSessionThatDoesNotSayItIsPausedStillGetsTheMediaKeyFallback() {
+        // A player can be audible while its session reports nothing usable.
+        for (state in listOf(null, MediaPlayback(PlaybackState.STATE_NONE, 0f))) {
+            val fixture = Fixture(
+                listOf(FakeSession("com.example.silent", state)),
+                musicActive = true
+            )
+
+            fixture.pauser.pause()
+            fixture.runPending()
+            fixture.pauser.resume()
+            fixture.runPending()
+
+            assertEquals(
+                listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
+                fixture.keys.dispatched
+            )
+        }
+    }
+
+    @Test
+    fun aPlayingSessionThatRefusesThePauseStillGetsTheKeyBesideAPausedOne() {
+        val broken = FakeSession("com.example.broken", playing).apply { pauseThrows = true }
+        val idle = FakeSession("com.android.chrome", paused)
+        val fixture = Fixture(listOf(broken, idle), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.runPending()
+
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+    }
+
+    // --- the media key fallbacks: only what was playing is paused and resumed ---
+
+    @Test
+    fun withoutAccessSilenceGetsNoPauseKeyAndNoPlayKey() {
+        assertSilenceIsLeftAlone(Fixture(access = false, musicActive = false))
+    }
+
+    @Test
+    fun deniedSessionsLeaveSilenceAlone() {
+        val fixture = Fixture(musicActive = false)
+        fixture.sessions.denied = true
+
+        assertSilenceIsLeftAlone(fixture)
+    }
+
+    @Test
+    fun deniedSessionsStillPauseAndPlayBackPlayingMedia() {
+        val fixture = Fixture(musicActive = true)
+        fixture.sessions.denied = true
+
+        assertPlaybackIsPausedAndPlayedBack(fixture)
+    }
+
+    @Test
+    fun unreadableSessionsLeaveSilenceAlone() {
+        val fixture = Fixture(musicActive = false)
+        fixture.sessions.broken = IllegalStateException("the media session service is gone")
+
+        assertSilenceIsLeftAlone(fixture)
+    }
+
+    @Test
+    fun unreadableSessionsStillPauseAndPlayBackPlayingMedia() {
+        val fixture = Fixture(musicActive = true)
+        fixture.sessions.broken = IllegalStateException("the media session service is gone")
+
+        assertPlaybackIsPausedAndPlayedBack(fixture)
+    }
+
+    @Test
+    fun anAbandonedKeyEventPauseRecordsNothingToStartAgain() {
+        val fixture = Fixture(access = false, musicActive = true)
+
+        fixture.pauser.pause(delayMs = 100)
+        fixture.pauser.discard()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+    }
+
+    @Test
+    fun aKeyEventWithoutAccessStillPausesWhileHoldingAndIsRecordedOnce() {
+        val fixture = Fixture(access = false, musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(
+            listOf(
+                KeyEvent.KEYCODE_MEDIA_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY
+            ),
+            fixture.keys.dispatched
+        )
+    }
+
+    // --- the delayed verification of a pause that was ignored ---
+
+    @Test
+    fun aPlayerStillPlayingAtVerificationGetsOnePauseKeyAndResumeSendsPlayKey() {
+        val youtube = FakeSession("com.google.android.youtube", playing)
+        val fixture = Fixture(listOf(youtube), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.runPending()
+
+        assertEquals(1, youtube.pauseCalls)
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertEquals(
+            listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
+            fixture.keys.dispatched
+        )
+        assertEquals(1, youtube.playCalls)
+    }
+
+    @Test
+    fun resumeCancelsTheVerificationSoNoPauseKeyIsSentAfterClose() {
+        val youtube = FakeSession("com.google.android.youtube", playing)
+        val fixture = Fixture(listOf(youtube), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.executor.runNext()
+        assertEquals(1, youtube.pauseCalls)
+        assertTrue(fixture.keys.dispatched.isEmpty())
+
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertTrue(fixture.keys.dispatched.isEmpty())
+        assertEquals(1, youtube.playCalls)
+    }
+
+    @Test
+    fun discardMakesTheVerificationDoNothing() {
+        val youtube = FakeSession("com.google.android.youtube", playing)
+        val fixture = Fixture(listOf(youtube), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.executor.runNext()
+        fixture.pauser.discard()
+        fixture.runPending()
+
+        assertTrue(fixture.keys.dispatched.isEmpty())
+    }
+
+    @Test
+    fun releaseDropsAnArmedVerification() {
+        val youtube = FakeSession("com.google.android.youtube", playing)
+        val fixture = Fixture(listOf(youtube), musicActive = true)
+
+        fixture.pauser.pause()
+        fixture.executor.runNext()
+        fixture.pauser.release()
+        fixture.runPending()
+
+        assertTrue(fixture.keys.dispatched.isEmpty())
+    }
+
+    private fun assertSilenceIsLeftAlone(fixture: Fixture) {
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resume()
+        fixture.runPending()
+
+        assertTrue(fixture.keys.dispatched.isEmpty())
+    }
+
+    private fun assertPlaybackIsPausedAndPlayedBack(fixture: Fixture) {
+        fixture.pauser.pause()
+        fixture.runPending()
+        assertEquals(listOf(KeyEvent.KEYCODE_MEDIA_PAUSE), fixture.keys.dispatched)
+
+        fixture.pauser.resume()
+        fixture.runPending()
+        assertEquals(
+            listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY),
+            fixture.keys.dispatched
+        )
     }
 
     // --- teardown ---
@@ -399,7 +697,7 @@ class MediaPauserTest {
 
     private class FakeSession(
         override val packageName: String,
-        private var state: MediaPlayback?
+        var state: MediaPlayback?
     ) : MediaSessionHandle {
 
         var pauseCalls = 0

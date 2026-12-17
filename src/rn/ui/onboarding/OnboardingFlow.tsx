@@ -6,7 +6,7 @@
 
 /**
  * The first-run setup flow: three pages, one per thing a reader sets up before the app is theirs —
- * lookup mode, AnkiDroid, WaniKani — and two steps inside each page.
+ * lookup mode, AnkiDroid, WaniKani — and two or three steps inside each page.
  *
  * The shell shows it in place of the tabs while the stored onboarding step is below 3, and it is
  * shown on the first launch only. Each page does, or hands off to, the real setup for its item and
@@ -106,6 +106,7 @@ import {
   wanikaniPrimary,
   wanikaniSteps,
   type AdvanceGate,
+  type MediaPauseFact,
 } from "./onboarding-steps";
 import {
   cancelDownload,
@@ -144,6 +145,13 @@ const PAGES = [
       "Connect your WaniKani account to review kanji and vocabulary alongside your other study.",
   },
 ] as const;
+
+/**
+ * Why the lookup page asks for notification access, in the settings row's own words: without it the
+ * pause falls back to media keys, which cannot tell a paused video from a playing one.
+ */
+const MEDIA_PAUSE_DETAIL =
+  "Gaten pauses what's playing while you look a word up, then resumes it. Notification access lets it see whether a video is playing or paused, so a paused video stays paused.";
 
 /** The scene clock's three stops, one per page. */
 const STOPS: number[] = [0, 1, 2];
@@ -516,8 +524,8 @@ function NarrativeCopy({
  * The flow's one action area, drawn by the shell outside every page: it is the same element for the
  * whole flow, so a step change — or a swipe — only ever swaps a label, a disabled state and what the
  * press does. The filled action and the Skip are the two slots, with the save-error line above them.
- * The primary keeps its fill while a page is checking, and the buttons sit at the end of the page's
- * own scroller, so large text and short screens still reach them.
+ * The shell pins it below the scroller in one fixed position for every step, so the buttons never
+ * move with a page's height; the content scrolls above it.
  */
 const StepActions = memo(function StepActions({
   visual,
@@ -531,7 +539,7 @@ const StepActions = memo(function StepActions({
     return null;
   }
   return (
-    <View style={{gap: spacing.s, marginTop: spacing.xxl}}>
+    <View style={{gap: spacing.s}}>
       {/* Every child is keyed so the buttons keep their identity — and their surface — when a
           neighbour appears or goes, rather than being remounted in a new slot. */}
       {visual.saveError && (
@@ -1239,13 +1247,14 @@ export function OnboardingFlow({
 }
 
 /**
- * The persistent frame: the back row, the progress row, the artwork scene, and the scroller whose
- * content the pages fill. It is mounted once for the whole flow, so the scene is never rebuilt as
- * the reader moves between pages.
+ * The persistent frame: the back row, the progress row, the artwork scene, the scroller whose
+ * content the pages fill, and the action area pinned below that scroller. It is mounted once for the
+ * whole flow, so the scene is never rebuilt as the reader moves between pages.
  *
  * The artwork sits above the scroller rather than inside it, which is what lets one card survive a
- * step change; a large text size or a short viewport still drops it entirely, and the actions stay
- * at the end of the page's own scroller — never a pinned footer that has hidden them.
+ * step change; a large text size or a short viewport still drops it entirely. The actions sit in one
+ * fixed position under the scroller for every step, and the page content scrolls above them rather
+ * than under them.
  */
 function OnboardingShell({
   step,
@@ -1576,8 +1585,6 @@ function OnboardingShell({
     },
   );
 
-  // A new page starts at its own top: the scroller is one instance for the whole flow, so a reader
-  // who scrolled to reach the actions does not arrive on the next page already scrolled.
   const scrollRef = useRef<ScrollView>(null);
   // The keyboard takes the bottom of the page, and the artwork above the scroller would take most of
   // what is left. So the artwork recedes on the keyboard's own animation (the same recede the form
@@ -1698,7 +1705,7 @@ function OnboardingShell({
                 // A swipe's text rides the artwork's page coordinate, so copies travel outside the
                 // slot: clip at this viewport, and keep the three fixed copies attached on Android —
                 // a detached peer would not draw as its UI-thread transform brings it back in.
-                style={{overflow: "hidden"}}
+                style={{flex: 1, overflow: "hidden"}}
                 removeClippedSubviews={false}
                 showsVerticalScrollIndicator={false}
                 showsHorizontalScrollIndicator={false}
@@ -1708,7 +1715,7 @@ function OnboardingShell({
                   {
                     flexGrow: 1,
                     paddingHorizontal: inset,
-                    paddingBottom: insets.bottom + spacing.xl,
+                    paddingBottom: spacing.xl,
                   },
                 ]}
               >
@@ -1739,11 +1746,19 @@ function OnboardingShell({
                 <Animated.View key="steps" style={[{flexGrow: 1}, stepsStyle]}>
                   {children}
                 </Animated.View>
-                {/* The one action area, outside every page: the same element for the whole flow, so a
-                    step change or a swipe only swaps a label, a disabled state and what the press
-                    does. It stays in the scroller's own flow, so large text and short screens reach it. */}
-                <StepActions key="actions" visual={actions} busy={writePending} />
               </ScrollView>
+              <View
+                style={[
+                  CONTENT_COLUMN,
+                  {
+                    paddingHorizontal: inset,
+                    paddingTop: spacing.l,
+                    paddingBottom: insets.bottom + spacing.xl,
+                  },
+                ]}
+              >
+                <StepActions key="actions" visual={actions} busy={writePending} />
+              </View>
             </KeyboardAvoidingView>
           </View>
         </View>
@@ -1911,19 +1926,28 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   // Whether the app has come back to the foreground while this page was up: only then does an "off"
   // read mean "you returned without enabling it", rather than the first look at the page.
   const [returned, setReturned] = useState(false);
+  // Notification access: what lets the media pause read each player's own state, so a video the
+  // reader had paused is never played when the lookup closes. Granted in system Settings, so it is
+  // re-read on every return exactly like the lookup grant; "Not now" only moves past the row.
+  const [mediaPause, setMediaPause] = useState<MediaPauseFact>("checking");
+  const [mediaPauseDeclined, setMediaPauseDeclined] = useState(false);
+  // Where the reader is in a trip to Notification access: only a "not allowed" read after coming back
+  // from that trip means "you came back without allowing it", never a return from somewhere else.
+  const [mediaPauseTrip, setMediaPauseTrip] = useState<"none" | "away" | "returned">("none");
+  const [mediaPauseRevalidating, setMediaPauseRevalidating] = useState(false);
   const [medium, setMedium] = useState<OcrState>("checking");
   const [mediumBytes, setMediumBytes] = useState(0);
   const [mediumSelected, setMediumSelected] = useState(false);
+  const [mediumDeclined, setMediumDeclined] = useState(false);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [failure, setFailure] = useState<DownloadFailure | null>(null);
-  // The shared confirmation dialog. It is separate from [medium]: while it is open the row keeps
-  // its normal Download state, and "Downloading…" starts only after the reader confirms.
   const [confirmingDownload, setConfirmingDownload] = useState(false);
   // True while a foreground re-read is on its way: the shown success stays, but the beat waits.
   const [revalidating, setRevalidating] = useState(false);
   // True while the installed reader's own mode selection is being written: the advance waits for it.
   const [modeSettling, setModeSettling] = useState(false);
   const readSeq = useRef(0);
+  const mediaPauseSeq = useRef(0);
   const ocrSeq = useRef(0);
   // The mode switch fires once per observation of an installed reader, never once per re-read.
   const mediumApplied = useRef(false);
@@ -1966,6 +1990,35 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         if (!mounted.current || seq !== readSeq.current) return;
         setLookup("failed");
         setRevalidating(false);
+      });
+  }, []);
+
+  const readMediaPause = useCallback((showChecking: boolean) => {
+    mediaPauseSeq.current += 1;
+    const seq = mediaPauseSeq.current;
+    if (showChecking) setMediaPause("checking");
+    else setMediaPauseRevalidating(true);
+    void GatenPlatform.isNotificationAccessEnabled()
+      .then(
+        (enabled) => (enabled ? "allowed" : "notAllowed") as MediaPauseFact,
+        // A failed read is not a grant: the row stays open and the reader can still allow it.
+        () => "notAllowed" as MediaPauseFact,
+      )
+      .then((fact) => {
+        if (!mounted.current || seq !== mediaPauseSeq.current) return;
+        setMediaPause(fact);
+        setMediaPauseRevalidating(false);
+      });
+  }, []);
+
+  const openMediaPauseSettings = useCallback(() => {
+    setMediaPauseTrip("away");
+    void GatenPlatform.openNotificationListenerSettings()
+      .then((opened) => {
+        if (!opened) void GatenPlatform.toast("Could not open Notification Access settings");
+      })
+      .catch(() => {
+        void GatenPlatform.toast("Could not open Notification Access settings");
       });
   }, []);
 
@@ -2025,16 +2078,19 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
   // ride the same reads, so a download that finishes elsewhere resolves while the page is up.
   useEffect(() => {
     read(true);
+    readMediaPause(true);
     readOcr(true);
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") {
         setReturned(true);
+        setMediaPauseTrip((trip) => (trip === "away" ? "returned" : trip));
         read(false);
+        readMediaPause(false);
         readOcr(false);
       }
     });
     return () => subscription.remove();
-  }, [read, readOcr]);
+  }, [read, readMediaPause, readOcr]);
 
   // A download is native module state that outlives this page, so while one runs it is observed at a
   // low rate until it lands or the page goes — the settings screen's own pattern.
@@ -2096,35 +2152,60 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       .catch(() => {});
   }, [mediumSelected]);
 
-  const steps = lookupSteps({lookup, medium, mediumSelected});
-  const active = steps.step1 === "current" ? 1 : 2;
+  const steps = lookupSteps({
+    lookup,
+    mediaPause,
+    mediaPauseDeclined,
+    medium,
+    mediumSelected,
+    mediumDeclined,
+  });
+  const active =
+    steps.step1 === "current"
+      ? 1
+      : steps.step2 === "current"
+        ? 2
+        : steps.step3 === "current"
+          ? 3
+          : 4;
 
   const primary: Action =
     active === 2
-      ? // Done stays available while a download runs: the transfer is native state, so leaving the
-        // flow neither waits for it nor cancels it — only this row's explicit Cancel does.
-        {label: "Done", onPress: () => onAdvance(nextStep(step))}
-      : lookup === "checking"
+      ? mediaPause === "checking"
         ? {label: "Checking", onPress: () => {}, disabled: true}
-        : lookup === "failed"
-          ? {label: "Try again", onPress: () => read(true)}
-          : {label: "Turn on lookup mode", onPress: () => request()};
+        : {label: "Allow notification access", onPress: openMediaPauseSettings}
+      : active === 3
+        ? {label: "Continue", onPress: () => setMediumDeclined(true)}
+        : active === 4
+          ? {label: "Done", onPress: () => onAdvance(nextStep(step))}
+          : lookup === "checking"
+            ? {label: "Checking", onPress: () => {}, disabled: true}
+            : lookup === "failed"
+              ? {label: "Try again", onPress: () => read(true)}
+              : {label: "Turn on lookup mode", onPress: () => request()};
 
   const visual: StepVisual = {
     primary,
-    // The page verifies only when the grant is on *and* the better reader is installed and selected;
-    // the disclosure dialog and every read or write in flight hold the beat.
     done:
       steps.verified &&
       !dialogOpen &&
       !confirmingDownload &&
       !revalidating &&
+      !mediaPauseRevalidating &&
       !modeSettling &&
       medium !== "checking" &&
       medium !== "downloading",
-    skipLabel: "Skip",
-    skipAccessibilityLabel: "Skip lookup mode setup",
-    onSkip: () => onAdvance(nextStep(step)),
+    ...(active === 2
+      ? {
+          skipLabel: "Not now",
+          skipAccessibilityLabel: "Skip notification access for now",
+          onSkip: () => setMediaPauseDeclined(true),
+        }
+      : {
+          skipLabel: "Skip",
+          skipAccessibilityLabel: "Skip lookup mode setup",
+          onSkip: () => onAdvance(nextStep(step)),
+        }),
     saveError,
     onRetry,
   };
@@ -2163,7 +2244,7 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
       <StepList style={{marginTop: spacing.l}}>
         <StepRow
           index={1}
-          total={2}
+          total={3}
           status={steps.step1}
           title={steps.step1 === "done" ? "Lookup mode is on" : "Turn on lookup mode"}
           detail="Android needs Gaten as an accessibility service."
@@ -2176,9 +2257,24 @@ function LookupPage({step, onAdvance, saveError, onRetry, report}: PageProps) {
         </StepRow>
         <StepRow
           index={2}
-          total={2}
+          total={3}
           status={steps.step2}
           previousStatus={steps.step1}
+          title={steps.step2 === "done" ? "Videos pause correctly" : "Pause videos correctly"}
+          detail={MEDIA_PAUSE_DETAIL}
+          summary="Keep a paused video paused"
+        >
+          <Text style={[typeScale.description, {color: colors.onSurfaceVariant}]}>
+            {mediaPauseTrip === "returned" && mediaPause === "notAllowed"
+              ? "Still off. Turn on Gaten in Notification access."
+              : "Gaten doesn't read your notifications."}
+          </Text>
+        </StepRow>
+        <StepRow
+          index={3}
+          total={3}
+          status={steps.step3}
+          previousStatus={steps.step2}
           title="Choose text recognition"
           summary="Standard or Enhanced"
         >

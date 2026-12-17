@@ -20,7 +20,7 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
   return module.exports;
 }
 
-const {deriveWaniKaniHub} = loadTypeScript('src/rn/ui/review/wanikani-hub-model.ts', (name) =>
+const {deriveWaniKaniHub, hubLevelLabel} = loadTypeScript('src/rn/ui/review/wanikani-hub-model.ts', (name) =>
   name === './review-store' ? {LESSON_BATCH_SIZE: 5} : {},
 );
 const now = 1_800_000_000_000;
@@ -44,6 +44,7 @@ function hub(patch = {}) {
 
 function snapshot(patch = {}) {
   return {
+    level: 12,
     dueNow: 3,
     lessonsNow: 4,
     nextReviewAt: now + 15 * 60_000,
@@ -441,6 +442,7 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
   });
   const romaji = loadTypeScript('src/rn/ui/review/wanikani-romaji.ts');
   const meaningMatch = loadTypeScript('src/rn/ui/review/meaning-match.ts');
+  const sentenceCard = loadTypeScript('src/rn/ui/review/sentence-card.ts');
   const {reviewStore} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji') return romaji;
     if (name === './wanikani-lesson-steps') {
@@ -455,6 +457,7 @@ function buildStores(wkOverrides = {}, ankiOverrides = {}) {
       });
     }
     if (name === './meaning-match') return meaningMatch;
+    if (name === './sentence-card') return sentenceCard;
     if (name === '../../native/GatenAnki') return anki;
     if (name === '../../native/GatenWaniKani') return wk;
     if (name === '../anki/useAnkiDecks') return ankiDecks;
@@ -503,10 +506,11 @@ async function checkRight(store) {
 test('store opens a connected hub with loaded counts', async () => {
   const store = mockStore({
     isConfigured: async () => true,
-    refreshStats: async () => availableStats(),
+    refreshStats: async () => availableStats({level: 7}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing, 'hub snapshot');
+  assert.equal(hubLevelLabel(store.getState().step), 'Level 7');
   assert.equal(store.getState().step.summary.dueNow, 1);
   assert.equal(store.getState().step.summary.lessonsNow, 1);
   assert.equal(store.getState().step.refreshing, false);
@@ -1651,4 +1655,20 @@ test('a hidden pending lesson settles into its retained batch after re-entering 
   started.resolve({status: 'started'});
   await until(() => store.getState().step.pausedLesson?.quizIndex === 1, 'settled hidden lesson');
   assert.notStrictEqual(store.getState().step.pausedLesson, pending);
+});
+
+test('the level is stated from any confirmed snapshot, cached ones included', () => {
+  assert.equal(hubLevelLabel(hub({summary: snapshot()})), 'Level 12');
+  assert.equal(hubLevelLabel(hub({summary: snapshot({level: 3, sync: 'offline'})})), 'Level 3');
+  assert.equal(hubLevelLabel(hub({summary: snapshot({level: 60, sync: 'failed'})})), 'Level 60');
+});
+
+test('an unknown level draws no label at all', () => {
+  assert.equal(hubLevelLabel(hub()), null);
+  assert.equal(hubLevelLabel(hub({failed: true})), null);
+  assert.equal(hubLevelLabel(hub({summary: snapshot({level: 0})})), null);
+  assert.equal(hubLevelLabel(hub({summary: snapshot({level: undefined})})), null);
+  for (const connection of ['disconnected', 'expired']) {
+    assert.equal(hubLevelLabel(hub({connection, summary: snapshot()})), null);
+  }
 });

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import React from "react";
+import React, {useCallback, useMemo, useRef, useState} from "react";
 import {
   StyleSheet,
   Text,
@@ -16,9 +16,17 @@ import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
 import {shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
-import {displayHeadword, type FrequentLookup, type SearchResult} from "../../native/GatenDict";
-import {LookupWordRow} from "../search/LookupRows";
-import {useAnkiExport, type AnkiExport, type ExportState} from "../search/useAnkiExport";
+import {displayHeadword, type FrequentLookup} from "../../native/GatenDict";
+import {LookupWordRow, type LookupRowAction} from "../search/LookupRows";
+import {
+  ADD_FREQUENT_LABEL,
+  REMOVE_FREQUENT_LABEL,
+  frequentSwipeActions,
+  frequentSwipeHint,
+  showFrequentSwipeHint,
+  type FrequentRowEnter,
+} from "../search/frequentLookups";
+import {useAnkiExport} from "../search/useAnkiExport";
 import type {WordOrigin} from "../navigation";
 import type {HomeDashboardData} from "./useHomeDashboard";
 import {streakBannerLabel, streakWeekdaySourcePrefix} from "./streak";
@@ -31,6 +39,11 @@ import {
   StreakFlameMark,
   ToriiServiceMark,
 } from "./HomeArtwork";
+import {
+  FrequentSwipeRow,
+  useFrequentSwipeTips,
+  type FrequentSwipeRowHandle,
+} from "./FrequentSwipeRow";
 
 type HomeDashboardProps = {
   home: HomeDashboardData;
@@ -479,11 +492,6 @@ function ServiceCard({
   );
 }
 
-/**
- * The words the reader keeps looking up and does not have in Anki yet: the strongest hint of what is
- * worth a card. Each row opens the word, shows how often it was looked up in 30 days, and — when
- * AnkiDroid is connected — adds it to the configured deck in one tap, the way Word details does.
- */
 function FrequentLookups({
   home,
   onOpenWord,
@@ -495,6 +503,8 @@ function FrequentLookups({
 }) {
   const {colors} = useTheme();
   const {frequentLookups, frequentLookupsError, frequentLookupsStatus, frequentAnkiReady} = home;
+  const {tips, markSwiped} = useFrequentSwipeTips();
+  const showHint = showFrequentSwipeHint(tips, frequentLookups.length);
 
   return (
     <View style={styles.recentSection}>
@@ -503,6 +513,11 @@ function FrequentLookups({
           Looked up often
         </Text>
       </View>
+      {showHint ? (
+        <Text style={[typeScale.bodySmall, styles.frequentHint, {color: colors.onSurfaceVariant}]}>
+          {frequentSwipeHint(frequentAnkiReady)}
+        </Text>
+      ) : null}
       {frequentLookups.length > 0 ? (
         <View style={styles.recentList}>
           {frequentLookups.map((row, index) => (
@@ -511,7 +526,13 @@ function FrequentLookups({
               row={row}
               last={index === frequentLookups.length - 1}
               canAdd={frequentAnkiReady}
+              enter={home.frequentRowEnter(row.entry.id)}
+              rollbackVersion={home.frequentRollbackVersion(row.entry.id)}
+              onSwiped={markSwiped}
               onOpen={() => onOpenWord(row.entry.id, "home")}
+              onBeginAdd={() => home.beginAddFrequent(row)}
+              onCompleteAddLeave={() => home.completeAddFrequentLeave(row)}
+              onRemove={() => home.hideFrequent(row)}
             />
           ))}
         </View>
@@ -562,104 +583,126 @@ function FrequentLookups({
   );
 }
 
-/** One word looked up often: the shared lookup row, its count, and the one-tap add. */
 function FrequentLookupRow({
   row,
   last,
   canAdd,
+  enter,
+  rollbackVersion,
+  onSwiped,
   onOpen,
+  onBeginAdd,
+  onCompleteAddLeave,
+  onRemove,
 }: {
   row: FrequentLookup;
   last: boolean;
   canAdd: boolean;
+  enter: FrequentRowEnter;
+  rollbackVersion: number;
+  onSwiped: () => void;
   onOpen: () => void;
+  onBeginAdd: () => void;
+  onCompleteAddLeave: () => void;
+  onRemove: () => void;
 }) {
   const {colors} = useTheme();
   const anki = useAnkiExport();
   const exportState = anki.exportFor(row.entry.id);
+  const swipeRef = useRef<FrequentSwipeRowHandle>(null);
+  const [leaving, setLeaving] = useState(false);
   const failure = exportState.kind === "failed" ? exportState.message : null;
+  const frozenFailureRef = useRef<string | null>(failure);
+  if (!leaving) {
+    frozenFailureRef.current = failure;
+  }
+  const shownFailure = leaving ? frozenFailureRef.current : failure;
+  const swipe = frequentSwipeActions(canAdd, exportState.kind);
+  const actions = useMemo(() => swipe, [swipe.right, swipe.left, swipe.busy]);
+  const frozenActionsRef = useRef(actions);
+  if (!leaving) {
+    frozenActionsRef.current = actions;
+  }
+  const activeActions = leaving ? frozenActionsRef.current : actions;
+  const headword = displayHeadword(row.entry);
+
+  const triggerAdd = useCallback(() => {
+    swipeRef.current?.leave("add");
+  }, []);
+
+  const triggerRemove = useCallback(() => {
+    swipeRef.current?.leave("remove");
+  }, []);
+
+  const handleLeaveStart = useCallback(
+    (outcome: "add" | "remove") => {
+      if (outcome === "add") onBeginAdd();
+    },
+    [onBeginAdd],
+  );
+
+  const handleLeaveComplete = useCallback(
+    (outcome: "add" | "remove", fromSwipe: boolean) => {
+      if (fromSwipe) onSwiped();
+      if (outcome === "add") onCompleteAddLeave();
+      else onRemove();
+    },
+    [onCompleteAddLeave, onRemove, onSwiped],
+  );
+
+  const a11yActions: LookupRowAction[] = [];
+  if (activeActions.right === "add") a11yActions.push({label: ADD_FREQUENT_LABEL, run: triggerAdd});
+  if (activeActions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: triggerRemove});
+  const dividerStyle = !last ? {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant} : undefined;
+  const footer =
+    shownFailure != null ? (
+      <Text
+        accessibilityLiveRegion="polite"
+        style={[typeScale.bodySmall, styles.frequentFailure, {color: colors.error}]}
+      >
+        Could not add {headword} to Anki. {shownFailure}
+      </Text>
+    ) : null;
+
   return (
-    <View>
+    <FrequentSwipeRow
+      ref={swipeRef}
+      actions={activeActions}
+      enter={enter}
+      rollbackVersion={rollbackVersion}
+      dividerStyle={dividerStyle}
+      footer={footer}
+      onLeaveStart={handleLeaveStart}
+      onLeaveComplete={handleLeaveComplete}
+      onLeavingChange={setLeaving}
+    >
       <LookupWordRow
         hit={row.entry}
-        last={last && failure == null}
+        last
         onPress={onOpen}
+        actions={a11yActions}
+        onLongPress={activeActions.left ? triggerRemove : undefined}
         trailing={
-          <>
+          !leaving && activeActions.busy ? (
+            <View
+              accessible
+              accessibilityLabel={`Adding ${headword} to Anki`}
+              accessibilityState={{busy: true}}
+              style={styles.frequentBusy}
+            >
+              <BusySpinner size={18} color={colors.accent} />
+            </View>
+          ) : (
             <Text
               accessibilityLabel={`Looked up ${row.count} times`}
               style={[typeScale.labelLarge, styles.frequentCount, {color: colors.accent}]}
             >
               {row.count}×
             </Text>
-            {canAdd ? <QuickAddButton entry={row.entry} anki={anki} exportState={exportState} /> : null}
-          </>
+          )
         }
       />
-      {failure != null ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[
-            typeScale.bodySmall,
-            styles.frequentFailure,
-            {color: colors.error},
-            !last && {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant},
-          ]}
-        >
-          Could not add {displayHeadword(row.entry)} to Anki. {failure}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-/**
- * The row's `+`: the same add Word details' button runs (the shared export store), so a word added
- * here reads as added there. A spinner while it runs, a check once it is in, the error glyph — which
- * tries again — when it failed. The row goes on the next read of the list.
- */
-function QuickAddButton({
-  entry,
-  anki,
-  exportState,
-}: {
-  entry: SearchResult;
-  anki: AnkiExport;
-  exportState: ExportState;
-}) {
-  const {colors} = useTheme();
-  const headword = displayHeadword(entry);
-  const busy = exportState.kind === "busy" || exportState.kind === "checking" || exportState.kind === "removing";
-  const done = exportState.kind === "done";
-  const failed = exportState.kind === "failed";
-  const label = done
-    ? `${headword} is in Anki`
-    : failed
-      ? `Could not add ${headword} to Anki. Try again`
-      : busy
-        ? `Adding ${headword} to Anki`
-        : `Add ${headword} to Anki`;
-  return (
-    <PressableScale
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{disabled: busy || done, busy}}
-      disabled={busy || done}
-      onPress={() => void anki.addToAnki(entry)}
-      style={styles.quickAddTarget}
-    >
-      <View style={[styles.quickAdd, {backgroundColor: failed ? colors.errorContainer : colors.accentSubtle}]}>
-        {busy ? (
-          <BusySpinner size={18} color={colors.accent} />
-        ) : (
-          <Icon
-            name={done ? "check" : failed ? "error" : "add"}
-            size={20}
-            color={failed ? colors.error : colors.accent}
-          />
-        )}
-      </View>
-    </PressableScale>
+    </FrequentSwipeRow>
   );
 }
 
@@ -747,9 +790,9 @@ const styles = StyleSheet.create({
   recentStatusText: {textAlign: "center"},
   errorMessage: {marginTop: spacing.xs},
   recentError: {minHeight: 48, justifyContent: "center", alignItems: "center"},
-  frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right"},
+  frequentCount: {fontVariant: ["tabular-nums"], minWidth: 24, textAlign: "right", marginRight: spacing.m},
+  // The spinner stands where the count was, in the same lane.
+  frequentBusy: {minWidth: 24, alignItems: "flex-end", justifyContent: "center", marginRight: spacing.m},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
-  // 44 dp of target around a 32 dp filled disc, so the glyph stays quiet and the tap stays easy.
-  quickAddTarget: {minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center"},
-  quickAdd: {width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center"},
+  frequentHint: {marginTop: spacing.xs},
 });

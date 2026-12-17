@@ -16,9 +16,18 @@
  */
 import {useSyncExternalStore} from "react";
 import * as GatenAnki from "../../native/GatenAnki";
-import type {AnkiPreferencesResult, AnkiStatus, RemovalPlan} from "../../native/GatenAnki";
+import type {
+  AnkiCardImageMode,
+  AnkiCardInput,
+  AnkiCardStyle,
+  AnkiPreferencesResult,
+  AnkiStatus,
+  RemovalPlan,
+} from "../../native/GatenAnki";
+import type {SentenceBox} from "../../native/GatenLookupSheet";
 import * as GatenHaptics from "../../native/GatenHaptics";
 import {displayHeadword, type SearchResult} from "../../native/GatenDict";
+import {notesAddedSince} from "./frequentLookups";
 
 /** How long the "Added ✓" cue stays on the button after a note was written. */
 export const CELEBRATION_MS = 1600;
@@ -68,14 +77,26 @@ export interface AnkiExportState {
   celebrating: number | null;
 }
 
-/** What the word detail reads and calls: the state above plus the ViewModel's public calls. */
+export interface ExportContext {
+  sentence?: string;
+  surface?: string;
+  start?: number;
+  end?: number;
+  sentenceBoxes?: SentenceBox[];
+  cropToSentence?: boolean;
+  cardStyle?: AnkiCardStyle;
+  imageMode?: AnkiCardImageMode;
+  imageUri?: string;
+}
+
 export interface AnkiExport extends AnkiExportState {
   exportFor: (entryId: number) => ExportState;
-  prepareExport: (entry: ExportEntry) => Promise<void>;
-  addToAnki: (entry: ExportEntry) => Promise<void>;
-  requestRemoval: (entry: ExportEntry) => Promise<void>;
-  confirmRemoval: (entry: ExportEntry) => Promise<void>;
+  prepareExport: (entry: ExportEntry, context?: ExportContext) => Promise<void>;
+  addToAnki: (entry: ExportEntry, context?: ExportContext) => Promise<void>;
+  requestRemoval: (entry: ExportEntry, context?: ExportContext) => Promise<void>;
+  confirmRemoval: (entry: ExportEntry, context?: ExportContext) => Promise<void>;
   cancelRemoval: (entryId: number) => void;
+  undoAdd: (entry: ExportEntry, since: number, context?: ExportContext) => Promise<UndoAddResult>;
   refreshAnkiStatus: () => Promise<void>;
 }
 
@@ -88,6 +109,9 @@ const EMPTY_SETTINGS: AnkiPreferencesResult = {
   front: "",
   back: "",
   css: "",
+  cardStyle: "WORD",
+  imageMode: "NONE",
+  reviewButtons: "FOUR_BUTTONS",
   validationError: null,
 };
 
@@ -179,12 +203,106 @@ function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
-/** Builds the note fields exactly the way AnkiCard.from(entry) builds them in Kotlin. */
-export function buildAnkiCard(entry: ExportEntry): {
-  expression: string;
-  reading: string;
-  meaning: string;
-} {
+export function resolveHighlightSpan(
+  sentence: string,
+  surface?: string,
+  start?: number,
+  end?: number,
+): {start: number; end: number} | null {
+  if (sentence.trim().length === 0) return null;
+  if (start != null && end != null && start >= 0 && end > start && end <= sentence.length) {
+    if (sentence.slice(start, end).length > 0) {
+      return {start, end};
+    }
+  }
+  if (surface != null && surface.length > 0) {
+    const idx = sentence.indexOf(surface);
+    if (idx !== -1) {
+      return {start: idx, end: idx + surface.length};
+    }
+  }
+  return null;
+}
+
+export function resolveEditedHighlight(
+  editedSentence: string,
+  initialSentence?: string,
+  surface?: string,
+  initialStart?: number,
+  initialEnd?: number,
+): {start?: number; end?: number; surface?: string} {
+  if (editedSentence.trim().length === 0) return {};
+  if (
+    initialSentence != null &&
+    initialStart != null &&
+    initialEnd != null &&
+    initialStart >= 0 &&
+    initialEnd > initialStart &&
+    initialEnd <= initialSentence.length
+  ) {
+    const target = initialSentence.slice(initialStart, initialEnd);
+    if (editedSentence === initialSentence) {
+      return {start: initialStart, end: initialEnd, surface: target};
+    }
+    const offset = initialSentence.indexOf(editedSentence);
+    if (offset !== -1) {
+      const adjustedStart = initialStart - offset;
+      const adjustedEnd = initialEnd - offset;
+      if (
+        adjustedStart >= 0 &&
+        adjustedEnd <= editedSentence.length &&
+        editedSentence.slice(adjustedStart, adjustedEnd) === target
+      ) {
+        return {start: adjustedStart, end: adjustedEnd, surface: target};
+      }
+    }
+    const found = editedSentence.indexOf(target);
+    if (found !== -1) {
+      return {start: found, end: found + target.length, surface: target};
+    }
+  }
+  return surface ? {surface} : {};
+}
+
+export function sentenceHighlightSegments(
+  sentence: string,
+  surface?: string,
+  start?: number,
+  end?: number,
+): Array<{text: string; bold: boolean}> {
+  if (sentence.trim().length === 0) return [];
+  const span = resolveHighlightSpan(sentence, surface, start, end);
+  if (span == null) return [{text: sentence, bold: false}];
+  const segments: Array<{text: string; bold: boolean}> = [];
+  if (span.start > 0) segments.push({text: sentence.slice(0, span.start), bold: false});
+  segments.push({text: sentence.slice(span.start, span.end), bold: true});
+  if (span.end < sentence.length) segments.push({text: sentence.slice(span.end), bold: false});
+  return segments;
+}
+
+export function formatSentenceHtml(
+  sentence: string,
+  surface?: string,
+  start?: number,
+  end?: number,
+): string {
+  if (sentence.trim().length === 0) return "";
+  const span = resolveHighlightSpan(sentence, surface, start, end);
+  if (span == null) return escapeHtml(sentence);
+  return (
+    escapeHtml(sentence.slice(0, span.start)) +
+    "<b>" +
+    escapeHtml(sentence.slice(span.start, span.end)) +
+    "</b>" +
+    escapeHtml(sentence.slice(span.end))
+  );
+}
+
+export function buildAnkiCard(
+  entry: ExportEntry,
+  context?: ExportContext,
+  settings?: AnkiPreferencesResult,
+): AnkiCardInput {
   const glosses = escapeHtml(entry.glosses.slice(0, MAX_GLOSSES).join("; "));
   const pos = escapeHtml(entry.pos.join(", "));
   const meaning =
@@ -193,11 +311,59 @@ export function buildAnkiCard(entry: ExportEntry): {
       : glosses.length === 0
         ? `<small>${pos}</small>`
         : `${glosses}<br><small>${pos}</small>`;
-  return {
-    expression: escapeHtml(displayHeadword(entry)),
+  const headword = displayHeadword(entry);
+  const rawSentence = context?.sentence ?? "";
+  const formattedSentence =
+    rawSentence.trim().length > 0
+      ? formatSentenceHtml(
+          rawSentence,
+          context?.surface ?? headword,
+          context?.start,
+          context?.end,
+        )
+      : "";
+  const effectiveStyle = context?.cardStyle ?? settings?.cardStyle ?? "WORD";
+  const sentenceFront = effectiveStyle === "SENTENCE" && formattedSentence.length > 0;
+  const imageMode: AnkiCardImageMode =
+    context?.imageMode ??
+    (((settings?.imageMode ?? "NONE").toLowerCase()) as AnkiCardImageMode);
+  const card: AnkiCardInput = {
+    expression: escapeHtml(headword),
     reading: escapeHtml(entry.kana[0] ?? ""),
     meaning,
+    sentence: formattedSentence,
+    sentenceFront,
+    imageMode,
   };
+  if (context?.sentenceBoxes && context.sentenceBoxes.length > 0) {
+    card.sentenceBoxes = context.sentenceBoxes;
+  }
+  if (context?.cropToSentence !== undefined) {
+    card.cropToSentence = context.cropToSentence;
+  }
+  if (imageMode === "uri" && context?.imageUri) {
+    card.imageUri = context.imageUri;
+  }
+  return card;
+}
+
+async function resolveAddCard(
+  entry: ExportEntry,
+  context: ExportContext | undefined,
+  settings: AnkiPreferencesResult,
+): Promise<AnkiCardInput> {
+  const card = buildAnkiCard(entry, context, settings);
+  if (card.imageMode === "uri") {
+    return card.imageUri ? card : {...card, imageMode: "none"};
+  }
+  if (card.imageMode === "spotlight" || card.imageMode === "full") {
+    const available =
+      typeof GatenAnki.hasScreenshot === "function"
+        ? await GatenAnki.hasScreenshot().catch(() => false)
+        : false;
+    return available ? card : {...card, imageMode: "none"};
+  }
+  return {...card, imageMode: "none"};
 }
 
 async function readConfig(): Promise<{
@@ -215,7 +381,7 @@ async function readConfig(): Promise<{
  * Reads whether AnkiDroid can be written to, and — when it can — whether [entry] is already in
  * the configured deck, so the button opens saying so. An export in flight is left alone.
  */
-export async function prepareExport(entry: ExportEntry): Promise<void> {
+export async function prepareExport(entry: ExportEntry, context?: ExportContext): Promise<void> {
   const {status, settings} = await readConfig();
   set({ankiStatus: status, ankiSettings: settings});
   if (status !== "ready") {
@@ -233,7 +399,7 @@ export async function prepareExport(entry: ExportEntry): Promise<void> {
   setExport(entry.id, attempt);
   let duplicate = false;
   try {
-    duplicate = await GatenAnki.isDuplicate(buildAnkiCard(entry));
+    duplicate = await GatenAnki.isDuplicate(buildAnkiCard(entry, context, settings));
   } catch {
     duplicate = false;
   }
@@ -258,7 +424,7 @@ function messageOf(error: unknown): string {
  * it finishes — and its result is kept, keyed by the entry — however the reader moves on. A note
  * already in the deck is not written twice under the configuration in force.
  */
-export async function addToAnki(entry: ExportEntry): Promise<void> {
+export async function addToAnki(entry: ExportEntry, context?: ExportContext): Promise<void> {
   if (isWriting(rawExportState(entry.id))) {
     return;
   }
@@ -271,7 +437,8 @@ export async function addToAnki(entry: ExportEntry): Promise<void> {
   setExport(entry.id, attempt);
   let next: ExportState;
   try {
-    const result = await GatenAnki.addNote(buildAnkiCard(entry));
+    const card = await resolveAddCard(entry, context, settings);
+    const result = await GatenAnki.addNote(card);
     next =
       result === "added"
         ? {kind: "done", outcome: "added"}
@@ -331,40 +498,88 @@ async function runRemoval(
  * the reader to confirm. A word AnkiDroid no longer has goes straight back to "Add to Anki".
  * Nothing is deleted here.
  */
-export async function requestRemoval(entry: ExportEntry): Promise<void> {
+export async function requestRemoval(entry: ExportEntry, context?: ExportContext): Promise<void> {
   const current = exportStateFor(entry.id);
   if (current.kind !== "done" || state.celebrating === entry.id) {
     return;
   }
   const {outcome} = current;
+  const savedSettings = state.exports[entry.id]?.settings ?? state.ankiSettings;
   await runRemoval(entry.id, outcome, async () => {
-    const plan = await GatenAnki.removalPlan(buildAnkiCard(entry));
+    const plan = await GatenAnki.removalPlan(buildAnkiCard(entry, context, savedSettings));
     return plan.notes.length === 0 && plan.keptMatches === 0
       ? {kind: "idle"}
       : {kind: "done", outcome, confirm: plan};
   });
 }
 
-/** Deletes exactly the notes the reader was shown. */
-export async function confirmRemoval(entry: ExportEntry): Promise<void> {
+export async function confirmRemoval(entry: ExportEntry, context?: ExportContext): Promise<void> {
   const current = exportStateFor(entry.id);
   if (current.kind !== "done" || !current.confirm?.notes.length) {
     return;
   }
   const {outcome, confirm} = current;
+  const savedSettings = state.exports[entry.id]?.settings ?? state.ankiSettings;
   await runRemoval(entry.id, outcome, async () => {
-    const card = buildAnkiCard(entry);
+    const card = buildAnkiCard(entry, context, savedSettings);
     await GatenAnki.removeNotes(
       card,
       confirm.notes.map((note) => note.noteId),
     );
     void GatenHaptics.play("confirm").catch(() => {});
-    // A match that was kept still counts as a duplicate, and Add must not pretend otherwise.
     const stillThere =
       confirm.keptMatches > 0 &&
       (await GatenAnki.isDuplicate(card).catch(() => false));
     return stillThere ? {kind: "done", outcome: "duplicate"} : {kind: "idle"};
   });
+}
+
+/** How an Undo of an add ended: [error] says why the note is still in Anki. */
+export interface UndoAddResult {
+  removed: boolean;
+  error?: string;
+}
+
+/**
+ * Takes back an add the reader just made (Home's "Added … Undo"): deletes the word's notes, but only
+ * when every one of them was created at or after [since] — the moment the add began — so a note the
+ * reader already had is never touched. Runs under the same guards as a removal, so it waits behind
+ * nothing and nothing runs beside it: an entry with a write under way, or that is not done, is left
+ * alone.
+ */
+export async function undoAdd(
+  entry: ExportEntry,
+  since: number,
+  context?: ExportContext,
+): Promise<UndoAddResult> {
+  const current = rawExportState(entry.id);
+  if (isWriting(current)) {
+    return {removed: false, error: "Anki is still busy with this word."};
+  }
+  if (current.kind !== "done" || current.outcome !== "added") {
+    return {removed: false};
+  }
+  let result: UndoAddResult = {removed: false};
+  const savedSettings = state.exports[entry.id]?.settings ?? state.ankiSettings;
+  await runRemoval(entry.id, "added", async () => {
+    const card = buildAnkiCard(entry, context, savedSettings);
+    const plan = await GatenAnki.removalPlan(card);
+    const noteIds = notesAddedSince(plan.notes, since);
+    if (noteIds == null) {
+      result = {removed: false, error: "It was already in Anki before this add."};
+      return {kind: "done", outcome: "added"};
+    }
+    if (noteIds.length > 0) {
+      await GatenAnki.removeNotes(card, noteIds);
+    }
+    result = {removed: noteIds.length > 0};
+    return {kind: "idle"};
+  });
+  const after = rawExportState(entry.id);
+  if (after.kind === "done" && after.removeError) {
+    result = {removed: false, error: after.removeError};
+  }
+  return result;
 }
 
 /** Closes the confirmation; nothing was deleted. */
@@ -413,6 +628,7 @@ export function useAnkiExport(): AnkiExport {
     requestRemoval,
     confirmRemoval,
     cancelRemoval,
+    undoAdd,
     refreshAnkiStatus,
   };
 }

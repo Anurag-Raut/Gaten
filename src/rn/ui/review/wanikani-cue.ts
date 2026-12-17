@@ -7,8 +7,9 @@
 /**
  * What an answered WaniKani prompt owes the reader: the touch cue its judgement earns — a right
  * answer and a wrong one feel different — and the key that pins the answer field's shake to the wrong
- * one. Both are read from the judgement itself, the session moving into a judged state from an open
- * one, so nothing plays again on a re-render, on a keystroke, or on the reader's Continue.
+ * one. Both are read from the judgement itself — a review's count of judged answers rising, a lesson's
+ * wrong count rising or its queue moving on — so nothing plays again on a re-render, on a keystroke,
+ * or on the reader's Continue.
  */
 import type {WaniKaniLessonSession, WaniKaniSession} from "./review-store";
 
@@ -18,41 +19,41 @@ export type AnswerTone = "right" | "wrong";
 export interface AnswerJudgement {
   tone: AnswerTone;
   /**
-   * Identifies this one judgement. Two wrong answers on the same prompt are told apart by how many
-   * wrong answers the subject has had by then, so a shake fires on each and not on the renders
-   * between them.
+   * Identifies this one judgement. Two wrong answers on the same prompt are told apart by a count
+   * that every judgement raises (a review's judged answers, a lesson's wrong ones), so a shake fires
+   * on each and not on the renders between them.
    */
   key: string;
 }
 
-/** The key one judged answer is pinned to: the prompt, its outcome, and the wrong answers so far. */
+/** The key one judged answer is pinned to: the prompt, its outcome, and the count it raised. */
 function judgementKey(
   index: number,
   part: "meaning" | "reading",
   tone: AnswerTone,
-  wrongs: number
+  count: number
 ): string {
-  return `${index}:${part}:${tone}:${wrongs}`;
+  return `${index}:${part}:${tone}:${count}`;
 }
 
 /**
- * The judgement a review prompt just reached, or null when this state is not one. `wkCheck` sends a
- * prompt from `answering` to `correct` or `reviewed`, and `wkContinue` puts a wrong one back to
- * `answering` for the retry WaniKani requires, so both phases are only ever entered from an open
- * prompt — and a screen that mounts straight onto one stays silent, because it never saw the move.
+ * The judgement a review prompt just reached, or null when this state is not one. Every verdict
+ * `wkCheck` lands raises the session's `checks`, so a judgement is that count rising on the same
+ * prompt. The phase cannot say it: an edited retry is judged straight from the wrong answer's own
+ * stop, and a meaning is judged without awaiting anything, so the screen may see `reviewed` turn into
+ * another `reviewed` (or `correct`) and never the `answering` between them. The count is in the key,
+ * so each wrong answer shakes once. A screen that mounts straight onto a judged prompt stays silent,
+ * because it never saw the count rise; a keystroke, a re-render or Continue leave it as it is.
  */
 export function reviewJudgement(
   previous: WaniKaniSession,
   next: WaniKaniSession
 ): AnswerJudgement | null {
-  if (previous.phase !== "answering") return null;
+  if (!(next.checks > previous.checks)) return null;
   if (previous.index !== next.index || previous.part !== next.part) return null;
   if (next.phase !== "correct" && next.phase !== "reviewed") return null;
   const tone: AnswerTone = next.phase === "correct" ? "right" : "wrong";
-  return {
-    tone,
-    key: judgementKey(next.index, next.part, tone, next.incorrectMeaning + next.incorrectReading),
-  };
+  return {tone, key: judgementKey(next.index, next.part, tone, next.checks)};
 }
 
 /**

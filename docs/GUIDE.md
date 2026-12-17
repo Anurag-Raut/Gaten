@@ -644,10 +644,13 @@ closes for those before their own window appears. No notification title, text or
 read, kept, logged or stored. This needs no extra permission; it is a side effect of the
 accessibility service's event subscription.
 
-The optional notification-listener access offered under **Settings → Screen lookup** is separate and is used for one
+The optional notification-listener access, asked for on the first setup page ("Pause videos
+correctly") and offered again under **Settings → Screen lookup**, is separate and is used for one
 thing only: reading the active media sessions so the video behind the overlay can be paused and
-resumed. It deliberately reads nothing from the notifications it is handed, and declining it leaves
-every lookup feature working (only the session-based pause gives way to a media key press).
+resumed, and a video that was already paused stays paused. It deliberately reads nothing from the
+notifications it is handed, and declining it leaves every lookup feature working (only the
+session-based pause gives way to a media key press, which cannot tell a just-paused video from a
+playing one).
 
 ML Kit's transport library and ONNX Runtime also declare `INTERNET` for their own analytics and
 telemetry backends. Gaten's code never calls those, but while the permission is in the merged

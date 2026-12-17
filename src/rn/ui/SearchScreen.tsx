@@ -12,3 +12,4 @@
 export {SearchWordScreen, type SearchWordScreenProps} from "./search/WordDetailScreen";
 export {SearchKanjiScreen, type SearchKanjiScreenProps} from "./search/ReferenceScreen";
 export {SearchRadicalScreen, type SearchRadicalScreenProps} from "./search/ReferenceScreen";
+export {SearchVocabularyScreen, type SearchVocabularyScreenProps} from "./search/ReferenceScreen";

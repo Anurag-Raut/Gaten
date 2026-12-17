@@ -53,6 +53,7 @@ import {ScreenHeader} from "../ScreenHeader";
 import {spacing, typeScale} from "../tokens";
 import {useTheme} from "../theme";
 import {AnkiServiceMark, ToriiServiceMark} from "../home/HomeArtwork";
+import type {AnkiReviewButtons} from "../../native/GatenAnki";
 import DeckThumbnail from "./DeckThumbnail";
 import {answerShake} from "./wanikani-cue";
 
@@ -281,7 +282,7 @@ export function SubHeader({
 }: {
   title: string;
   right?: string | null;
-  /** A control sitting just before the count. */
+  /** A control at the trailing edge, after the count. */
   action?: React.ReactNode;
   onBack: () => void;
 }) {
@@ -293,33 +294,16 @@ export function SubHeader({
       trailing={
         action != null || right != null ? (
           <>
-            {action}
             {right != null && (
               <Text numberOfLines={1} style={[styles.subHeaderRight, {color: colors.onSurfaceVariant}]}>
                 {right}
               </Text>
             )}
+            {action}
           </>
         ) : undefined
       }
     />
-  );
-}
-
-/** The Anki session's way back one rating: a 48 dp header icon, greyed when nothing is held. */
-export function UndoButton({disabled, onPress}: {disabled: boolean; onPress: () => void}) {
-  const {colors} = useTheme();
-  return (
-    <PressableScale
-      accessibilityRole="button"
-      accessibilityLabel="Undo last rating"
-      accessibilityState={{disabled}}
-      disabled={disabled}
-      onPress={onPress}
-      style={styles.headerAction}
-    >
-      <Icon name="undo" size={24} color={disabled ? colors.onDisabled : colors.iconSecondary} />
-    </PressableScale>
   );
 }
 
@@ -425,6 +409,9 @@ export function MetricPair({
   );
 }
 
+/** The study row's chevron, and the width a row without one keeps free for it. */
+const CHEVRON_SIZE = 22;
+
 /**
  * The one row both hubs are built from: what the row is about at the leading edge, its name with the
  * lines under it, and — in the trailing lane both providers share — the count with its caption or the
@@ -505,7 +492,7 @@ export function StudyRow({
           </Text>
         )}
       </View>
-      <View style={styles.studyTrailing}>
+      <View style={[styles.studyTrailing, onPress == null && styles.studyTrailingEnd]}>
         {loading ? (
           <BusySpinner size={20} />
         ) : complete ? (
@@ -521,8 +508,9 @@ export function StudyRow({
           </Text>
         )}
       </View>
-      {/* The chevron says the row leads somewhere: a cleared or locked informational row has none. */}
-      {onPress != null && <InkIcon name="chevron" size={22} color={colors.onSurfaceVariant} />}
+      {onPress != null && (
+        <InkIcon name="chevron" size={CHEVRON_SIZE} color={colors.onSurfaceVariant} />
+      )}
     </>
   );
   const rowStyle = [styles.studyRow, {minHeight, borderBottomColor: colors.outlineVariant}];
@@ -629,36 +617,36 @@ export function ActionFooter({
   );
 }
 
-/** One rating button: the name to show, and the ease Anki expects for it. */
-interface Rating {
+export interface Rating {
   name: string;
   ease: number;
 }
 
-/**
- * The buttons a deck actually uses, from AnkiDroid's own button count: all four when it reports
- * four, Again/Good/Easy when it reports three, Again/Good when it reports two. The ease is
- * positional — button `i` is ease `i + 1` — because that is how AnkiDroid computed the interval
- * labels in the same answer.
- */
-function ratingsFor(buttonCount: number): Rating[] {
+export function ratingsFor(buttonCount: number, mode: AnkiReviewButtons = "FOUR_BUTTONS"): Rating[] {
   const again: Rating = {name: "Again", ease: 1};
   const good: Rating = {name: "Good", ease: 2};
   const easy: Rating = {name: "Easy", ease: 3};
+  let all: Rating[];
   switch (Math.min(4, Math.max(2, buttonCount))) {
     case 2:
-      return [again, good];
+      all = [again, good];
+      break;
     case 3:
-      return [again, good, easy];
+      all = [again, good, easy];
+      break;
     default:
-      // Four buttons: the positional eases run 1..4 — Hard sits at position 2.
-      return [
+      all = [
         again,
         {name: "Hard", ease: 2},
         {name: "Good", ease: 3},
         {name: "Easy", ease: 4},
       ];
+      break;
   }
+  if (mode === "TWO_BUTTONS") {
+    return all.filter((rating) => rating.name === "Again" || rating.name === "Good");
+  }
+  return all;
 }
 
 /**
@@ -671,14 +659,16 @@ function ratingsFor(buttonCount: number): Rating[] {
 export function RatingBar({
   labels,
   enabled,
+  mode = "FOUR_BUTTONS",
   onGrade,
 }: {
   labels: string[];
   enabled: boolean;
+  mode?: AnkiReviewButtons;
   onGrade: (ease: number) => void;
 }) {
   const {colors} = useTheme();
-  const ratings = ratingsFor(labels.length);
+  const ratings = ratingsFor(labels.length, mode);
   return (
     <View style={styles.ratingRow}>
       {ratings.map((rating, index) => {
@@ -1040,7 +1030,6 @@ const styles = StyleSheet.create({
   // The review's own count/state on the shared app bar's trailing edge, in the flow's quiet tone. It
   // shrinks and ellipsizes rather than pushing the title off at a large font or a long count.
   subHeaderRight: {...typeScale.micro, flexShrink: 1},
-  headerAction: {width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center"},
   progressArea: {marginTop: 2},
   progressTrack: {height: 2, width: "100%", overflow: "hidden"},
   progressFill: {height: 2},
@@ -1067,7 +1056,8 @@ const styles = StyleSheet.create({
   studyTitle: {...typeScale.titleMedium, letterSpacing: -0.25},
   studySubline: {...typeScale.bodySmall, marginTop: 3},
   studyExtra: {...typeScale.micro, marginTop: 3},
-  studyTrailing: {alignItems: "flex-end", marginStart: spacing.s},
+  studyTrailing: {minWidth: spacing.xl * 2, alignItems: "center", marginStart: spacing.s},
+  studyTrailingEnd: {minWidth: 0, alignItems: "flex-end"},
   studyCount: {...typeScale.metric},
   studyCountLabel: {...typeScale.micro, marginTop: 1},
   metricRow: {flexDirection: "row", alignItems: "flex-start", marginTop: spacing.s},

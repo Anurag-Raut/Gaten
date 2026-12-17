@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "Gaten"
+private const val PauseVerifyDelayMs = 400L
 
 /**
  * True when the user has granted Gaten notification-listener access in system settings.
@@ -74,21 +75,42 @@ internal interface MediaKeys {
  * app behind keeps playing — a video advancing under a still picture is what this exists to stop.
  * The overlay draws the media pause and the media play, so the two are always paired.
  *
+ * **The rule, with or without notification access: only playback that was actually playing is
+ * recorded for resume, and only that is played back.** Media the user had paused, or silence, is left
+ * alone on both sides.
+ *
  * Pausing is by media session ([MediaSessions.active]), which needs the notification-listener access
- * [hasNotificationAccess] reports; only sessions that are actually playing are touched. Resume plays
- * back only the sessions this instance paused, and only when they were playing at the time, so a
- * session the user had paused themselves is never started.
+ * [hasNotificationAccess] reports; only sessions that are actually playing are touched. A later
+ * [pause] while this cycle already holds a pause still stops whatever is playing now — a video the
+ * user restarted while captions stayed paused — and records each session/package once, so one
+ * [resume] plays everything back once. Resume plays back only the sessions this instance paused, and
+ * only when they were playing at the time, so a session the user had paused themselves is never
+ * started.
+ *
+ * A player can accept a transport pause and keep playing (a stale session, or sessionless playback).
+ * A delayed check re-reads the sessions that pause sent to; if any is still playing while
+ * `isMusicActive` is true, one media pause key is sent as a fallback. The check is dropped when the
+ * resume cycle moves on or [resume] cancels it, so it cannot stop playback after the overlay closes.
+ *
+ * The media key fallback obeys the same record rule: when no listed session is playing and one is
+ * paused or stopped, the pause key is still sent when `isMusicActive` says something is playing
+ * (that may be a sessionless player the session list cannot see), but it is not recorded for resume
+ * — sending the play key later would start the session the user had paused. With a plain key-event
+ * pause (no access, or no paused session at all), the pause is recorded once and [resume] sends the
+ * matching play key.
  *
  * **A pause survives automatic dismissal.** [pause] is called the moment the frozen frame is on screen,
  * so from that instant the lookup has asked for the pause and nothing that later ends the lookup
  * un-asks it: [discard] — the path every automatic dismissal takes — drops the record of what to play
  * back, leaving the media paused for whatever took the screen, and [pauseNow] runs to completion even
  * when the lookup it belonged to is already gone. A newer lookup supersedes a pending pause, and
- * a resume — the user closing the overlay — cancels it, so an old task cannot stop playback after
- * the new lookup closes. [release] tears the worker thread down, dropping anything still queued with it.
+ * a resume — the user closing the overlay — cancels it (and the delayed fallback check), so an old
+ * task cannot stop playback after the new lookup closes. [release] tears the worker thread down,
+ * dropping anything still queued with it.
  *
  * Without that access the session list is unavailable, so [pause] falls back to dispatching a media
- * pause key event and [resume] a media play one. `AudioManager.dispatchMediaKeyEvent` is public
+ * pause key event, and only when `AudioManager.isMusicActive` says something is playing; [resume]
+ * sends a media play one only if that pause key was sent. `AudioManager.dispatchMediaKeyEvent` is public
  * API (since API 19) with no permission requirement — not annotated `@RequiresPermission` in the
  * SDK, and the platform's `MediaSessionService.dispatchMediaKeyEvent` enforces none — so a plain
  * app can send the same key the hardware button would.
@@ -120,6 +142,10 @@ class MediaPauser internal constructor(
     /** The delayed pause, retained across [discard] so [pause] or [resume] can cancel it; caller-thread only. */
     private var pendingPause: ScheduledFuture<*>? = null
 
+    /** The delayed post-pause check; cancelled when the pause cycle moves on or closes. */
+    @Volatile
+    private var pendingVerification: ScheduledFuture<*>? = null
+
     /**
      * The resume cycle's identity. [discard] and [release] move it on, so a resume that a manual
      * close already queued never plays after something took the screen — and so a pause that lands
@@ -143,7 +169,8 @@ class MediaPauser internal constructor(
      *
      * The resume cycle this pause belongs to is taken **now**, not when the task finally runs: what
      * the pause records must be decided by the cycle that asked for it, not by whatever cycle happens
-     * to be current by then.
+     * to be current by then. Calling this while a pause is already held still stops whatever is
+     * playing now and adds it to the same record.
      */
     fun pause(delayMs: Long = 0) {
         // A new lookup owns the pending pause, including one left armed by discard().
@@ -159,12 +186,15 @@ class MediaPauser internal constructor(
 
     /**
      * Plays back only what [pause] stopped. A no-op when nothing was paused; a pause still waiting
-     * out its delay is cancelled instead, so it cannot stop the media after this.
+     * out its delay and the delayed fallback check are cancelled instead, so they cannot stop the
+     * media after this.
      */
     fun resume() {
         val token = generation.get()
         pendingPause?.cancel(false)
         pendingPause = null
+        pendingVerification?.cancel(false)
+        pendingVerification = null
         executor.execute { resumeNow(token) }
     }
 
@@ -183,6 +213,8 @@ class MediaPauser internal constructor(
      */
     fun discard() {
         generation.incrementAndGet()
+        pendingVerification?.cancel(false)
+        pendingVerification = null
         executor.execute { forget() }
     }
 
@@ -190,6 +222,8 @@ class MediaPauser internal constructor(
     fun release() {
         pendingPause?.cancel(false)
         pendingPause = null
+        pendingVerification?.cancel(false)
+        pendingVerification = null
         generation.incrementAndGet()
         // shutdownNow rather than shutdown: the service is gone, so nothing queued may still reach a
         // player through a controller it kept.
@@ -198,6 +232,8 @@ class MediaPauser internal constructor(
 
     /** Drops everything this instance would play back; whatever is playing is left alone. */
     private fun forget() {
+        pendingVerification?.cancel(false)
+        pendingVerification = null
         paused.clear()
         pausedByKeyEvent = false
     }
@@ -220,16 +256,17 @@ class MediaPauser internal constructor(
         if (paused.isNotEmpty() || pausedByKeyEvent) {
             Log.d(
                 TAG,
-                "Media pause skipped: the previous cycle still holds" +
-                    " (${paused.size} session(s), keyEvent=$pausedByKeyEvent)"
+                "Media pause while a previous pause still holds" +
+                    " (${paused.size} session(s), keyEvent=$pausedByKeyEvent) - pausing what" +
+                    " is playing now"
             )
-            return
         }
+        // A newer pause supersedes an older verification's check of the same playback.
+        pendingVerification?.cancel(false)
+        pendingVerification = null
 
         if (!hasAccess()) {
-            Log.d(TAG, "No notification access - pausing with a media key event instead")
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            pauseByKeyEvent("No notification access", abandoned)
             return
         }
 
@@ -237,16 +274,14 @@ class MediaPauser internal constructor(
             sessions.active()
         } catch (e: SecurityException) {
             // Access can be revoked between the check above and the call.
-            Log.w(TAG, "Media session access denied - pausing with a media key event instead", e)
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            Log.w(TAG, "Media session access denied", e)
+            pauseByKeyEvent("Media session access denied", abandoned)
             return
         } catch (e: RuntimeException) {
             // The media-session service itself can be gone; the key event is the way out of that too,
             // and without this the whole pause would die silently inside the executor.
-            Log.w(TAG, "Media sessions could not be read - pausing with a media key event instead", e)
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+            Log.w(TAG, "Media sessions could not be read", e)
+            pauseByKeyEvent("Media sessions could not be read", abandoned)
             return
         }
 
@@ -261,6 +296,11 @@ class MediaPauser internal constructor(
         // One session at a time, and one that fails is left behind rather than taking the rest with
         // it: a stale controller in the list used to end this loop silently, so every session after
         // it — YouTube included — was never paused and no line was ever logged.
+        val pausedNow = mutableListOf<MediaSessionHandle>()
+        // Entries from an earlier pause of this cycle; only those are merged by package, so two
+        // sessions of one app paused together (two playing browser tabs) are both played back.
+        val recordedEarlier = paused.size
+        var anyPausedOrStopped = false
         for (controller in active) {
             val state = try {
                 controller.playbackState
@@ -270,6 +310,7 @@ class MediaPauser internal constructor(
                 continue
             }
             if (state == null || !isPlaying(state)) {
+                if (state != null && isPausedOrStopped(state)) anyPausedOrStopped = true
                 Log.d(TAG, "Not playing: ${describe(controller, state)}")
                 continue
             }
@@ -277,9 +318,19 @@ class MediaPauser internal constructor(
                 controller.pause()
                 Log.d(TAG, "Media pause dispatched to ${controller.packageName}" +
                     " (was ${stateName(state.state)})")
+                pausedNow += controller
                 // The state read above — before the pause was dispatched — is what resume restores
                 // by; re-reading after the call would race the player's own state update.
-                if (!abandoned) paused += controller to state
+                if (!abandoned) {
+                    val recorded = (0 until recordedEarlier).firstOrNull {
+                        paused[it].first.packageName == controller.packageName
+                    } ?: -1
+                    if (recorded >= 0) {
+                        paused[recorded] = controller to state
+                    } else {
+                        paused += controller to state
+                    }
+                }
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Media pause failed for ${controller.packageName}" +
                     " - continuing with the rest", e)
@@ -291,17 +342,113 @@ class MediaPauser internal constructor(
         // "something is coming out of the music stream" flag; when it is set and no session was
         // pausable, send the same key a headset button would. It stays quiet when nothing plays, so
         // an overlay over silence never queues a play() for the way out.
+        //
+        // A paused or stopped session means the key could reach something the user paused. The pause
+        // key is still sent for sessionless playback, but it is never recorded: the resume play key
+        // would start the paused session.
         val musicActive = audio.isMusicActive()
-        if (paused.isEmpty() && musicActive) {
-            Log.d(TAG, "No pausable media session - pausing with a media key event instead")
-            dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            if (!abandoned) pausedByKeyEvent = true
+        if (pausedNow.isEmpty()) {
+            if (anyPausedOrStopped) {
+                if (musicActive) {
+                    Log.d(
+                        TAG,
+                        "A media session is paused or stopped - sending a pause key without" +
+                            " recording it for resume"
+                    )
+                    dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                } else {
+                    Log.d(
+                        TAG,
+                        "A media session is paused or stopped - nothing playing, so no media key event"
+                    )
+                }
+            } else {
+                pauseByKeyEvent("No pausable media session", abandoned, musicActive)
+            }
+        } else {
+            pendingVerification = executor.schedule(
+                { verifyPause(token, pausedNow) },
+                PauseVerifyDelayMs,
+                TimeUnit.MILLISECONDS
+            )
         }
         Log.d(
             TAG,
-            "Media pause done: paused ${paused.size} of ${active.size} session(s)" +
+            "Media pause done: paused ${pausedNow.size} of ${active.size} session(s) now" +
+                ", holding ${paused.size} session(s), keyEvent=$pausedByKeyEvent" +
                 ", musicActive=$musicActive" + if (abandoned) ", nothing recorded (abandoned)" else ""
         )
+    }
+
+    /**
+     * Re-reads the sessions a pause just dispatched to. A player that accepted the transport call but
+     * is still playing gets one media pause key when audio is still active. No-op once the pause cycle
+     * has moved on, and [resume], [discard] and [release] cancel it as well.
+     */
+    private fun verifyPause(token: Long, controllers: List<MediaSessionHandle>) {
+        if (token != generation.get()) {
+            Log.d(TAG, "Media pause verification skipped - the cycle moved on")
+            return
+        }
+        var stillPlaying = false
+        for (controller in controllers) {
+            val state = try {
+                controller.playbackState
+            } catch (e: RuntimeException) {
+                Log.w(
+                    TAG,
+                    "Media state read failed during verification for ${controller.packageName}" +
+                        " - leaving it alone",
+                    e
+                )
+                continue
+            }
+            if (state != null && isPlaying(state)) {
+                stillPlaying = true
+                Log.d(TAG, "Media pause verification: still playing ${describe(controller, state)}")
+            }
+        }
+        if (!stillPlaying) {
+            Log.d(TAG, "Media pause verification: every paused session stopped")
+            return
+        }
+        val musicActive = audio.isMusicActive()
+        if (!musicActive) {
+            Log.d(
+                TAG,
+                "Media pause verification: still playing but music is not active - no media key event"
+            )
+            return
+        }
+        if (token != generation.get()) {
+            Log.d(TAG, "Media pause verification skipped - the cycle moved on")
+            return
+        }
+        Log.d(
+            TAG,
+            "Media pause verification: still playing and music is active - sending a media pause key"
+        )
+        dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        if (token == generation.get()) pausedByKeyEvent = true
+    }
+
+    /**
+     * The fallback for every case where no session can be paused, including while an earlier pause is
+     * still held. The key is sent only when something is playing: sent unconditionally, it would be
+     * recorded and the matching play key would start media the user had paused.
+     */
+    private fun pauseByKeyEvent(
+        why: String,
+        abandoned: Boolean,
+        musicActive: Boolean = audio.isMusicActive()
+    ) {
+        if (!musicActive) {
+            Log.d(TAG, "$why - nothing playing, so no media key event")
+            return
+        }
+        Log.d(TAG, "$why - pausing with a media key event instead")
+        dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        if (!abandoned) pausedByKeyEvent = true
     }
 
     /** Restores only this cycle's paused playback, rechecking cancellation before each player. */
@@ -313,13 +460,15 @@ class MediaPauser internal constructor(
                 Log.d(TAG, "Media resume abandoned - the pause it belonged to was dropped")
                 return
             }
-            if (pausedByKeyEvent) {
+            pendingVerification?.cancel(false)
+            pendingVerification = null
+            val keyEvent = pausedByKeyEvent
+            if (keyEvent) {
                 Log.d(TAG, "Media resume: sending a media play key event")
                 dispatchKeyEvent(KeyEvent.KEYCODE_MEDIA_PLAY)
-                return
             }
             if (paused.isEmpty()) {
-                Log.d(TAG, "Media resume: nothing was paused by this cycle")
+                if (!keyEvent) Log.d(TAG, "Media resume: nothing was paused by this cycle")
                 return
             }
             for ((controller, state) in paused) {
@@ -346,9 +495,8 @@ class MediaPauser internal constructor(
                 }
             }
         } finally {
-            // Unconditional: a player that throws must never leave this list holding the pause cycle
-            // open, or every later pause is refused by the guard at the top of pauseNow — silently,
-            // for the rest of the service's life.
+            // Unconditional: a player that throws must never leave the record holding a finished
+            // cycle, so the next lookup starts clean.
             forget()
         }
     }
@@ -368,6 +516,10 @@ class MediaPauser internal constructor(
             else -> false
         }
     }
+
+    /** States a player reports for media that was deliberately halted. */
+    private fun isPausedOrStopped(state: MediaPlayback): Boolean =
+        state.state == PlaybackState.STATE_PAUSED || state.state == PlaybackState.STATE_STOPPED
 
     /** One session as the log shows it: package, state and speed, which is what tells them apart. */
     private fun describe(controller: MediaSessionHandle, state: MediaPlayback?): String =

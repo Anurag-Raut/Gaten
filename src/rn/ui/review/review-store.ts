@@ -35,6 +35,14 @@ import {
 } from "./review-session";
 import {meaningMatches} from "./meaning-match";
 import {
+  hasUnsupportedFieldMarkup,
+  isGatenLegacySchema,
+  isGatenSixFieldSchema,
+  kanjiSourceFor,
+  sentenceCardFor,
+  type SentenceCard,
+} from "./sentence-card";
+import {
   lessonQuizQueue,
   lessonStepsOf,
   requeueMissed,
@@ -59,6 +67,7 @@ import type {
   AnkiCardResult,
   AnkiDeckResult,
   AnkiPreferencesResult,
+  AnkiReviewButtons,
 } from "../../native/GatenAnki";
 import type {
   WaniKaniFailure,
@@ -91,6 +100,8 @@ export interface ReviewCard {
   fieldNames: string[];
   fields: string[];
   answerFields: {expression: string; reading: string; meaning: string} | null;
+  sentenceCard: SentenceCard | null;
+  kanjiSource: string;
   /** The sentence the note itself carries, readable offline; null when it has none. */
   exampleSentence: string | null;
   typedAnswer: boolean;
@@ -130,8 +141,8 @@ export interface WaniKaniSession {
    */
   refusalText: string | null;
   /**
-   * True once the reader has asked to wrap up: no new subject starts, the subjects already begun and
-   * a handful already queued are finished, and the session ends with its normal summary.
+   * True once the reader has asked to wrap up: only a few subjects are left to finish
+   * (`WRAP_UP_SUBJECTS`), and the session ends with its normal summary.
    */
   wrapUp: boolean;
   /** The queue as it stood before a wrap-up trimmed it, so tapping Wrap up again can restore it. */
@@ -142,6 +153,13 @@ export interface WaniKaniSession {
    * changed instead of clearing it. Empty whenever no wrong answer is held.
    */
   reviewedEntry: string;
+  /**
+   * How many answers this session has judged, right or wrong: raised by every check that lands a
+   * verdict, and by nothing else — not a refusal, a nudge, a keystroke or a Continue. The answer cue
+   * is read from it rising, because an edited retry is judged straight from the wrong answer's own
+   * stop, so the phase alone cannot tell a fresh judgement from the one already on screen.
+   */
+  checks: number;
   /** The wrong answers recorded for the subject on screen, which is what its review reports. */
   incorrectMeaning: number;
   incorrectReading: number;
@@ -222,8 +240,10 @@ export interface WaniKaniLessonSession {
 /** How fresh the hub's numbers are, so the page can say what it is showing. */
 export type WaniKaniSync = "fresh" | "offline" | "failed";
 
-/** The queues the hub shows, from one `GET /summary` snapshot. */
+/** The queues the hub shows, and the reader's level, from one stats snapshot. */
 export interface WaniKaniSummary {
+  /** The WaniKani level the reader is on. */
+  level: number;
   dueNow: number;
   lessonsNow: number;
   /** When the next reviews come up, or null when WaniKani has none scheduled. */
@@ -299,9 +319,9 @@ export type ReviewStep =
       mediaFiles: string[];
       startedAt: number;
       revealed: boolean;
-      /** Cards finished in this deck, and how many were due when the session started. */
-      answered: number;
-      total: number;
+      remaining: number | null;
+      initialTotal: number | null;
+      reviewButtons: AnkiReviewButtons;
     }
   | { kind: "done"; deckName: string }
   | {
@@ -328,6 +348,7 @@ export interface ReviewState {
   step: ReviewStep;
   deck: AnkiDeckResult | null;
   busy: boolean;
+  expandedVocabulary: string | null;
   expandedKanji: string | null;
   expandedRadical: number | null;
   /** Whether an Anki rating is still held on the device, and so can be taken back. */
@@ -640,6 +661,7 @@ function startWaniKaniSession(items: WaniKaniReviewItem[]): WaniKaniSession {
     wrapUp: false,
     fullOrder: null,
     reviewedEntry: "",
+    checks: 0,
     incorrectMeaning: 0,
     incorrectReading: 0,
     wrong: items.map(() => ({meaning: 0, reading: 0})),
@@ -949,15 +971,24 @@ async function judgeReading(
 /** How long without a rating before the held ones are sent. */
 const HELD_IDLE_FLUSH_MS = 60_000;
 
-/**
- * What it takes to show a held rating's card again: the card, and the session's progress as it stood
- * while that card was on screen. `seq` is the number the rating is held under.
- */
+/** Count the current card as remaining. An unknown queue has no meaningful progress fraction. */
+export function ankiSessionProgress(
+  remaining: number | null,
+  initialTotal: number | null
+): { label: string; value: number | null } {
+  if (remaining == null || remaining < 1) {
+    return { label: "—", value: null };
+  }
+  const value =
+    initialTotal != null && initialTotal > 0
+      ? Math.max(0, Math.min(1, (initialTotal - remaining) / initialTotal))
+      : null;
+  return { label: `${remaining} remaining`, value };
+}
+
 interface HeldSnapshot {
   seq: number;
   card: ReviewCard;
-  answered: number;
-  total: number;
 }
 
 /** A fresh lesson batch over [batch], at the first teaching card. */
@@ -996,6 +1027,7 @@ class ReviewStore {
     step: { kind: "opening", source: "anki" },
     deck: null,
     busy: false,
+    expandedVocabulary: null,
     expandedKanji: null,
     expandedRadical: null,
     canUndo: false,
@@ -1037,8 +1069,8 @@ class ReviewStore {
    */
   private held: HeldSnapshot[] = [];
   private idleFlush: ReturnType<typeof setTimeout> | null = null;
-  /** The session's progress at the last card asked for, so a retry does not start counting again. */
-  private progress = { answered: 0, total: 0 };
+  private initialTotal: number | null = null;
+  private reviewButtons: AnkiReviewButtons = "FOUR_BUTTONS";
 
   getState(): ReviewState {
     return this.state;
@@ -1125,7 +1157,7 @@ class ReviewStore {
   }
 
   private collapseDetails() {
-    this.set({ expandedKanji: null, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: null, expandedRadical: null });
   }
 
   /**
@@ -1161,15 +1193,14 @@ class ReviewStore {
     this.setBusy(true);
     this.collapseDetails();
     try {
-      // The session is over, so its ratings go now, and the counts are read after they have.
       let unsent: unknown = null;
       try {
-        await this.sendHeld();
+        await this.sendHeld(false);
       } catch (error) {
         unsent = error;
       }
       this.forgetUndo();
-      await loadAnkiDecks();
+      await loadAnkiDecks(true);
       const {failure, decks, studyDecks, configuredDeckName} = getAnkiDecks();
       if (failure === "NOT_INSTALLED" || failure === "PERMISSION" || failure === "NOT_SET_UP") {
         // Stated where the reader tapped: an empty deck list would read as "nothing to study", and
@@ -1254,6 +1285,13 @@ class ReviewStore {
       void this.sendHeld().catch(() => {});
       this.forgetUndo();
       this.set({deck: null, step: {kind: "opening", source: "anki"}});
+    }
+  }
+
+  setReviewButtons(mode: AnkiReviewButtons) {
+    this.reviewButtons = mode;
+    if (this.state.step.kind === "session" && this.state.step.reviewButtons !== mode) {
+      this.set({step: {...this.state.step, reviewButtons: mode}});
     }
   }
 
@@ -1463,6 +1501,7 @@ class ReviewStore {
         const forecast = snapshot.forecast;
         this.set({step: this.hubStep({
           summary: {
+            level: snapshot.level,
             dueNow: snapshot.dueNow,
             lessonsNow: snapshot.lessonsNow,
             nextReviewAt: snapshot.nextReviewAt,
@@ -1894,6 +1933,7 @@ class ReviewStore {
                 // editable while a reading's conversion answers, so `live.entry` may already hold a
                 // correction the reader typed during the await.
                 reviewedEntry: session.entry,
+                checks: live.checks + 1,
                 retrying: true,
                 phase: "reviewed",
                 feedback: { tone: "wrong", text: "Incorrect" },
@@ -1919,6 +1959,7 @@ class ReviewStore {
             session: {
               ...live,
               reviewedEntry: "",
+              checks: live.checks + 1,
               retrying: false,
               phase: "correct",
               feedback: { tone: "right", text: "✓ Correct" },
@@ -1950,7 +1991,9 @@ class ReviewStore {
         // Reopen the prompt so the check judges the edited text. `retrying` is left as it stands: the
         // part is still the wrong answer's retry until a check finishes it right, and a correction the
         // check refuses stays one. `wkCheck`'s own busy guard keeps a rapid second Enter from judging
-        // or counting it twice.
+        // or counting it twice. A meaning is judged without awaiting anything, so the screen may never
+        // render this reopened state: the verdict's cue comes from `checks` rising, not from the move
+        // out of `answering`.
         this.set({
           step: { kind: "wkReview", session: { ...session, phase: "answering" } },
         });
@@ -2097,10 +2140,11 @@ class ReviewStore {
   }
 
   /**
-   * Wrap up, or take it back. On, no new subject starts: the subjects with a part already answered
-   * are finished, together with the next few already queued (`WRAP_UP_EXTRA_SUBJECTS`), and the
-   * session ends with its normal summary. Off, the queue is whole again, in its own order, from the
-   * prompt on screen. Not offered while an answer is being sent, so it never reshapes a write.
+   * Wrap up, or take it back. On, at most `WRAP_UP_SUBJECTS` subjects are left to finish: the one on
+   * screen and the half-done ones first (more than that many are all kept), then the next in the
+   * queue, and the session ends with its normal summary. Off, the queue is whole again, in its own
+   * order, from the prompt on screen. Not offered while an answer is being sent, so it never
+   * reshapes a write.
    */
   wkToggleWrapUp() {
     const step = this.state.step;
@@ -2465,31 +2509,29 @@ class ReviewStore {
     });
   }
 
-  /** Starts reviewing `deck`. The deck's own due count is what the session's progress is measured
-   *  against, read at the moment it starts and never re-read under the reader's feet. */
+  /** Reset the progress baseline when starting a fresh deck. */
   startDeck(deck: AnkiDeckResult) {
     if (deck.newCount + deck.learnCount + deck.reviewCount <= 0) return;
     this.ifIdle(() => {
       this.forgetUndo();
+      this.initialTotal = null;
       this.set({ deck });
-      // Ratings an earlier session could not send go before the queue is read.
-      this.nextCard(undefined, 0, 0, true);
+      this.nextCard(undefined, true);
     });
   }
 
-  /** Leaves this deck and shows the picker again. */
   changeDeck() {
     this.ifIdle(() => {
+      this.initialTotal = null;
       this.set({ deck: null });
       this.openDecks();
     });
   }
 
-  /** Retries what failed: the deck list when no deck is chosen, the next card otherwise. */
   retry() {
     this.ifIdle(() => {
       if (this.state.deck == null) this.openDecks();
-      else this.nextCard(undefined, this.progress.answered, this.progress.total, true);
+      else this.nextCard(undefined, true);
     });
   }
 
@@ -2512,23 +2554,48 @@ class ReviewStore {
       try {
         const outcome = await Anki.grade(session.token, ease, taken);
         this.trimHeld(outcome.flushedThrough);
-        // Ignored: nothing was taken, so the count stays where the session has got to.
-        let answered = this.progress.answered;
         if (outcome.result === "held") {
           this.held.push({
             seq: outcome.seq,
             card: session.card,
-            answered: session.answered,
-            total: session.total,
           });
           this.set({ canUndo: true });
           this.armIdleFlush();
-          answered = session.answered + 1;
         }
-        // Busy stays set through the hand-off, so two taps cannot rate two.
-        this.nextCard(undefined, answered, session.total);
+        this.nextCard();
       } catch (error) {
         // Nothing was written down, so the card is still unrated.
+        this.set({
+          step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
+        });
+        this.setBusy(false);
+      }
+    })();
+  }
+
+  /**
+   * Buries, suspends or deletes `session`'s card in AnkiDroid and moves on to the next one. Unlike a
+   * rating this is not held, so undo does not bring the card back.
+   */
+  cardAction(session: Extract<ReviewStep, { kind: "session" }>, action: Anki.CardAction) {
+    const { step } = this.state;
+    if (this.state.busy || step.kind !== "session" || step.token !== session.token) return;
+    this.setBusy(true);
+    void (async () => {
+      try {
+        const outcome = await Anki.cardAction(session.token, action);
+        this.trimHeld(outcome.flushedThrough);
+        if (outcome.result === "done") {
+          if (action === "delete") {
+            this.held = this.held.filter(
+              (entry) => entry.card.noteId !== session.card.noteId
+            );
+            this.set({ canUndo: this.held.length > 0 });
+          }
+          if (this.held.length === 0) void loadAnkiDecks(true);
+        }
+        this.nextCard();
+      } catch (error) {
         this.set({
           step: { kind: "failed", ...failureOf(error), unsent: this.held.length },
         });
@@ -2556,15 +2623,17 @@ class ReviewStore {
         const index = this.held.findIndex((entry) => entry.seq === outcome.seq);
         const snapshot = this.held[index];
         if (snapshot == null) {
-          // A flush answered first and took the mirror with it: the card is unrated again, so the
-          // queue hands it out.
           this.forgetUndo();
           this.set({ undoing: false });
-          this.nextCard(undefined, Math.max(0, this.progress.answered - 1), this.progress.total);
+          this.nextCard();
           return;
         }
         this.held = this.held.slice(0, index);
-        this.progress = { answered: snapshot.answered, total: snapshot.total };
+        const remaining = outcome.remaining ?? null;
+        if (remaining != null) {
+          this.initialTotal =
+            this.initialTotal == null ? remaining : Math.max(this.initialTotal, remaining);
+        }
         this.set({
           busy: false,
           undoing: false,
@@ -2577,8 +2646,9 @@ class ReviewStore {
             mediaFiles: outcome.mediaFiles,
             startedAt: Date.now(),
             revealed: false,
-            answered: snapshot.answered,
-            total: snapshot.total,
+            remaining,
+            initialTotal: this.initialTotal,
+            reviewButtons: this.reviewButtons,
           },
         });
         this.armIdleFlush();
@@ -2608,8 +2678,7 @@ class ReviewStore {
     if (this.state.canUndo) this.set({ canUndo: false });
   }
 
-  /** Sends every held rating. Rejects as the bridge does, the unsent ones staying held. */
-  private async sendHeld(): Promise<void> {
+  private async sendHeld(refreshDecks = true): Promise<void> {
     this.cancelIdleFlush();
     try {
       const { flushedThrough } = await Anki.flush();
@@ -2618,9 +2687,7 @@ class ReviewStore {
       this.trimHeld(heldInfoOf(error).flushedThrough);
       throw error;
     }
-    // The cards are off their decks now, so the counts Home's card and the picker share are read
-    // again.
-    void loadAnkiDecks();
+    if (refreshDecks) void loadAnkiDecks(true);
   }
 
   private cancelIdleFlush() {
@@ -2643,11 +2710,18 @@ class ReviewStore {
     }, HELD_IDLE_FLUSH_MS);
   }
 
+  /** Toggles the inline details: the open word closes them, another one swaps them, and the kanji
+   *  and radical under them go back with either. */
+  toggleVocabulary(word: string) {
+    const open = this.state.expandedVocabulary !== word ? word : null;
+    this.set({ expandedVocabulary: open, expandedKanji: null, expandedRadical: null });
+  }
+
   /** Toggles the inline details: the open kanji closes them, another one swaps them, and the
-   *  radical under them goes back with either. */
+   *  radical under them and any vocabulary page go back with either. */
   toggleKanji(character: string) {
     const open = this.state.expandedKanji !== character ? character : null;
-    this.set({ expandedKanji: open, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: open, expandedRadical: null });
   }
 
   /** Toggles one radical inside the open details. */
@@ -2659,7 +2733,7 @@ class ReviewStore {
 
   /** Closes the inline details from the panel's own control. */
   closeDetails() {
-    this.set({ expandedKanji: null, expandedRadical: null });
+    this.set({ expandedVocabulary: null, expandedKanji: null, expandedRadical: null });
   }
 
   /**
@@ -2721,60 +2795,44 @@ class ReviewStore {
     }
     this.nextCard(
       { ...step, startedAt: step.startedAt + (away ?? 0) },
-      step.answered,
-      step.total,
       true
     );
   }
 
-  /**
-   * Asks AnkiDroid for the next due card in the chosen deck, fresh, and reads it. `keep` is the
-   * card the reader is already on: when the scheduler hands out the same card again it keeps
-   * its revealed side and its timer, so coming back from another app does not reset the
-   * reader's place. A different card always starts from the front.
-   *
-   * `answered` and `total` are the session's own progress, carried across the hand-off: the deck's
-   * due count when it started, and how many cards of it are done. A deck can hand back a card that
-   * was rated Again, so the total is raised to meet the count rather than being left behind by it.
-   *
-   * `sendFirst` sends the held ratings before the queue is read.
-   */
+  /** Refresh the queue and its count together. Preserve a resumed card's timer and revealed side
+   * when AnkiDroid returns the same card after sending pending ratings. */
   private nextCard(
     keep?: Extract<ReviewStep, { kind: "session" }>,
-    answered = 0,
-    total = 0,
     sendFirst = false
   ) {
     const deck = this.state.deck;
     if (deck == null) return;
-    const sessionTotal = Math.max(
-      total,
-      answered + 1,
-      deck.newCount + deck.learnCount + deck.reviewCount
-    );
-    this.progress = { answered, total };
     this.setBusy(true);
     this.collapseDetails();
     void (async () => {
       try {
         if (sendFirst) await this.sendHeld();
         const queue = await Anki.nextCard(deck.id);
-        // The bridge sends ratings itself when the queue has nothing else to offer.
-        if (this.trimHeld(queue.flushedThrough)) void loadAnkiDecks();
+        if (this.trimHeld(queue.flushedThrough) && this.held.length === 0) void loadAnkiDecks(true);
         if (queue.kind === "empty") {
-          // The last rating is still held, so the finished deck can still take it back.
           this.set({ step: { kind: "done", deckName: deck.name } });
         } else {
           const [card, preferences] = await Promise.all([
             Anki.card(queue.noteId, queue.ord),
             Anki.getPreferences().catch(() => null),
           ]);
+          this.reviewButtons = preferences?.reviewButtons ?? "FOUR_BUTTONS";
           const same =
             keep != null &&
             keep.card.noteId === card.noteId &&
             keep.card.ord === card.ord
               ? keep
               : null;
+          const remaining = queue.remaining ?? null;
+          if (remaining != null) {
+            this.initialTotal =
+              this.initialTotal == null ? remaining : Math.max(this.initialTotal, remaining);
+          }
           this.set({
             step: {
               kind: "session",
@@ -2784,8 +2842,9 @@ class ReviewStore {
               mediaFiles: queue.mediaFiles,
               startedAt: same?.startedAt ?? Date.now(),
               revealed: same?.revealed === true,
-              answered,
-              total: sessionTotal,
+              remaining,
+              initialTotal: this.initialTotal,
+              reviewButtons: this.reviewButtons,
             },
           });
         }
@@ -2806,6 +2865,7 @@ function toReviewCard(
   card: AnkiCardResult,
   preferences: AnkiPreferencesResult | null
 ): ReviewCard {
+  const answerFields = answerFieldsFor(card, preferences);
   return {
     noteId: card.noteId,
     modelId: card.modelId,
@@ -2816,7 +2876,9 @@ function toReviewCard(
     css: card.css,
     fieldNames: card.fieldNames,
     fields: card.fields,
-    answerFields: answerFieldsFor(card, preferences),
+    answerFields,
+    sentenceCard: sentenceCardFor(card, preferences),
+    kanjiSource: kanjiSourceFor(card, preferences, answerFields),
     exampleSentence: exampleSentenceFor(card),
     typedAnswer: card.typedAnswer,
   };
@@ -2831,17 +2893,20 @@ function exampleSentenceFor(card: AnkiCardResult): string | null {
   if (index === -1) return null;
   const raw = card.fields[index]
     ?.replace(/\[(?:sound|anki:play):[^\]]*\]/g, "")
+    .replace(/<\/?b>/gi, "")
     .replace(/GRAYLINE_MARKER/g, " ")
     .trim() ?? "";
   return raw === "" ? null : raw;
 }
 
-/** Applies a saved field map only to its exact model, or Gaten's exact current/legacy schemas. */
-function answerFieldsFor(
+export function answerFieldsFor(
   card: AnkiCardResult,
   preferences: AnkiPreferencesResult | null
 ): ReviewCard["answerFields"] {
   if (card.fieldNames.length !== card.fields.length) return null;
+
+  const isSixFieldGaten = isGatenSixFieldSchema(card.fieldNames);
+  const isLegacyGaten = isGatenLegacySchema(card.fieldNames);
 
   let sources: string[] | null = null;
   if (
@@ -2852,14 +2917,24 @@ function answerFieldsFor(
     preferences.modelFields.every((name, index) => name === card.fieldNames[index])
   ) {
     sources = preferences.fieldSources;
-  } else if (
-    preferences?.modelId == null &&
-    (sameNames(card.fieldNames, ["Expression", "Reading", "Meaning"]) ||
-      sameNames(card.fieldNames, ["Expression", "Reading", "Meaning", "Sentence"]))
-  ) {
+  } else if (preferences?.modelId == null && (isLegacyGaten || isSixFieldGaten)) {
     sources = card.fieldNames.map((name) => name.toUpperCase());
   }
   if (sources == null) return null;
+
+  const hasImage = sources.some(
+    (source, index) => source === "IMAGE" && (card.fields[index]?.trim() ?? "") !== ""
+  );
+  if (hasImage) return null;
+
+  if (preferences?.modelId == null && isSixFieldGaten) {
+    const hasSentenceOrFront = sources.some(
+      (source, index) =>
+        (source === "SENTENCE" || source === "SENTENCEFRONT") &&
+        (card.fields[index]?.trim() ?? "") !== ""
+    );
+    if (hasSentenceOrFront) return null;
+  }
 
   const values: Record<string, string> = {
     EXPRESSION: "",
@@ -2876,9 +2951,11 @@ function answerFieldsFor(
   const meaning = values.MEANING;
   if (!expression.trim() || !reading.trim() || !meaning.trim()) return null;
 
-  // Mapped user fields stay on Anki's own renderer if they carry markup or card-only media.
-  const isGatenSchema = preferences?.modelId == null &&
-    (card.fieldNames.length === 3 || card.fieldNames.length === 4);
+  const isGatenSchema =
+    preferences?.modelId == null &&
+    (card.fieldNames.length === 3 ||
+      card.fieldNames.length === 4 ||
+      card.fieldNames.length === 6);
   if (hasUnsupportedFieldMarkup(expression) || hasUnsupportedFieldMarkup(reading)) return null;
   if (isGatenSchema) {
     if (hasUnsupportedFieldMarkup(meaning, true)) return null;
@@ -2886,17 +2963,6 @@ function answerFieldsFor(
     return null;
   }
   return {expression, reading, meaning};
-}
-
-function sameNames(actual: string[], expected: string[]): boolean {
-  return actual.length === expected.length && actual.every((name, index) => name === expected[index]);
-}
-
-function hasUnsupportedFieldMarkup(value: string, allowGatenMeaning = false): boolean {
-  const markup = allowGatenMeaning
-    ? value.replace(/<\/?(?:br|small)\s*\/?>/gi, "")
-    : value;
-  return /<[^>]*>|\[(?:sound|anki:play):|\{\{c\d+::/i.test(markup);
 }
 
 /** The app's one review session state, outside any component. */

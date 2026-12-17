@@ -1,7 +1,7 @@
 /**
  * The small facts about the app the settings pages put on screen: the version, the dictionary's
- * schema version, whether lookup mode is on, the support popup's own state, and how far the
- * first-run setup flow has got.
+ * schema version, whether lookup mode is on, the support popup's own state, how far the first-run
+ * setup flow has got, and what Home's "Looked up often" has taught about its swipes.
  */
 import { NativeModules } from "react-native";
 
@@ -15,6 +15,14 @@ interface GatenAppInfoNative {
   dismissSupportPrompt(permanent: boolean): Promise<void>;
   getOnboardingStep(): Promise<number>;
   setOnboardingStep(step: number): Promise<void>;
+  getLastSeenAppVersion?(): Promise<string | null>;
+  setLastSeenAppVersion?(version: string): Promise<void>;
+  getFrequentSwipeTips?(): Promise<FrequentSwipeTips>;
+  markFrequentSwipeUsed?(): Promise<void>;
+}
+
+export interface FrequentSwipeTips {
+  swiped: boolean;
 }
 
 /** Non-PII app and device details formatted into user-initiated bug reports. */
@@ -115,4 +123,29 @@ export function getOnboardingStep(): Promise<number> {
  */
 export function setOnboardingStep(step: number): Promise<void> {
   return GatenAppInfo.setOnboardingStep(step);
+}
+
+export function getFrequentSwipeTips(): Promise<FrequentSwipeTips> {
+  const fn = nativeAppInfo?.getFrequentSwipeTips;
+  if (typeof fn !== "function") return Promise.resolve({swiped: true});
+  return fn.call(nativeAppInfo);
+}
+
+export function markFrequentSwipeUsed(): Promise<void> {
+  const fn = nativeAppInfo?.markFrequentSwipeUsed;
+  return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve();
+}
+
+/**
+ * The app version the "What's new" dialog was last dealt with for: shown and dismissed, or recorded
+ * silently on a fresh install. `null` when never stored, and also when the native module predates it.
+ */
+export function getLastSeenAppVersion(): Promise<string | null> {
+  const fn = nativeAppInfo?.getLastSeenAppVersion;
+  return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve(null);
+}
+
+export function setLastSeenAppVersion(version: string): Promise<void> {
+  const fn = nativeAppInfo?.setLastSeenAppVersion;
+  return typeof fn === "function" ? fn.call(nativeAppInfo, version) : Promise.resolve();
 }

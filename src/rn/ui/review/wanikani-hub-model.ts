@@ -345,6 +345,16 @@ function lessonsModel(hub: WaniKaniHubState): HubModuleModel {
   };
 }
 
+/**
+ * The reader's level as the hub states it, or null when there is none to state: no account connected,
+ * or no snapshot read yet. A cached snapshot's level counts, like its queue figures.
+ */
+export function hubLevelLabel(hub: WaniKaniHubState): string | null {
+  if (hub.connection !== "connected") return null;
+  const level = hub.summary?.level;
+  return level != null && level > 0 ? `Level ${level}` : null;
+}
+
 /** Builds the two independent modules from one confirmed hub snapshot and its request state. */
 export function deriveWaniKaniHub(hub: WaniKaniHubState, now = Date.now()): [HubModuleModel, HubModuleModel] {
   return [reviewsModel(hub, now), lessonsModel(hub)];

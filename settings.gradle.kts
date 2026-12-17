@@ -46,7 +46,9 @@ include(":app")
 // no knowledge of the pack (and no network). Including the module — and :app's `assetPacks` entry,
 // which is conditional in the same way — only under -PplayBundle=true keeps that true.
 val playBundle = providers.gradleProperty("playBundle").map(String::toBoolean).getOrElse(false)
-if (playBundle) include(":ppocr")
+if (playBundle) {
+    include(":ppocr")
+}
 
 // React Native autolinking: any npm module that ships an android/ Gradle project is included
 // automatically. The command is the bundled CLI, and it must run from the repo root where

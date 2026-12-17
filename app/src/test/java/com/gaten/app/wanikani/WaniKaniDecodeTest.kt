@@ -87,10 +87,35 @@ class WaniKaniDecodeTest {
     }
 
     @Test
-    fun `a vocabulary subject is refused rather than half-read`() {
-        assertNull(decodeSubjectResource(WaniKaniJson.vocabulary()))
-        val collection = decodeSubjectCollection(WaniKaniJson.collection(WaniKaniJson.vocabulary()))
-        assertEquals(emptyList<DecodedSubject>(), collection)
+    fun `a vocabulary subject decodes with its readings, parts of speech and mnemonics`() {
+        val decoded = decodeSubjectResource(WaniKaniJson.vocabulary())!!
+        val vocabulary = decoded.subject as WaniKaniSubject.Vocabulary
+        assertEquals(2467, vocabulary.id)
+        assertEquals("vocabulary", vocabulary.type)
+        assertEquals("一", vocabulary.characters)
+        assertEquals(1, vocabulary.level)
+        assertEquals(listOf("One"), vocabulary.meanings)
+        assertEquals("One", vocabulary.primaryMeaning)
+        assertEquals(listOf("いち"), vocabulary.readings)
+        assertEquals(listOf("noun"), vocabulary.partsOfSpeech)
+        assertEquals(listOf(440), vocabulary.components.map { it.id })
+        assertNull(vocabulary.components.single().character)
+        assertEquals(listOf(WaniKaniContextSentence("一", "one")), vocabulary.contextSentences)
+        assertEquals("A single ground stroke.", plainWaniKaniText(vocabulary.meaningMnemonic))
+        assertEquals("It is read いち.", plainWaniKaniText(vocabulary.readingMnemonic))
+
+        val collection = decodeSubjectCollection(WaniKaniJson.collection(WaniKaniJson.vocabulary()))!!
+        assertEquals(listOf(2467), collection.map { it.id })
+    }
+
+    @Test
+    fun `a kana vocabulary has no readings and no reading mnemonic`() {
+        val vocabulary = decodeSubjectResource(WaniKaniJson.kanaVocabulary())!!.subject as WaniKaniSubject.Vocabulary
+        assertEquals("kana_vocabulary", vocabulary.type)
+        assertEquals("ねこ", vocabulary.characters)
+        assertEquals("Cat", vocabulary.primaryMeaning)
+        assertEquals(emptyList<String>(), vocabulary.readings)
+        assertEquals("", vocabulary.readingMnemonic)
     }
 
     @Test
@@ -106,7 +131,10 @@ class WaniKaniDecodeTest {
     fun `a by-id body says whether it was malformed or another kind of subject`() {
         assertEquals(SubjectBody.Malformed, decodeSubjectBody("not json"))
         assertEquals(SubjectBody.Malformed, decodeSubjectBody("<html>captive portal</html>"))
-        assertEquals(SubjectBody.NotASubject, decodeSubjectBody(WaniKaniJson.vocabulary(id = 7)))
+        assertEquals(
+            SubjectBody.NotASubject,
+            decodeSubjectBody("""{"id":7,"object":"review","data":{}}""")
+        )
         assertEquals(SubjectBody.NotASubject, decodeSubjectBody("""{"object":"kanji","id":440}"""))
 
         val subject = decodeSubjectBody(WaniKaniJson.radical()) as SubjectBody.Subject
@@ -116,11 +144,16 @@ class WaniKaniDecodeTest {
     @Test
     fun `a collection decodes every subject it carries`() {
         val collection = decodeSubjectCollection(
-            WaniKaniJson.collection(WaniKaniJson.kanji(), WaniKaniJson.radical())
+            WaniKaniJson.collection(
+                WaniKaniJson.kanji(),
+                WaniKaniJson.radical(),
+                WaniKaniJson.vocabulary()
+            )
         )!!
-        assertEquals(listOf(440, 1), collection.map { it.id })
+        assertEquals(listOf(440, 1, 2467), collection.map { it.id })
         assertEquals("一", (collection[0].subject as WaniKaniSubject.Kanji).character)
         assertEquals("Ground", (collection[1].subject as WaniKaniSubject.Radical).primaryMeaning)
+        assertEquals("一", (collection[2].subject as WaniKaniSubject.Vocabulary).characters)
     }
 
     @Test

@@ -113,7 +113,18 @@ android {
     // (an entry is inert without an asset-pack plugin in the same build, and it is only set when the
     // pack is in the graph), but they are never the shipped artifact: the bundle is. If an APK is
     // ever wanted with the pack declared, the split flag needs its own condition first.
-    if (playBundle) assetPacks += ":ppocr"
+    if (playBundle) {
+        assetPacks += ":ppocr"
+    }
+
+    packaging {
+        jniLibs {
+            excludes += setOf("lib/x86/libonnxruntime.so")
+        }
+        resources {
+            excludes += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md")
+        }
+    }
 
     compileOptions {
         // 17 to match what the React Native Gradle plugin pins for Java; Kotlin must agree.
@@ -348,4 +359,6 @@ dependencies {
 
     // Play In-App Updates (update/InAppUpdates.kt). Only a Play install ever asks it anything.
     implementation(libs.play.app.update)
+
+    implementation(libs.kuromoji.ipadic)
 }

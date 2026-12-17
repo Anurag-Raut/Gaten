@@ -21,8 +21,8 @@ export type WaniKaniConnectionResult =
     }
   | { status: "invalidToken" };
 
-/** One subject as the screens render it: a kanji or a radical — the two kinds a reader can tap. */
-export type WaniKaniSubject = KanjiSubject | RadicalSubject;
+/** One subject as the screens render it: a kanji, a radical or a vocabulary word. */
+export type WaniKaniSubject = KanjiSubject | RadicalSubject | VocabularySubject;
 
 export interface WaniKaniComponent {
   id: number;
@@ -58,6 +58,27 @@ export interface RadicalSubject {
   meaningMnemonic: string;
   /** The radical's image as raw SVG text, ready for a locked-down WebView. */
   svg?: string;
+  documentUrl?: string;
+}
+
+export interface VocabularySubject {
+  kind: "vocabulary";
+  id: number;
+  /** `vocabulary` or `kana_vocabulary`, as WaniKani names the subject. */
+  type: "vocabulary" | "kana_vocabulary";
+  characters: string;
+  level: number;
+  /** Accepted readings, folded to hiragana, primary first; empty for kana vocabulary. */
+  readings: string[];
+  partsOfSpeech: string[];
+  /** The kanji this word is built from, in WaniKani's order. */
+  components: WaniKaniComponent[];
+  meanings: string[];
+  primaryMeaning: string;
+  meaningMnemonic: string;
+  readingMnemonic: string;
+  contextSentences: WaniKaniContextSentence[];
+  audios: WaniKaniAudio[];
   documentUrl?: string;
 }
 
@@ -552,6 +573,7 @@ interface GatenWaniKaniNative {
   disconnect(): Promise<boolean>;
   lookupKanji(character: string, refresh: boolean): Promise<WaniKaniLookupResult>;
   lookupRadical(id: number, refresh: boolean): Promise<WaniKaniLookupResult>;
+  lookupVocabulary(word: string, refresh: boolean): Promise<WaniKaniLookupResult>;
   stats(): Promise<WaniKaniStatsResult>;
   refreshStats(): Promise<WaniKaniStatsResult>;
   reviewQueue(): Promise<WaniKaniReviewQueueResult>;
@@ -663,6 +685,14 @@ export function lookupRadical(
   refresh = false
 ): Promise<WaniKaniLookupResult> {
   return GatenWaniKani.lookupRadical(id, refresh);
+}
+
+/** The WaniKani vocabulary or kana vocabulary whose characters are [word]. */
+export function lookupVocabulary(
+  word: string,
+  refresh = false
+): Promise<WaniKaniLookupResult> {
+  return GatenWaniKani.lookupVocabulary(word, refresh);
 }
 
 /**

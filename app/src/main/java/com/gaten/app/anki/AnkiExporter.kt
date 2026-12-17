@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.ichi2.anki.FlashCardsContract
 import com.ichi2.anki.api.AddContentApi
 import com.ichi2.anki.api.NoteInfo
@@ -117,8 +118,7 @@ object AnkiExporter {
     /** Deck id cache, kept only while AnkiDroid still reports that id under the configured deck name. */
     private const val KEY_DECK_ID = "anki_deck_id"
 
-    /** Note type id cache for Gaten's default layout, from before layouts were editable. */
-    private const val KEY_MODEL_ID = "anki_model_id"
+    private const val KEY_LEGACY_MODEL_ID = "anki_model_id"
 
     /** Note type id cache, one entry per template fingerprint. */
     private const val KEY_MODEL_ID_PREFIX = "anki_model_id:"
@@ -134,6 +134,8 @@ object AnkiExporter {
 
     /** AnkiDroid's package, addressed by the share fallback. */
     private const val ANKI_DROID_PACKAGE = "com.ichi2.anki"
+
+    private const val FILE_PROVIDER_SUFFIX = ".fileprovider"
 
     /**
      * Serializes adds and duplicate checks, so two taps on the same word cannot both create the deck
@@ -219,7 +221,8 @@ object AnkiExporter {
     suspend fun add(
         context: Context,
         card: AnkiCard,
-        settings: AnkiSettings = AnkiPreferences.load(context)
+        settings: AnkiSettings = AnkiPreferences.load(context),
+        image: (suspend () -> String?)? = null
     ): AddResult = withContext(Dispatchers.IO) {
         if (!granted(context)) {
             return@withContext AddResult.Failed(context.getString(R.string.anki_error_permission))
@@ -232,8 +235,7 @@ object AnkiExporter {
                     return@withLock AddResult.Failed(context.getString(R.string.anki_error_configuration))
                 }
                 val api = AddContentApi(context)
-                val fields = settings.fields(card)
-                val key = duplicateKey(fields)
+                val key = duplicateKey(settings.fields(card))
                 if (key.isBlank()) {
                     return@withLock AddResult.Failed(context.getString(R.string.anki_error_empty_first_field))
                 }
@@ -251,10 +253,19 @@ object AnkiExporter {
                     ?: activeModelId(context, api, models, settings, deckId, create = true)
                     ?: return@withLock AddResult.Failed(context.getString(R.string.anki_error_model))
                 // A provider that cannot answer the duplicate query must not be read as "no duplicate".
-                val duplicates = api.findDuplicateNotes(modelId, key)
+                val duplicates = duplicatesIn(
+                    api,
+                    listOf(modelId) + legacyIds(context, models, settings, modelId),
+                    key
+                )
                     ?: return@withLock AddResult.Failed(context.getString(R.string.anki_error_failed))
                 val duplicate = duplicates.isNotEmpty()
-                val added = !duplicate && api.addNote(modelId, deckId, fields, settings.tagSet()) != null
+                val added = !duplicate && api.addNote(
+                    modelId,
+                    deckId,
+                    settings.fields(withImage(card, settings, image)),
+                    settings.tagSet()
+                ) != null
                 when (addOutcome(duplicate, added)) {
                     AddOutcome.DUPLICATE -> AddResult.Duplicate
                     AddOutcome.ADDED -> AddResult.Added
@@ -289,15 +300,8 @@ object AnkiExporter {
                 val api = AddContentApi(context)
                 val key = duplicateKey(settings.fields(card))
                 if (key.isBlank()) return@withLock false
-                val modelId = activeModelId(
-                    context = context,
-                    api = api,
-                    models = standardModels(context),
-                    settings = settings,
-                    deckId = null,
-                    create = false
-                ) ?: return@withLock false
-                api.findDuplicateNotes(modelId, key)?.isNotEmpty() == true
+                val ids = noteModelIds(context, api, settings)
+                duplicatesIn(api, ids, key)?.isNotEmpty() == true
             }
         } catch (e: CancellationException) {
             throw e
@@ -335,12 +339,9 @@ object AnkiExporter {
                 if (modelId == null && settings.modelId != null) {
                     return@withLock Result.failure(failure(context, R.string.anki_error_configuration))
                 }
-                val matches = if (modelId == null) {
-                    emptyList()
-                } else {
-                    duplicatesOf(api, modelId, settings, card)
-                        ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
-                }
+                val ids = listOfNotNull(modelId) + legacyIds(context, models, settings, modelId)
+                val matches = duplicatesIn(api, ids, duplicateKey(settings.fields(card)))
+                    ?: return@withLock Result.failure(failure(context, R.string.anki_error_remove))
                 val own = matches.filter { noteIsOfWord(it.fields.asList(), card, settings) }
                 val deckIds = mutableListOf<Long>()
                 val notes = own.map { note ->
@@ -389,10 +390,12 @@ object AnkiExporter {
                     return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_configuration))
                 }
                 val api = AddContentApi(context)
-                val modelId = activeModelId(
-                    context, api, standardModels(context), settings, deckId = null, create = false
-                ) ?: return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove_changed))
-                val before = duplicatesOf(api, modelId, settings, card)
+                val ids = noteModelIds(context, api, settings)
+                if (ids.isEmpty()) {
+                    return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove_changed))
+                }
+                val key = duplicateKey(settings.fields(card))
+                val before = duplicatesIn(api, ids, key)
                     ?: return@withLock RemoveResult.Failed(context.getString(R.string.anki_error_remove))
                 val own = before.filter { noteIsOfWord(it.fields.asList(), card, settings) }
                 if (!sameNotes(noteIds, own.map { it.id })) {
@@ -401,7 +404,7 @@ object AnkiExporter {
                 for (noteId in noteIds) {
                     context.contentResolver.delete(noteUri(noteId), null, null)
                 }
-                val after = duplicatesOf(api, modelId, settings, card)
+                val after = duplicatesIn(api, ids, key)
                 if (after == null || after.any { it.id in noteIds }) {
                     RemoveResult.Failed(context.getString(R.string.anki_error_remove))
                 } else {
@@ -416,16 +419,82 @@ object AnkiExporter {
         }
     }
 
-    /** The notes the duplicate check matches [card] with, or null when AnkiDroid cannot answer. */
-    private fun duplicatesOf(
-        api: AddContentApi,
-        modelId: Long,
-        settings: AnkiSettings,
-        card: AnkiCard
-    ): List<NoteInfo>? {
-        val key = duplicateKey(settings.fields(card))
+    private fun duplicatesIn(api: AddContentApi, modelIds: List<Long>, key: String): List<NoteInfo>? {
         if (key.isBlank()) return emptyList()
-        return api.findDuplicateNotes(modelId, key)?.filterNotNull()
+        val notes = LinkedHashMap<Long, NoteInfo>()
+        for (modelId in modelIds) {
+            val found = api.findDuplicateNotes(modelId, key) ?: return null
+            found.filterNotNull().forEach { notes[it.id] = it }
+        }
+        return notes.values.toList()
+    }
+
+    private fun noteModelIds(context: Context, api: AddContentApi, settings: AnkiSettings): List<Long> {
+        val models = standardModels(context)
+        val active = activeModelId(context, api, models, settings, deckId = null, create = false)
+        if (active == null && settings.modelId != null) return emptyList()
+        return listOfNotNull(active) + legacyIds(context, models, settings, active)
+    }
+
+    private fun legacyIds(
+        context: Context,
+        models: Map<Long, StandardModel>,
+        settings: AnkiSettings,
+        activeId: Long?
+    ): List<Long> {
+        if (settings.modelId != null) return emptyList()
+        val cached = cachedId(context, KEY_LEGACY_MODEL_ID)
+        return models.entries
+            .filter { (id, model) ->
+                id != activeId &&
+                    model.fields == AnkiSettings.LEGACY_NOTE_FIELDS &&
+                    (id == cached || isGatenModelName(model.name))
+            }
+            .map { it.key }
+    }
+
+    suspend fun uploadImageBytes(
+        context: Context,
+        bytes: ByteArray,
+        preferredName: String = "gaten"
+    ): String? = withContext(Dispatchers.IO) {
+        if (!granted(context)) return@withContext null
+        var tempFile: java.io.File? = null
+        var uri: Uri? = null
+        try {
+            val ankiPackage = AddContentApi.getAnkiDroidPackageName(context) ?: return@withContext null
+            val file = AnkiMediaCache.writeShareTempFile(context, bytes, preferredName)
+            tempFile = file
+            val shared = FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_SUFFIX, file)
+            uri = shared
+            context.grantUriPermission(ankiPackage, shared, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val markup = AddContentApi(context).addMediaFromUri(shared, preferredName, "image")
+            val filename = markup?.let(::mediaFilename) ?: return@withContext null
+            try {
+                AnkiMediaCache.saveCached(context, filename, bytes)
+            } catch (e: Exception) {
+                Log.w(TAG, "Caching an exported image failed", e)
+            }
+            filename
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Adding an image to AnkiDroid failed", e)
+            null
+        } finally {
+            uri?.let { context.revokeUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            tempFile?.let { AnkiMediaCache.deleteShareTempFile(it) }
+        }
+    }
+
+    private suspend fun withImage(
+        card: AnkiCard,
+        settings: AnkiSettings,
+        image: (suspend () -> String?)?
+    ): AnkiCard {
+        if (image == null || !usesImage(settings)) return card
+        val filename = image() ?: return card
+        return card.copy(image = imageMarkup(filename))
     }
 
     private fun noteUri(noteId: Long): Uri =
@@ -511,20 +580,6 @@ object AnkiExporter {
         return managedModelId(context, api, models, settings, deckId, create)
     }
 
-    /**
-     * Gaten's own note type for [settings]'s layout.
-     *
-     * A layout is only ever found by the id cached under its full template fingerprint: the name
-     * carries just a fingerprint prefix, which is not proof that a note type of that name holds
-     * these templates. Two exceptions, both for the default layout, whose name is plain "Gaten": the
-     * id older installs cached under one fixed key, and the note type AnkiDroid itself has under that
-     * name — the one whose template edits in AnkiDroid should survive.
-     *
-     * A cached id is kept only while AnkiDroid reports the fields it was made for, so a deleted or
-     * repurposed note type is never written to, and only for this layout, so a second layout never
-     * takes the first layout's note type. AnkiDroid allows two note types to share a name, and Gaten
-     * overwrites neither: a new layout is a new note type, created by [create] on an add only.
-     */
     private fun managedModelId(
         context: Context,
         api: AddContentApi,
@@ -536,17 +591,16 @@ object AnkiExporter {
         val expected = AnkiSettings.NOTE_FIELDS
         cachedId(context, modelCacheKey(settings))?.takeIf { models[it]?.fields == expected }?.let { return it }
         if (settings.isDefaultTemplates()) {
-            cachedId(context, KEY_MODEL_ID)?.takeIf { models[it]?.fields == expected }?.let { return it }
-            val name = AnkiSettings.DEFAULT_DECK_NAME
+            val names = listOf(AnkiSettings.DEFAULT_DECK_NAME, UPGRADED_MODEL_NAME)
             models.entries.sortedBy { it.key }
-                .firstOrNull { it.value.name == name && it.value.fields == expected }
+                .firstOrNull { it.value.name in names && it.value.fields == expected }
                 ?.let { return if (create) cacheModelId(context, settings, it.key) else it.key }
         }
         if (!create) return null
         // A note type remembers the deck its cards land in, so creating one needs the deck resolved.
         val deck = deckId ?: return null
         val created = api.addNewCustomModel(
-            managedModelName(settings),
+            managedModelName(settings, models.values.map { it.name }),
             expected.toTypedArray(),
             CARD_TEMPLATE_NAMES,
             arrayOf(settings.front),
@@ -616,10 +670,8 @@ object AnkiExporter {
         }
     }
 
-    /** Caches [id] for [settings]'s layout, and for the default layout under the older key as well. */
     private fun cacheModelId(context: Context, settings: AnkiSettings, id: Long): Long {
         cacheId(context, modelCacheKey(settings), id)
-        if (settings.isDefaultTemplates()) cacheId(context, KEY_MODEL_ID, id)
         return id
     }
 
@@ -699,7 +751,7 @@ internal fun duplicateKey(fields: Array<String>): String = fields.firstOrNull().
  * are ignored; an empty reading contradicts nothing. Pure.
  */
 internal fun noteIsOfWord(noteFields: List<String>, card: AnkiCard, settings: AnkiSettings): Boolean {
-    val sources = fieldSourcesOf(settings)
+    val sources = fieldSourcesOf(settings, noteFields.size)
     if (noteFields.size != sources.size) return false
     val expression = plainText(card.expression)
     val reading = plainText(card.reading)
@@ -717,13 +769,35 @@ internal fun noteIsOfWord(noteFields: List<String>, card: AnkiCard, settings: An
 internal fun sameNotes(confirmed: Set<Long>, matched: List<Long>): Boolean =
     confirmed.isNotEmpty() && matched.toSet() == confirmed
 
-/** What fills each field of the note type [settings] writes to, in Anki's order. */
-private fun fieldSourcesOf(settings: AnkiSettings): List<AnkiField> =
-    if (settings.modelId == null) {
-        listOf(AnkiField.EXPRESSION, AnkiField.READING, AnkiField.MEANING)
+private fun fieldSourcesOf(settings: AnkiSettings, noteSize: Int): List<AnkiField> {
+    if (settings.modelId != null) return settings.fieldSources
+    val word = listOf(AnkiField.EXPRESSION, AnkiField.READING, AnkiField.MEANING)
+    return if (noteSize == AnkiSettings.LEGACY_NOTE_FIELDS.size) {
+        word
     } else {
-        settings.fieldSources
+        word + listOf(AnkiField.SENTENCE, AnkiField.IMAGE, AnkiField.EMPTY)
     }
+}
+
+internal fun usesImage(settings: AnkiSettings): Boolean =
+    settings.modelId == null || AnkiField.IMAGE in settings.fieldSources
+
+private val IMAGE_SOURCE = Regex("src=\"([^\"]+)\"")
+
+internal fun mediaFilename(markup: String): String? {
+    val value = IMAGE_SOURCE.find(markup)?.groupValues?.get(1) ?: markup
+    val name = value.trim().trimStart('/')
+    return name.takeIf { it.isNotEmpty() && '/' !in it && '<' !in it }
+}
+
+internal fun imageMarkup(filename: String): String = "<img src=\"$filename\">"
+
+private const val UPGRADED_MODEL_NAME = "Gaten v2"
+
+private val FINGERPRINT_MODEL_NAME = Regex("Gaten [0-9a-f]{16}\\+*")
+
+internal fun isGatenModelName(name: String): Boolean =
+    name.trimEnd('+') == AnkiSettings.DEFAULT_DECK_NAME || FINGERPRINT_MODEL_NAME.matches(name)
 
 /** A field value as the reader sees it: no markup, escaping undone, `&amp;` last so only once. */
 private fun plainText(value: String): String = value
@@ -753,16 +827,11 @@ internal fun shareText(card: AnkiCard): String =
         .replace("&gt;", ">")
         .replace("&amp;", "&")
 
-/**
- * The name a new note type for [settings]'s layout gets: "Gaten" while the templates are the defaults,
- * else "Gaten" and a fingerprint of the layout, so the note type a changed layout creates is
- * recognisable in AnkiDroid and never looks like the note types already in the collection.
- *
- * The name is for the user's benefit — a layout is found again by its cached id, not by its name.
- * Pure.
- */
-internal fun managedModelName(settings: AnkiSettings): String = if (settings.isDefaultTemplates()) {
-    AnkiSettings.DEFAULT_DECK_NAME
-} else {
-    AnkiSettings.DEFAULT_DECK_NAME + " " + settings.templateKey().take(NAME_FINGERPRINT_LENGTH)
-}
+internal fun managedModelName(settings: AnkiSettings, existingNames: Collection<String> = emptyList()): String =
+    if (!settings.isDefaultTemplates()) {
+        AnkiSettings.DEFAULT_DECK_NAME + " " + settings.templateKey().take(NAME_FINGERPRINT_LENGTH)
+    } else if (AnkiSettings.DEFAULT_DECK_NAME in existingNames) {
+        UPGRADED_MODEL_NAME
+    } else {
+        AnkiSettings.DEFAULT_DECK_NAME
+    }

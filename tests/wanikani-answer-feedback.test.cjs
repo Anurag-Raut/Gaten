@@ -47,6 +47,8 @@ function review(patch = {}) {
     index: 0,
     part: 'meaning',
     entry: '',
+    reviewedEntry: '',
+    checks: 0,
     incorrectMeaning: 0,
     incorrectReading: 0,
     wrong: [{meaning: 0, reading: 0}],
@@ -88,11 +90,14 @@ const INCORRECT = {tone: 'wrong', text: 'Incorrect'};
 test('a review prompt judged right or wrong cues exactly once', () => {
   const open = review({entry: 'grove'});
   assert.equal(
-    reviewJudgement(open, review({phase: 'correct', feedback: CORRECT})).tone,
+    reviewJudgement(open, review({checks: 1, phase: 'correct', feedback: CORRECT})).tone,
     'right'
   );
   assert.equal(
-    reviewJudgement(open, review({phase: 'reviewed', feedback: INCORRECT, retrying: true})).tone,
+    reviewJudgement(
+      open,
+      review({checks: 1, phase: 'reviewed', feedback: INCORRECT, retrying: true})
+    ).tone,
     'wrong'
   );
 });
@@ -119,14 +124,54 @@ test('a judged review prompt is not judged again by every render that follows', 
 test('a second wrong answer on the same review prompt cues again, with its own key', () => {
   const first = reviewJudgement(
     review({entry: 'grove'}),
-    review({incorrectMeaning: 1, phase: 'reviewed', feedback: INCORRECT})
+    review({checks: 1, incorrectMeaning: 1, phase: 'reviewed', feedback: INCORRECT})
   );
   const second = reviewJudgement(
-    review({incorrectMeaning: 1, phase: 'answering', feedback: INCORRECT}),
-    review({incorrectMeaning: 2, phase: 'reviewed', feedback: INCORRECT})
+    review({checks: 1, incorrectMeaning: 1, phase: 'answering', feedback: INCORRECT}),
+    review({checks: 2, incorrectMeaning: 2, phase: 'reviewed', feedback: INCORRECT})
   );
   assert.equal(second.tone, 'wrong');
   assert.notEqual(second.key, first.key);
+});
+
+test('an edited retry judged straight from the wrong stop cues, though no open state was seen', () => {
+  // A meaning is judged without awaiting anything, so the screen sees one `reviewed` state become
+  // the next: the reopened `answering` between them never renders.
+  const stop = review({
+    checks: 1, incorrectMeaning: 1, phase: 'reviewed', entry: 'grov', reviewedEntry: 'grove',
+    feedback: INCORRECT, retrying: true,
+  });
+  const first = reviewJudgement(review({entry: 'grove'}), {...stop, entry: 'grove'});
+  const stillWrong = reviewJudgement(
+    stop,
+    review({
+      checks: 2, incorrectMeaning: 2, phase: 'reviewed', entry: 'grov', reviewedEntry: 'grov',
+      feedback: INCORRECT, retrying: true,
+    })
+  );
+  assert.equal(stillWrong.tone, 'wrong');
+  assert.notEqual(stillWrong.key, first.key, 'the second wrong answer shakes on a key of its own');
+  const nowRight = reviewJudgement(
+    stop,
+    review({checks: 2, incorrectMeaning: 1, phase: 'correct', entry: 'mountain', feedback: CORRECT})
+  );
+  assert.equal(nowRight.tone, 'right');
+});
+
+test('a judged review prompt stays silent until its count of judged answers rises', () => {
+  const stop = review({checks: 3, incorrectMeaning: 1, phase: 'reviewed', feedback: INCORRECT});
+  // A keystroke over the stop, its Continue, and a screen mounting on it see no new verdict.
+  assert.equal(reviewJudgement(stop, {...stop, entry: 'grov'}), null);
+  assert.equal(reviewJudgement(stop, {...stop, phase: 'answering', entry: ''}), null);
+  assert.equal(reviewJudgement(stop, stop), null);
+  // The same count moving to another prompt is not a judgement either.
+  assert.equal(
+    reviewJudgement(
+      review({checks: 3, phase: 'correct', feedback: CORRECT}),
+      review({checks: 3, index: 1, cursor: 1, phase: 'answering'})
+    ),
+    null
+  );
 });
 
 test('the queue moving to another prompt is not a judgement', () => {
@@ -235,15 +280,21 @@ test('the answer field shakes once per wrong answer, on the key the judgement mi
     return shakes;
   };
 
+  const wrongStop = (checks, wrongs, patch = {}) =>
+    review({checks, incorrectMeaning: wrongs, phase: 'reviewed', feedback: INCORRECT, ...patch});
+
   // The wrong answer shakes the field it was typed into...
-  assert.equal(render(review({incorrectMeaning: 1, phase: 'reviewed', feedback: INCORRECT})), true);
+  assert.equal(render(wrongStop(1, 1)), true);
   // ...and neither the render that follows it, nor its Continue, nor the retry typed after either.
-  assert.equal(render(review({incorrectMeaning: 1, phase: 'reviewed', feedback: INCORRECT})), false);
-  assert.equal(render(review({incorrectMeaning: 1, phase: 'answering', feedback: INCORRECT})), false);
-  assert.equal(render(review({incorrectMeaning: 1, phase: 'answering', entry: 'g'})), false);
+  assert.equal(render(wrongStop(1, 1)), false);
+  assert.equal(render(review({checks: 1, incorrectMeaning: 1, feedback: INCORRECT})), false);
+  assert.equal(render(review({checks: 1, incorrectMeaning: 1, entry: 'g'})), false);
   // A second wrong answer on the same prompt shakes again, on its own key.
-  assert.equal(render(review({incorrectMeaning: 2, phase: 'reviewed', feedback: INCORRECT})), true);
-  assert.equal(render(review({incorrectMeaning: 2, phase: 'answering', feedback: INCORRECT})), false);
+  assert.equal(render(wrongStop(2, 2)), true);
+  // An edit typed over that stop does not shake; judged still wrong straight from the stop, it does.
+  assert.equal(render(wrongStop(2, 2, {entry: 'gro'})), false);
+  assert.equal(render(wrongStop(3, 3, {entry: 'gro'})), true);
+  assert.equal(render(wrongStop(3, 3, {entry: 'gro'})), false);
   // The right answer that ends the prompt clears the key and never shakes.
-  assert.equal(render(review({incorrectMeaning: 2, phase: 'correct', feedback: CORRECT})), false);
+  assert.equal(render(review({checks: 4, incorrectMeaning: 3, phase: 'correct', feedback: CORRECT})), false);
 });

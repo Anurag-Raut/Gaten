@@ -9,19 +9,13 @@ package com.gaten.app.anki
 import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.ScannedWord
 
-/**
- * One Anki note: one property per field of the "Gaten" note type.
- *
- * Anki renders every field as HTML, so the values are HTML too — the dictionary text is escaped.
- * Nothing here touches Android, which is what makes the mapping unit-testable.
- *
- * A card is the word and what the dictionary says about it: its readings and its meanings — never a
- * sentence, and never the line the word was read from.
- */
 data class AnkiCard(
     val expression: String,
     val reading: String,
-    val meaning: String
+    val meaning: String,
+    val sentence: String = "",
+    val image: String = "",
+    val sentenceFront: Boolean = false
 ) {
     companion object {
         /** Glosses kept in [meaning]; a flashcard is a memory aid, not a dictionary page. */

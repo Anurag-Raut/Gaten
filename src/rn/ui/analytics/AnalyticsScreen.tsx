@@ -72,7 +72,7 @@ import {
   activeDaysCaption,
   activeStages,
   activityCountCaption,
-  averageLevelDays,
+  medianLevelDays,
   collectionTotal,
   daysOnLevel,
   daysOnLevelLabel,
@@ -636,7 +636,7 @@ export function AnalyticsScreen({
   const level = wkData?.level ?? null;
   const measured = history != null && level != null;
   const levelRows = measured ? levelDurations(history, now, level) : [];
-  const averageDays = measured ? averageLevelDays(history, now, level) : null;
+  const medianDays = measured ? medianLevelDays(history, now, level) : null;
   const levelDays = measured ? daysOnLevel(history, now, level) : null;
   // The longest row is the axis every row is drawn against; a list of nothing but zero-length runs
   // leaves the axis at zero and draws no bars rather than dividing by it.
@@ -1000,11 +1000,11 @@ export function AnalyticsScreen({
                   hero: false,
                 }}
                 right={{
-                  value: averageDays == null ? "—" : averageDays.toFixed(1),
-                  count: {value: averageDays, decimals: 1},
+                  value: medianDays == null ? "—" : medianDays.toFixed(1),
+                  count: {value: medianDays, decimals: 1},
                   caption: "days",
-                  note: "Average / level",
-                  muted: averageDays == null,
+                  note: "Median / level",
+                  muted: medianDays == null,
                   hero: false,
                 }}
                 entrance={wkEntrance}

@@ -97,7 +97,7 @@ internal const val LEGACY_SENTENCE_BACK =
 
 /** Whether [fieldNames] belong to the note type Gaten wrote before the sentence line was dropped. */
 internal fun isLegacyNoteType(fieldNames: List<String>): Boolean =
-    LEGACY_SENTENCE_FIELD in fieldNames
+    LEGACY_SENTENCE_FIELD in fieldNames && "SentenceFront" !in fieldNames
 
 /**
  * Whether [answerFormat] is still, exactly, the back template Gaten wrote before the sentence line
@@ -248,13 +248,6 @@ internal class ReviewGate {
 internal const val SCHEDULE_LIMIT = 8
 
 /**
- * How many queued cards are searched for a held card before its rating is sent. Deeper than
- * [SCHEDULE_LIMIT], because a rating recovered later can find its card pushed back by others, and
- * not finding it drops the rating.
- */
-internal const val SEND_CHECK_LIMIT = 100
-
-/**
  * The selection of a schedule read: the queue of the deck whose id is the argument, [limit] cards
  * deep. The provider temporarily selects that deck and puts the previous one back; an id it does not
  * know answers with an empty cursor.
@@ -273,7 +266,7 @@ private const val LEARNING_CARD_TYPE = 1
 private const val RELEARNING_CARD_TYPE = 3
 
 /** AnkiDroid's default learn-ahead limit, 20 minutes. A collection's own setting is not readable. */
-private const val LEARN_AHEAD_SECONDS = 1200L
+internal const val LEARN_AHEAD_SECONDS = 1200L
 
 /**
  * How close to its due time a learning card counts as due while other cards are waiting, so an

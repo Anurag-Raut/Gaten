@@ -44,6 +44,7 @@ interface GatenRecognitionNative {
   getRecognitionSettings(): Promise<RecognitionSettings>;
   setRecognitionMode(mode: RecognitionEngine): Promise<void>;
   downloadRecognitionEngine(engine: RecognitionEngine): Promise<RecognitionSettings>;
+  deleteOcrPack(): Promise<RecognitionSettings>;
   /** Absent when the engine arrives through a Play asset pack, which this app cannot abort. */
   cancelDownload?(): Promise<void>;
   /**
@@ -81,6 +82,9 @@ export const downloadRecognitionEngine = (
   engine: RecognitionEngine,
 ): Promise<RecognitionSettings> =>
   GatenRecognition.downloadRecognitionEngine(engine);
+
+export const deleteOcrPack = (): Promise<RecognitionSettings> =>
+  GatenRecognition.deleteOcrPack();
 
 /**
  * Aborts the download running now, if any; the pending [downloadRecognitionEngine] promise rejects

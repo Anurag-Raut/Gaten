@@ -23,7 +23,7 @@ import {useFocusEffect} from "@react-navigation/native";
 import {Button, Icon, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
-import {KanjiPillList} from "../reference/KanjiPillList";
+import {KanjiPillList, VocabularyPillList} from "../reference/KanjiPillList";
 import {MeaningSection} from "../reference/ReferenceSenses";
 import {PressableScale, heldTone} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
@@ -41,8 +41,10 @@ import {SEARCHING_NOTICE_TITLE, SearchNotice} from "./SearchScreen";
 import {ProgressLine} from "../wanikani/LookupProgressMark";
 import {lookupRequests, requestKey} from "../wanikani/lookupProgressModel";
 import {useLookupProgress} from "../wanikani/useLookupProgress";
+import {useWaniKaniVocabulary} from "../wanikani/useWaniKaniVocabulary";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
-import {useAnkiExport, type AnkiExport, type ExportState} from "./useAnkiExport";
+import {AnkiCardCustomizer, type AnkiCardSentenceContext} from "./AnkiCardCustomizer";
+import {useAnkiExport, type AnkiExport, type ExportContext, type ExportState} from "./useAnkiExport";
 import {LookupCountLine} from "./LookupRows";
 import type {WordOrigin} from "../navigation";
 
@@ -55,9 +57,16 @@ export interface SearchWordScreenProps {
   origin?: WordOrigin;
   onBack: () => void;
   onOpenKanji: (character: string) => void;
+  onOpenVocabulary: (word: string) => void;
 }
 
-export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchWordScreenProps) {
+export function SearchWordScreen({
+  entryId,
+  origin,
+  onBack,
+  onOpenKanji,
+  onOpenVocabulary,
+}: SearchWordScreenProps) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
   const {width} = useWindowDimensions();
@@ -172,7 +181,10 @@ export function SearchWordScreen({entryId, origin, onBack, onOpenKanji}: SearchW
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
             characters={distinctIdeographs(displayHeadword(hit))}
+            vocabularyWord={displayHeadword(hit)}
+            vocabularyReloadKey={wanikaniConfigured ? 1 : 0}
             onOpenKanji={onOpenKanji}
+            onOpenVocabulary={onOpenVocabulary}
           />
         )}
         <ExampleSentencesSection term={displayHeadword(hit)} />
@@ -295,32 +307,67 @@ export function OtherSpellingsRow({primary, spellings}: {primary: string; spelli
 export function WordKanjiSection({
   characters,
   label = "WaniKani kanji",
+  vocabularyWord = null,
+  vocabularyReloadKey = 0,
   onOpenKanji,
+  onOpenVocabulary,
   flat = false,
 }: {
   characters: string[];
   /** The selected reference's name: WaniKani's kanji, or Remembering the Kanji. */
   label?: string;
+  /** The word whose WaniKani vocabulary row is drawn above the kanji. */
+  vocabularyWord?: string | null;
+  vocabularyReloadKey?: number;
   onOpenKanji: (character: string) => void;
+  onOpenVocabulary: (word: string) => void;
   /** The hosted tree already paints the surface: the tiles keep their size but drop their box. */
   flat?: boolean;
 }) {
   const {colors} = useTheme();
-  if (characters.length === 0) return null;
+  const vocabulary = useWaniKaniVocabulary(vocabularyWord, vocabularyReloadKey);
+  if (characters.length === 0 && vocabulary == null) return null;
 
   return (
     <View style={[styles.kanjiSection, {borderBottomColor: colors.outlineVariant}]}>
-      <View style={styles.kanjiHeading}>
-        <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>
-          {label}
-        </Text>
-        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-          {characters.length} {characters.length === 1 ? "character" : "characters"}
-        </Text>
-      </View>
-      <View style={styles.kanjiTiles}>
-        <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
-      </View>
+      {vocabulary != null && (
+        <View>
+          <View style={styles.kanjiHeading}>
+            <Text
+              accessibilityRole="header"
+              style={[typeScale.titleSmall, {color: colors.onSurface}]}
+            >
+              WaniKani vocabulary
+            </Text>
+          </View>
+          <View style={styles.kanjiTiles}>
+            <VocabularyPillList
+              word={vocabulary.characters}
+              meaning={vocabulary.primaryMeaning}
+              flat={flat}
+              onSelect={onOpenVocabulary}
+            />
+          </View>
+        </View>
+      )}
+      {characters.length > 0 && (
+        <View style={vocabulary != null ? styles.referenceGroupSpaced : undefined}>
+          <View style={styles.kanjiHeading}>
+            <Text
+              accessibilityRole="header"
+              style={[typeScale.titleSmall, {color: colors.onSurface}]}
+            >
+              {label}
+            </Text>
+            <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+              {characters.length} {characters.length === 1 ? "character" : "characters"}
+            </Text>
+          </View>
+          <View style={styles.kanjiTiles}>
+            <KanjiPillList characters={characters} flat={flat} onSelect={onOpenKanji} />
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -353,43 +400,50 @@ export function AddToAnkiBar({
   entry,
   anki,
   exportState,
+  sentenceContext,
+  onOpenCustomizer,
   onInlineConfirmLayout,
 }: {
   entry: SearchResult;
   anki: AnkiExport;
   exportState: ExportState;
-  /**
-   * Given by a host that cannot raise a dialog — the lookup sheet lives in a service window, which
-   * a Modal cannot attach to — so the removal confirmation is drawn in place of the button; called
-   * once it is laid out, for the host to bring it into view.
-   */
+  sentenceContext?: AnkiCardSentenceContext;
+  onOpenCustomizer?: () => void;
   onInlineConfirmLayout?: () => void;
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
-  // The deck list is read when the row is opened, not on every render: AnkiDroid's provider is the
-  // only source, and the reader may never touch the control.
+  const {fontScale} = useWindowDimensions();
   const [deckOpen, setDeckOpen] = useState(false);
   const [decks, setDecks] = useState<AnkiDeckResult[] | null>(null);
   const [deckLoadFailed, setDeckLoadFailed] = useState(false);
   const [deckSaving, setDeckSaving] = useState(false);
   const [deckError, setDeckError] = useState<string | null>(null);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
 
-  // The Anki action belongs to a connected AnkiDroid only: without database access there is
-  // nothing to add to and no fallback to offer, so the whole section stays out of the way rather
-  // than leaving an orphaned deck row or empty space behind.
   if (anki.ankiStatus !== "ready") return null;
+
+  const exportContext: ExportContext | undefined = sentenceContext
+    ? {
+        sentence: sentenceContext.sentence,
+        surface: sentenceContext.surface,
+        start: sentenceContext.start,
+        end: sentenceContext.end,
+        sentenceBoxes: sentenceContext.sentenceBoxes,
+        cropToSentence: sentenceContext.cropToSentence,
+      }
+    : undefined;
+  const capturedSentence = sentenceContext?.sentence?.trim() ?? "";
 
   const removing = exportState.kind === "removing";
   const busy = exportState.kind === "checking" || exportState.kind === "busy" || removing;
   const enabled = exportState.kind === "idle" || exportState.kind === "failed";
   const celebrating = anki.celebrating === entry.id;
-  // A word that is in Anki trades the add action for removal, once the "Added ✓" cue has passed.
   const removable = removing || (exportState.kind === "done" && !celebrating);
   const confirm = exportState.kind === "done" ? exportState.confirm : undefined;
   const inline = onInlineConfirmLayout != null;
-  // An export in flight owns the saved configuration, so the deck cannot be moved under it.
   const deckLocked = deckSaving || busy || confirm != null;
+  const stackedActions = fontScale >= 1.4;
 
   /**
    * Read AnkiDroid's decks. A failure is reported and leaves the list unread, so the next open
@@ -430,7 +484,7 @@ export function AddToAnkiBar({
         return;
       }
       await anki.refreshAnkiStatus();
-      await anki.prepareExport(entry);
+      await anki.prepareExport(entry, exportContext);
     } catch {
       setDeckError("Could not save the deck.");
     } finally {
@@ -541,18 +595,25 @@ export function AddToAnkiBar({
             </ScrollView>
           </Collapsible>
         </View>
+        {capturedSentence.length > 0 && (
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[typeScale.bodySmall, styles.capturedSentence, {color: colors.onSurfaceVariant}]}
+          >
+            {capturedSentence}
+          </Text>
+        )}
         {confirm != null && inline ? (
           <View onLayout={onInlineConfirmLayout}>
             <RemoveFromAnkiConfirm
               inline
               plan={confirm}
               onCancel={() => anki.cancelRemoval(entry.id)}
-              onConfirm={() => void anki.confirmRemoval(entry)}
+              onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
             />
           </View>
         ) : removable ? (
-          // Outlined in the error ink under a trash glyph, so it never reads as the filled Add.
-          // Keyed apart from Add, so none of its animated press fill is carried over to this surface.
           <Button
             key="remove"
             fullWidth
@@ -565,15 +626,41 @@ export function AddToAnkiBar({
             leading={(ink) =>
               removing ? <BusySpinner size={20} color={ink} /> : <Icon name="delete" size={18} color={ink} />
             }
-            onPress={() => void anki.requestRemoval(entry)}
+            onPress={() => void anki.requestRemoval(entry, exportContext)}
           />
+        ) : enabled && !busy && !celebrating ? (
+          <View style={{flexDirection: stackedActions ? "column" : "row", gap: spacing.s}}>
+            <Button
+              key="customize"
+              variant="outlined"
+              fullWidth={stackedActions}
+              disabled={deckSaving}
+              label="Customize"
+              onPress={() => {
+                if (onOpenCustomizer) onOpenCustomizer();
+                else setCustomizerOpen(true);
+              }}
+            />
+            <Button
+              key="add"
+              fullWidth={stackedActions}
+              style={stackedActions ? undefined : styles.addFlex}
+              disabled={deckSaving}
+              label="Add to Anki"
+              pressScale={{
+                from: colors.actionPrimary,
+                to: heldTone(colors.actionPrimary, colors.onActionPrimary),
+              }}
+              leading={<Icon name="add" size={18} color={colors.onActionPrimary} />}
+              onPress={() => void anki.addToAnki(entry, exportContext)}
+            />
+          </View>
         ) : (
         <Button
           key="add"
           fullWidth
           disabled={!enabled || deckSaving}
           label={busy ? undefined : celebrating ? "Added ✓" : "Add to Anki"}
-          // Scale down while held and back up on release, alongside the held tone and click haptic.
           pressScale={{
             from: colors.actionPrimary,
             to: heldTone(colors.actionPrimary, colors.onActionPrimary),
@@ -585,14 +672,27 @@ export function AddToAnkiBar({
               <Icon name="add" size={18} color={colors.onActionPrimary} />
             ) : null
           }
-          onPress={() => void anki.addToAnki(entry)}
+          onPress={() => void anki.addToAnki(entry, exportContext)}
         />
         )}
         {confirm != null && !inline && (
           <RemoveFromAnkiConfirm
             plan={confirm}
             onCancel={() => anki.cancelRemoval(entry.id)}
-            onConfirm={() => void anki.confirmRemoval(entry)}
+            onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
+          />
+        )}
+        {!onOpenCustomizer && (
+          <AnkiCardCustomizer
+            visible={customizerOpen}
+            entry={entry}
+            ankiSettings={anki.ankiSettings}
+            sentenceContext={sentenceContext}
+            onClose={() => setCustomizerOpen(false)}
+            onAdd={(overrides) => {
+              setCustomizerOpen(false);
+              void anki.addToAnki(entry, overrides);
+            }}
           />
         )}
         {deckError !== null && (
@@ -630,6 +730,7 @@ const styles = StyleSheet.create({
   // Ends on the section rule like the sections above, so the entry's last boundary is drawn once by
   // whichever section is last.
   kanjiSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
+  referenceGroupSpaced: {marginTop: spacing.l},
   kanjiHeading: {flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.s},
   kanjiTiles: {marginTop: spacing.m},
   examplesSection: {paddingVertical: spacing.l, borderBottomWidth: 1},
@@ -652,4 +753,6 @@ const styles = StyleSheet.create({
   },
   deckOptionName: {flexShrink: 1},
   deckNote: {paddingVertical: spacing.s, paddingHorizontal: spacing.s},
+  capturedSentence: {paddingBottom: spacing.xs},
+  addFlex: {flex: 1},
 });

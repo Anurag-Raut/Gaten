@@ -26,6 +26,7 @@ const dict = loadTypeScript('src/rn/native/GatenDict.ts', (name) => {
 
 const ankiExport = loadTypeScript('src/rn/ui/search/useAnkiExport.ts', (name) => {
   if (name === 'react') return {useSyncExternalStore: () => undefined};
+  if (name === './frequentLookups') return loadTypeScript('src/rn/ui/search/frequentLookups.ts');
   if (name === '../../native/GatenAnki') {
     return {
       status: async () => 'ready',
@@ -80,6 +81,7 @@ test('prepareExport checks Anki duplicate using the displayed headword expressio
   const checkedExpressions = [];
   const exportStore = loadTypeScript('src/rn/ui/search/useAnkiExport.ts', (name) => {
     if (name === 'react') return {useSyncExternalStore: () => undefined};
+    if (name === './frequentLookups') return loadTypeScript('src/rn/ui/search/frequentLookups.ts');
     if (name === '../../native/GatenAnki') {
       return {
         status: async () => 'ready',

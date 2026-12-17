@@ -7,9 +7,12 @@
 package com.gaten.app.update
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.gaten.app.PlayInstall
@@ -17,219 +20,257 @@ import com.gaten.app.rn.GatenBridgeEmitter
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
-import com.google.android.play.core.appupdate.AppUpdateOptions
-import com.google.android.play.core.install.InstallStateUpdatedListener
-import com.google.android.play.core.install.model.AppUpdateType
-import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 
-/** The banner the RN shell should be showing; [key] is how the bridge names it. */
+private const val TAG = "InAppUpdates"
+internal const val PLAY_STORE_PACKAGE = "com.android.vending"
+
 enum class UpdatePrompt(val key: String?) {
     NONE(null),
     AVAILABLE("available"),
-    READY("ready"),
+    OPEN_FAILED("open_failed"),
+    PLAY_HANDOFF("play_handoff"),
 }
 
-/**
- * What outlives one Activity: a recreation must neither forget the banner on screen nor count as a
- * fresh launch for the throttle. Touched on the main thread only, apart from the bridge reading
- * [prompt].
- */
-private object UpdateSession {
+internal class UpdateSession {
     @Volatile
     var prompt = UpdatePrompt.NONE
     var lastCheckAt: Long? = null
-    var flowInFlight = false
     var offeredVersionCode: Int? = null
-    var restartDismissals = 0
+    var openedVersionCode: Int? = null
 }
 
-/**
- * Play's in-app updates for one Activity: asks on resume, lets [UpdateDecider] choose, and runs the
- * flexible or immediate flow. Construct it in `onCreate`.
- *
- * An install Play did not make gets no manager at all, so nothing is asked, shown or logged. On a
- * Play install every call is guarded and failures are dropped: an update offer is never worth a
- * crash, and the next check tries again.
- */
-class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleObserver {
-    private val preferences = UpdatePreferences(activity)
+private val processUpdateSession = UpdateSession()
 
-    /** Wall clock for the dismissal window, which has to survive a reboot. */
-    private val wallClock: () -> Long = System::currentTimeMillis
+internal data class UpdateCandidate(
+    val availability: UpdateAvailabilityState,
+    val versionCode: Int,
+)
 
-    private val manager: AppUpdateManager? = quietly {
-        debugAppUpdateManager(activity)
-            ?: if (PlayInstall.isPlayInstall(activity)) {
-                AppUpdateManagerFactory.create(activity.applicationContext)
-            } else {
-                null
-            }
-    }
+internal interface UpdatePlatform {
+    fun requestCandidate(onCandidate: (UpdateCandidate) -> Unit)
+    fun openStoreListing(): Boolean
+    fun promptChanged()
+    fun warn(message: String, error: Throwable? = null)
+}
 
-    private val launcher = activity.registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result -> onFlowResult(result.resultCode) }
+internal fun openPlayStoreListing(
+    packageName: String,
+    openUri: (uri: String, targetPackage: String?) -> Boolean,
+): Boolean =
+    openUri("market://details?id=$packageName", PLAY_STORE_PACKAGE) ||
+        openUri("https://play.google.com/store/apps/details?id=$packageName", null)
 
-    private val installListener = InstallStateUpdatedListener { state ->
-        when (state.installStatus()) {
-            InstallStatus.DOWNLOADED -> {
-                UpdateSession.flowInFlight = false
-                UpdateSession.restartDismissals = 0
-                show(UpdatePrompt.READY)
-            }
-            InstallStatus.FAILED, InstallStatus.CANCELED, InstallStatus.INSTALLED -> {
-                endFlow()
-                show(UpdatePrompt.NONE)
-            }
-            else -> Unit
-        }
-    }
-
-    init {
-        if (manager != null) {
-            quietly { manager.registerListener(installListener) }
-            activity.lifecycle.addObserver(this)
-        }
-    }
-
+internal class UpdateController(
+    private val session: UpdateSession,
+    private val store: UpdateStore,
+    private val platform: UpdatePlatform,
+    private val wallClock: () -> Long,
+    private val monotonicClock: () -> Long,
+) {
     val prompt: UpdatePrompt
-        get() = if (manager == null) UpdatePrompt.NONE else UpdateSession.prompt
+        get() = session.prompt
 
-    override fun onResume(owner: LifecycleOwner) {
-        val now = SystemClock.elapsedRealtime()
-        if (!UpdateCheckThrottle.shouldCheck(UpdateSession.lastCheckAt, now, UpdateSession.flowInFlight)) return
-        UpdateSession.lastCheckAt = now
-        withUpdateInfo(::act)
-    }
-
-    override fun onDestroy(owner: LifecycleOwner) {
-        quietly { manager?.unregisterListener(installListener) }
-    }
-
-    /** The banner's button: start the flexible download, or restart into the downloaded update. */
-    fun accept() {
-        when (prompt) {
-            UpdatePrompt.AVAILABLE -> {
-                show(UpdatePrompt.NONE)
-                // Asked again because an AppUpdateInfo is good for one flow and this one may be old.
-                withUpdateInfo { info ->
-                    if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
-                        info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
-                    ) {
-                        start(info, AppUpdateType.FLEXIBLE)
-                    }
-                }
-            }
-            UpdatePrompt.READY -> {
-                show(UpdatePrompt.NONE)
-                quietly {
-                    manager?.completeUpdate()?.addOnFailureListener { show(UpdatePrompt.READY) }
-                }
-            }
-            UpdatePrompt.NONE -> Unit
+    fun onResume() {
+        val now = monotonicClock()
+        if (!UpdateCheckThrottle.shouldCheck(session.lastCheckAt, now)) return
+        platform.requestCandidate { candidate ->
+            session.lastCheckAt = monotonicClock()
+            act(candidate)
         }
     }
 
-    /** The banner's close button. */
+    /** Keep the banner available for retry if neither Play nor a browser can open the listing. */
+    fun accept(): Boolean {
+        if (session.prompt == UpdatePrompt.NONE) {
+            return false
+        }
+        return if (platform.openStoreListing()) {
+            session.openedVersionCode = session.offeredVersionCode
+            show(UpdatePrompt.PLAY_HANDOFF)
+            true
+        } else {
+            platform.warn("Could not open Google Play listing")
+            show(UpdatePrompt.OPEN_FAILED)
+            false
+        }
+    }
+
     fun dismiss() {
-        when (prompt) {
-            UpdatePrompt.AVAILABLE -> UpdateSession.offeredVersionCode?.let {
-                preferences.recordDismissal(it, wallClock())
-            }
-            UpdatePrompt.READY -> UpdateSession.restartDismissals++
-            UpdatePrompt.NONE -> return
+        if (session.prompt == UpdatePrompt.NONE) {
+            return
         }
+        recordOfferDismissal()
         show(UpdatePrompt.NONE)
     }
 
-    private fun act(info: AppUpdateInfo) {
-        val action = UpdateDecider.decide(inputs(info))
-        when (action) {
+    private fun act(candidate: UpdateCandidate) {
+        when (UpdateDecider.decide(inputs(candidate))) {
             UpdateAction.None -> show(UpdatePrompt.NONE)
-            UpdateAction.PromptFlexible -> {
-                UpdateSession.offeredVersionCode = info.availableVersionCode()
+            UpdateAction.PromptUpdate -> {
+                // Returning from Play does not tell us whether the user started the download.
+                if (session.prompt != UpdatePrompt.NONE && candidate.versionCode == session.openedVersionCode) return
+                session.offeredVersionCode = candidate.versionCode
                 show(UpdatePrompt.AVAILABLE)
             }
-            UpdateAction.StartImmediate, UpdateAction.ResumeImmediate -> {
-                show(UpdatePrompt.NONE)
-                start(info, AppUpdateType.IMMEDIATE)
-            }
-            UpdateAction.PromptRestart -> {
-                UpdateSession.flowInFlight = false
-                show(UpdatePrompt.READY)
-            }
         }
     }
 
-    private fun inputs(info: AppUpdateInfo) = UpdateInputs(
-        // There is a manager only on a Play install (or behind the debug fake).
-        isPlayInstall = manager != null,
-        availability = when (info.updateAvailability()) {
-            UpdateAvailability.UPDATE_AVAILABLE -> UpdateAvailabilityState.AVAILABLE
-            UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS -> UpdateAvailabilityState.IN_PROGRESS
-            else -> UpdateAvailabilityState.NONE
-        },
-        availableVersionCode = info.availableVersionCode(),
-        priority = info.updatePriority(),
-        flexibleAllowed = info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE),
-        immediateAllowed = info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE),
-        installStatus = when (info.installStatus()) {
-            InstallStatus.DOWNLOADED -> UpdateInstallState.DOWNLOADED
-            InstallStatus.PENDING, InstallStatus.DOWNLOADING, InstallStatus.INSTALLING -> UpdateInstallState.BUSY
-            else -> UpdateInstallState.IDLE
-        },
-        lastDismissedVersionCode = preferences.dismissedVersionCode,
-        lastDismissedAt = preferences.dismissedAt,
+    private fun inputs(candidate: UpdateCandidate) = UpdateInputs(
+        isPlayInstall = true,
+        availability = candidate.availability,
+        availableVersionCode = candidate.versionCode,
+        lastDismissedVersionCode = store.dismissedVersionCode,
+        lastDismissedAt = store.dismissedAt,
         now = wallClock(),
-        flexibleStartedVersionCode = preferences.flexibleStartedVersionCode,
-        restartDismissals = UpdateSession.restartDismissals,
     )
 
-    private fun start(info: AppUpdateInfo, type: Int) {
-        UpdateSession.offeredVersionCode = info.availableVersionCode()
-        preferences.flexibleStartedVersionCode =
-            info.availableVersionCode().takeIf { type == AppUpdateType.FLEXIBLE }
-        UpdateSession.flowInFlight = true
-        val started = quietly {
-            manager?.startUpdateFlowForResult(info, launcher, AppUpdateOptions.newBuilder(type).build())
-        }
-        if (started != true) endFlow()
-    }
-
-    private fun onFlowResult(resultCode: Int) {
-        // OK means Play has taken over; the install listener and the next resume follow it from here.
-        if (resultCode == Activity.RESULT_OK) return
-        if (resultCode == Activity.RESULT_CANCELED) {
-            UpdateSession.offeredVersionCode?.let { preferences.recordDismissal(it, wallClock()) }
-        }
-        endFlow()
-    }
-
-    private fun endFlow() {
-        UpdateSession.flowInFlight = false
-        preferences.flexibleStartedVersionCode = null
-    }
-
-    private fun withUpdateInfo(block: (AppUpdateInfo) -> Unit) {
-        quietly {
-            manager?.appUpdateInfo?.addOnSuccessListener { info ->
-                if (!activity.isDestroyed) quietly { block(info) }
-            }?.addOnFailureListener {
-                // No Play Store, no account, offline: there is simply no offer this time.
-            }
-        }
+    private fun recordOfferDismissal() {
+        session.offeredVersionCode?.let { store.recordDismissal(it, wallClock()) }
     }
 
     private fun show(prompt: UpdatePrompt) {
-        if (UpdateSession.prompt == prompt) return
-        UpdateSession.prompt = prompt
-        GatenBridgeEmitter.emitUpdatePromptChanged()
+        if (session.prompt == prompt) return
+        session.prompt = prompt
+        platform.promptChanged()
     }
+}
+
+private object ProcessAppUpdates {
+    private var manager: AppUpdateManager? = null
+    private var controller: UpdateController? = null
+    private var activeActivity: ComponentActivity? = null
+
+    private val platform: UpdatePlatform = object : UpdatePlatform {
+        override fun requestCandidate(onCandidate: (UpdateCandidate) -> Unit) {
+            quietly {
+                manager?.appUpdateInfo
+                    ?.addOnSuccessListener { info ->
+                        quietly { onCandidate(candidate(info)) }
+                    }
+                    ?.addOnFailureListener { error ->
+                        warn("appUpdateInfo failed", error)
+                    }
+            }
+        }
+
+        override fun openStoreListing(): Boolean {
+            val activity = activeActivity ?: return false
+            return openPlayStoreListing(activity.packageName) { uri, targetPackage ->
+                view(activity, uri, targetPackage)
+            }
+        }
+
+        override fun promptChanged() {
+            GatenBridgeEmitter.emitUpdatePromptChanged()
+        }
+
+        override fun warn(message: String, error: Throwable?) {
+            Log.w(TAG, message, error)
+        }
+    }
+
+    /** Reuse the process-wide Play manager across activity recreation and skip sideloaded builds. */
+    fun attach(activity: ComponentActivity): Boolean {
+        val resolved = quietly {
+            debugAppUpdateManager(activity)
+                ?: manager
+                ?: if (PlayInstall.isPlayInstall(activity)) {
+                    AppUpdateManagerFactory.create(activity.applicationContext)
+                } else {
+                    null
+                }
+        } ?: return false
+
+        if (resolved !== manager) {
+            manager = resolved
+            controller = UpdateController(
+                session = processUpdateSession,
+                store = UpdatePreferences(activity.applicationContext),
+                platform = platform,
+                wallClock = System::currentTimeMillis,
+                monotonicClock = SystemClock::elapsedRealtime,
+            )
+        }
+
+        activeActivity = activity
+        return true
+    }
+
+    fun detach(activity: ComponentActivity) {
+        if (activeActivity !== activity) return
+        activeActivity = null
+    }
+
+    fun onResume() {
+        controller?.onResume()
+    }
+
+    fun accept(): Boolean = controller?.accept() == true
+
+    fun dismiss() {
+        controller?.dismiss()
+    }
+
+    val prompt: UpdatePrompt
+        get() = controller?.prompt ?: UpdatePrompt.NONE
+
+    fun currentPrompt(context: Context): UpdatePrompt =
+        if (isEnabled(context)) processUpdateSession.prompt else UpdatePrompt.NONE
+
+    private fun isEnabled(context: Context): Boolean =
+        manager != null || hasDebugAppUpdateManager() || PlayInstall.isPlayInstall(context)
+
+    private fun candidate(info: AppUpdateInfo) = UpdateCandidate(
+        availability = if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE) {
+            UpdateAvailabilityState.AVAILABLE
+        } else {
+            UpdateAvailabilityState.NONE
+        },
+        versionCode = info.availableVersionCode(),
+    )
+
+    private fun view(activity: Activity, uri: String, targetPackage: String? = null): Boolean = quietly {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+        if (targetPackage != null) intent.setPackage(targetPackage)
+        activity.startActivity(intent)
+        true
+    } == true
 
     private inline fun <T> quietly(block: () -> T): T? = try {
         block()
     } catch (_: Exception) {
         null
+    }
+}
+
+class InAppUpdates(private val activity: ComponentActivity) : DefaultLifecycleObserver {
+    private val enabled: Boolean = ProcessAppUpdates.attach(activity)
+
+    init {
+        if (enabled) {
+            activity.lifecycle.addObserver(this)
+        }
+    }
+
+    val prompt: UpdatePrompt
+        get() = if (enabled) ProcessAppUpdates.prompt else UpdatePrompt.NONE
+
+    override fun onResume(owner: LifecycleOwner) {
+        ProcessAppUpdates.onResume()
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        ProcessAppUpdates.detach(activity)
+    }
+
+    fun accept(): Boolean = if (enabled) ProcessAppUpdates.accept() else false
+
+    fun dismiss() {
+        if (enabled) ProcessAppUpdates.dismiss()
+    }
+
+    companion object {
+        fun currentPrompt(context: Context): UpdatePrompt = ProcessAppUpdates.currentPrompt(context)
     }
 }

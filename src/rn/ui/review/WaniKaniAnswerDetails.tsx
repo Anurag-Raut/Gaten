@@ -151,7 +151,7 @@ export function WaniKaniAnswerDetails({
         accessibilityState={{expanded: revealed}}
         accessibilityLabel={revealed ? "Hide answer" : "Show answer"}
         onPress={() => setRevealed((open) => !open)}
-        style={[styles.revealRow, {borderTopColor: colors.outlineVariant}]}
+        style={styles.revealRow}
       >
         <Text style={[styles.revealLabel, {color: colors.onSurface}]}>
           {revealed ? "Hide answer" : "Show answer"}
@@ -201,7 +201,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     minHeight: 52,
-    borderTopWidth: 1,
   },
   revealLabel: {...typeScale.labelMedium},
   refused: {...typeScale.bodySmall, marginTop: spacing.s, textAlign: "center"},

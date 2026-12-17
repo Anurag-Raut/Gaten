@@ -53,9 +53,22 @@ function fakeAnki(count) {
       anki.sent.push([rating.noteId, rating.ease]);
     }
   };
+  const remaining = () => {
+    if (anki.uncertainRemaining) return null;
+    const leaving = anki.held.filter((r) => r.ease !== 1).length;
+    const left = anki.queue.length - leaving;
+    return left >= 1 ? left : null;
+  };
   const serve = (noteId) => {
     anki.armed = {token: ++anki.token, noteId};
-    return {token: anki.token, noteId, ord: 0, buttonLabels: ['1m', '6m', '10m', '4d'], mediaFiles: []};
+    return {
+      token: anki.token,
+      noteId,
+      ord: 0,
+      buttonLabels: ['1m', '6m', '10m', '4d'],
+      mediaFiles: [],
+      remaining: remaining(),
+    };
   };
   anki.bridge = {
     nextCard: async () => {
@@ -99,9 +112,9 @@ function fakeAnki(count) {
 function load(count) {
   const anki = fakeAnki(count);
   const local = (file) => loadTypeScript(`src/rn/ui/review/${file}.ts`, () => ({}));
-  const {reviewStore: store} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
+  const {reviewStore: store, ankiSessionProgress} = loadTypeScript('src/rn/ui/review/review-store.ts', (name) => {
     if (name === './wanikani-romaji' || name === './wanikani-lesson-steps' ||
-        name === './review-session' || name === './meaning-match') {
+        name === './review-session' || name === './meaning-match' || name === './sentence-card') {
       return loadTypeScript(`src/rn/ui/review/${name.slice(2)}.ts`, (inner) => local(inner.slice(2)));
     }
     if (name === '../../native/GatenAnki') return anki.bridge;
@@ -119,8 +132,8 @@ function load(count) {
   });
   const step = () => store.getState().step;
   const view = () => {
-    const {card, answered, total, revealed} = step();
-    return {note: card.noteId, answered, total, revealed};
+    const {card, remaining, initialTotal, revealed} = step();
+    return {note: card.noteId, remaining, initialTotal, revealed};
   };
   const rate = async (ease = 3) => {
     store.reveal();
@@ -135,29 +148,31 @@ function load(count) {
     store.startDeck({id: 1, name: 'Gaten', newCount: count, learnCount: 0, reviewCount: 0});
     await settle();
   };
-  return {store, anki, step, view, rate, undo, start, canUndo: () => store.getState().canUndo};
+  return {store, anki, step, view, rate, undo, start, ankiSessionProgress, canUndo: () => store.getState().canUndo};
 }
 
-test('a rating is held, not sent, and undo shows its card again with the counters back', async () => {
+test('a rating is held, not sent, and undo shows its card again with remaining restored', async () => {
   const {anki, view, rate, undo, start, canUndo} = load(5);
   await start();
   assert.equal(canUndo(), false);
+  assert.deepEqual(view(), {note: 1, remaining: 5, initialTotal: 5, revealed: false});
 
   await rate(1);
+  assert.deepEqual(view(), {note: 2, remaining: 5, initialTotal: 5, revealed: false});
   await rate(3);
-  assert.deepEqual(view(), {note: 3, answered: 2, total: 5, revealed: false});
+  assert.deepEqual(view(), {note: 3, remaining: 4, initialTotal: 5, revealed: false});
   assert.deepEqual(anki.sent, []);
   assert.equal(canUndo(), true);
 
   await undo();
-  assert.deepEqual(view(), {note: 2, answered: 1, total: 5, revealed: false});
+  assert.deepEqual(view(), {note: 2, remaining: 5, initialTotal: 5, revealed: false});
   await undo();
-  assert.deepEqual(view(), {note: 1, answered: 0, total: 5, revealed: false});
+  assert.deepEqual(view(), {note: 1, remaining: 5, initialTotal: 5, revealed: false});
   assert.equal(canUndo(), false);
   assert.deepEqual(anki.held, []);
 
   await rate(4);
-  assert.deepEqual(view(), {note: 2, answered: 1, total: 5, revealed: false});
+  assert.deepEqual(view(), {note: 2, remaining: 4, initialTotal: 5, revealed: false});
 });
 
 test('startDeck sends what an earlier session left before reading the queue', async () => {
@@ -174,15 +189,16 @@ test('undo steps back through the batch, and one rating stays undoable past its 
   for (let i = 0; i < 7; i += 1) await rate();
   for (let i = 0; i < 7; i += 1) await undo();
   assert.equal(view().note, 1);
+  assert.equal(view().remaining, 12);
   assert.equal(canUndo(), false);
 
   for (let i = 0; i < 8; i += 1) await rate();
   assert.deepEqual(anki.sent.map(([id]) => id), [1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual(view(), {note: 9, answered: 8, total: 12, revealed: false});
+  assert.deepEqual(view(), {note: 9, remaining: 4, initialTotal: 12, revealed: false});
   assert.equal(canUndo(), true);
 
   await undo();
-  assert.deepEqual(view(), {note: 8, answered: 7, total: 12, revealed: false});
+  assert.deepEqual(view(), {note: 8, remaining: 5, initialTotal: 12, revealed: false});
   assert.equal(canUndo(), false);
 });
 
@@ -196,7 +212,7 @@ test('a finished deck keeps the last rating, which can still be undone', async (
   assert.equal(canUndo(), true);
 
   await undo();
-  assert.deepEqual(view(), {note: 2, answered: 1, total: 2, revealed: false});
+  assert.deepEqual(view(), {note: 2, remaining: 1, initialTotal: 2, revealed: false});
   assert.equal(canUndo(), false);
 
   await rate(3);
@@ -209,13 +225,13 @@ test('a finished deck keeps the last rating, which can still be undone', async (
   assert.equal(canUndo(), false);
 });
 
-test('Again on the last card sends it and shows it again, with nothing to undo', async () => {
+test('Again on the last card sends it and shows it again with 1 remaining and nothing to undo', async () => {
   const {anki, view, rate, start, canUndo} = load(2);
   await start();
   await rate(3);
   await rate(1);
   assert.deepEqual(anki.sent, [[1, 3], [2, 1]]);
-  assert.deepEqual(view(), {note: 2, answered: 2, total: 3, revealed: false});
+  assert.deepEqual(view(), {note: 2, remaining: 1, initialTotal: 2, revealed: false});
   assert.equal(canUndo(), false);
 });
 
@@ -238,7 +254,7 @@ for (const [trigger, run] of [
   });
 }
 
-test('leaving the app sends; coming back keeps the card and the count, with nothing to undo', async () => {
+test('leaving the app sends; coming back keeps the card and the remaining count, with nothing to undo', async () => {
   const {store, anki, view, rate, start, canUndo} = load(5);
   await start();
   await rate();
@@ -250,7 +266,7 @@ test('leaving the app sends; coming back keeps the card and the count, with noth
 
   store.onResumed();
   await settle();
-  assert.deepEqual(view(), {note: 2, answered: 1, total: 5, revealed: true});
+  assert.deepEqual(view(), {note: 2, remaining: 4, initialTotal: 5, revealed: true});
 });
 
 test('leaving the deck sends the held ratings', async () => {
@@ -281,7 +297,7 @@ test('a minute without a rating sends, and the card on screen can still be rated
   assert.equal(canUndo(), false);
 
   await rate();
-  assert.deepEqual(view(), {note: 4, answered: 3, total: 5, revealed: false});
+  assert.deepEqual(view(), {note: 4, remaining: 2, initialTotal: 5, revealed: false});
 });
 
 test('a failed send shows the error with the ratings kept, and retry sends them', async () => {
@@ -300,7 +316,7 @@ test('a failed send shows the error with the ratings kept, and retry sends them'
   store.retry();
   await settle();
   assert.deepEqual(anki.sent, [[1, 3], [2, 3]]);
-  assert.deepEqual(view(), {note: 3, answered: 2, total: 3, revealed: false});
+  assert.deepEqual(view(), {note: 3, remaining: 1, initialTotal: 2, revealed: false});
 });
 
 test('a second tap on a spent card counts nothing', async () => {
@@ -312,5 +328,19 @@ test('a second tap on a spent card counts nothing', async () => {
   store.grade(first, 3);
   await settle();
   assert.equal(anki.held.length, 1);
-  assert.equal(view().answered, 1, 'the ignored rating is not counted');
+  assert.equal(view().remaining, 2, 'the ignored rating is not counted');
+});
+
+test('uncertain remaining falls back honestly and progress formats remaining', async () => {
+  const {anki, view, start, rate, ankiSessionProgress} = load(4);
+  anki.uncertainRemaining = true;
+  await start();
+  assert.deepEqual(view(), {note: 1, remaining: null, initialTotal: null, revealed: false});
+  assert.deepEqual(ankiSessionProgress(null, null), {label: '—', value: null});
+
+  anki.uncertainRemaining = false;
+  await rate(3);
+  assert.deepEqual(view(), {note: 2, remaining: 3, initialTotal: 3, revealed: false});
+  assert.deepEqual(ankiSessionProgress(3, 3), {label: '3 remaining', value: 0});
+  assert.deepEqual(ankiSessionProgress(1, 4), {label: '1 remaining', value: 0.75});
 });

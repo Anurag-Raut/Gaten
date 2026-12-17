@@ -8,6 +8,8 @@ package com.gaten.app.ocr
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import java.io.File
 
 /**
@@ -121,6 +123,32 @@ object PpOcrModel {
         )
     }
 
+    suspend fun remove(context: Context) {
+        val previousMode = RecognitionPreference.fallbackToStandardAfterRemoval(context)
+        try {
+            try {
+                PpOcrEngine.release()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("GatenOcr", "Releasing PP-OCR recognizer before removal failed", e)
+            }
+            try {
+                PpOcrDetector.release()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("GatenOcr", "Releasing PP-OCR detector before removal failed", e)
+            }
+            PpOcrPack.remove(context)
+        } catch (e: Throwable) {
+            if (previousMode != RecognitionPreference.mode(context) && isInstalled(context)) {
+                RecognitionPreference.restoreMode(context, previousMode)
+            }
+            throw e
+        }
+    }
+
     /**
      * The installed identity, or an empty string when the engine is not installed: the pack's name,
      * which Play versions with the app bundle, plus this catalogue's revision, so a repin of the
@@ -135,4 +163,6 @@ object PpOcrModel {
 
     /** A pack that cannot be delivered: Play refused, failed, or this install has no pack to fetch. */
     class DownloadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+    class RemoveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 }

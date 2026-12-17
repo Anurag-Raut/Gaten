@@ -29,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The text recognition settings bridge: the selected mode, install state for every engine (the
@@ -55,6 +56,8 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
 
     /** Engine ids with a download running; guarded by its own concurrent set. */
     private val downloading = ConcurrentHashMap.newKeySet<String>()
+
+    private val deleting = AtomicBoolean(false)
 
     /** One throttle per transfer, reset when the transfer ends; touched only by [observePack]. */
     private var progressThrottle: DownloadProgressThrottle? = null
@@ -143,6 +146,36 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
                 promise.reject(CODE_DOWNLOAD_FAILED, e.message ?: "The model could not be downloaded.", e)
             } finally {
                 downloading.remove(engine.id)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun deleteOcrPack(promise: Promise) {
+        if (downloading.isNotEmpty() || PpOcrPack.isTransferring) {
+            promise.reject(CODE_DOWNLOAD_IN_PROGRESS, "Wait for the model download to finish before deleting it.")
+            return
+        }
+        if (!deleting.compareAndSet(false, true)) {
+            promise.reject(CODE_DELETE_IN_PROGRESS, "The model is already being deleted.")
+            return
+        }
+        val context = reactApplicationContext
+        scope.launch {
+            try {
+                PpOcrModel.remove(context)
+                promise.resolve(settings(context))
+            } catch (e: CancellationException) {
+                promise.reject(CODE_DELETE_FAILED, "Deleting the model was cancelled.")
+                throw e
+            } catch (e: Exception) {
+                promise.reject(
+                    CODE_DELETE_FAILED,
+                    e.message ?: "The model could not be deleted.",
+                    e
+                )
+            } finally {
+                deleting.set(false)
             }
         }
     }
@@ -295,8 +328,11 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
         engine.ppEngine()?.displayName ?: ML_KIT_NAME
 
     /** Expected install size from the catalog; nothing for the bundled recognizer. */
-    private fun engineBytes(engine: RecognitionMode): Long =
-        engine.ppEngine()?.approximateDownloadBytes ?: 0L
+    private fun engineBytes(engine: RecognitionMode): Long {
+        val pp = engine.ppEngine() ?: return 0L
+        return PpOcrPack.state.value.totalBytesToDownload.takeIf { it > 0 }
+            ?: pp.approximateDownloadBytes
+    }
 
     /** Installed means the pack's files are complete; the bundled recognizer always is. */
     private fun isInstalled(context: Context, engine: RecognitionMode): Boolean {
@@ -330,5 +366,7 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
         private const val CODE_DOWNLOAD_IN_PROGRESS = "DOWNLOAD_IN_PROGRESS"
         private const val CODE_DOWNLOAD_CANCELLED = "DOWNLOAD_CANCELLED"
         private const val CODE_DOWNLOAD_FAILED = "RECOGNITION_DOWNLOAD_FAILED"
+        private const val CODE_DELETE_IN_PROGRESS = "DELETE_IN_PROGRESS"
+        private const val CODE_DELETE_FAILED = "RECOGNITION_DELETE_FAILED"
     }
 }

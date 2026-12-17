@@ -18,6 +18,7 @@ import com.gaten.app.data.LookupTally
 import com.gaten.app.data.SearchHistory
 import com.gaten.app.dict.DictionarySearch
 import com.gaten.app.dict.SearchHit
+import com.gaten.app.dict.SentenceFurigana
 import com.gaten.app.dict.searchHeadwordFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -117,6 +118,31 @@ class GatenDictModule(
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_EXAMPLES, "Could not read examples: ${e.message}", e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun furigana(sentence: String, promise: Promise) {
+        scope.launch {
+            try {
+                val repository = GatenDictStore.repository(reactApplicationContext)
+                val spans = withContext(Dispatchers.Default) {
+                    SentenceFurigana.annotate(sentence, repository::lookup)
+                }
+                promise.resolve(Arguments.createArray().apply {
+                    for (span in spans) {
+                        pushMap(Arguments.createMap().apply {
+                            putInt("start", span.start)
+                            putInt("end", span.end)
+                            putString("reading", span.reading)
+                        })
+                    }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_OPEN_FAILED, "Could not compute furigana: ${e.message}", e)
             }
         }
     }
@@ -233,6 +259,41 @@ class GatenDictModule(
                 throw e
             } catch (e: Exception) {
                 promise.reject(CODE_HISTORY, "Could not read the words looked up often", e)
+            }
+        }
+    }
+
+    /**
+     * Hides the word [entryId] from Home's "Looked up often" for good. It is still counted — only the
+     * frequent list leaves it out.
+     */
+    @ReactMethod
+    fun hideFromFrequent(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.hideFromFrequent(reactApplicationContext, entryId.toInt())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                promise.reject(CODE_HISTORY_INPUT, e.message, e)
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not hide the word", e)
+            }
+        }
+    }
+
+    /** Shows the word [entryId] in "Looked up often" again: the undo of [hideFromFrequent]. */
+    @ReactMethod
+    fun unhideFromFrequent(entryId: Double, promise: Promise) {
+        scope.launch {
+            try {
+                LookupTally.unhideFromFrequent(reactApplicationContext, entryId.toInt())
+                promise.resolve(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_HISTORY, "Could not show the word again", e)
             }
         }
     }

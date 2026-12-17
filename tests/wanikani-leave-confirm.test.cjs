@@ -71,6 +71,11 @@ const {shouldConfirmLeaving} = loadTypeScript('src/rn/ui/review/review-store.ts'
       throw new Error('Unexpected import: meaning-match');
     });
   }
+  if (name === './sentence-card') {
+    return loadTypeScript('src/rn/ui/review/sentence-card.ts', () => {
+      throw new Error('Unexpected import: sentence-card');
+    });
+  }
   throw new Error(`Unexpected import: ${name}`);
 });
 

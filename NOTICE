@@ -108,3 +108,10 @@ feedback_rate_again.ogg, feedback_rate_hard.ogg, feedback_rate_good.ogg,
 feedback_rate_easy.ogg and feedback_match.ogg were generated with ElevenLabs Sound Effects
 (model elevenlabs-sound-effects-v2) from text prompts on 2026-11-14, then trimmed and
 level-matched for Gaten.
+
+Kuromoji (kuromoji-ipadic 0.9.0)
+--------------------------------
+Copyright (c) 2010-2015 Atilika Inc.
+Licence: Apache License 2.0
+https://github.com/atilika/kuromoji
+Bundled with the IPADIC dictionary (NAIST / Nara Institute of Science and Technology) for on-device Japanese morphological analysis and contextual furigana readings.

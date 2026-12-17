@@ -57,8 +57,10 @@ object ScreenTextScanner {
                 boxes.map { boxOnlyLine(it) }
             } else {
                 JapaneseOcr.mlKitResult(bitmap).textBlocks
-                    .flatMap { it.lines }
-                    .mapNotNull { toScreenLine(bitmap, it) }
+                    .flatMapIndexed { blockIndex, block ->
+                        val blockId = blockIndex + 1
+                        block.lines.mapNotNull { toScreenLine(bitmap, it, blockId) }
+                    }
             }
         } catch (e: CancellationException) {
             throw e
@@ -96,7 +98,7 @@ object ScreenTextScanner {
      * back under half the line's length is a threshold failure, not text, so ML Kit's own box is
      * kept.
      */
-    private fun toScreenLine(bitmap: Bitmap, line: Text.Line): ScreenLine? {
+    private fun toScreenLine(bitmap: Bitmap, line: Text.Line, blockId: Int? = null): ScreenLine? {
         val text = line.text.trim()
         if (text.isEmpty()) return null
         val rect = line.boundingBox ?: return null
@@ -104,25 +106,25 @@ object ScreenTextScanner {
         val vertical = mlKit.height > mlKit.width * 1.5 && text.length > 1
 
         val crop = cropFor(bitmap, mlKit)
-            ?: return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical))
+            ?: return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical), blockId = blockId)
 
         val gray = luminance(bitmap, crop)
         val span = InkProjection.tighten(gray, crop.width, crop.height, vertical)
         val originalMain = if (vertical) mlKit.height else mlKit.width
         if (span == null || (span.mainEnd - span.mainStart) * 2 < originalMain) {
-            return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical))
+            return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical), blockId = blockId)
         }
 
         val bounds = tightenedBounds(span, crop.left, crop.top, mlKit, vertical)
         if (bounds.width <= 0 || bounds.height <= 0) {
-            return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical))
+            return ScreenLine(text, mlKit, vertical, fallbackCharBoxes(line, text, mlKit, vertical), blockId = blockId)
         }
         val boxes = if (isFullWidthText(text)) {
             gridCharBoxes(gray, crop, span, text, vertical, bounds)
         } else {
             fallbackCharBoxes(line, text, bounds, vertical)
         }
-        return ScreenLine(text, bounds, vertical, boxes, detectorBounds = mlKit)
+        return ScreenLine(text, bounds, vertical, boxes, detectorBounds = mlKit, blockId = blockId)
     }
 
     /**

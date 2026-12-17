@@ -121,34 +121,34 @@ export function nConversionNudge(judged: string, readings: readonly string[]): s
 
 // --- Wrap-up ------------------------------------------------------------------------------------
 
-/** How many not-yet-started subjects a wrap-up still lets through. */
-export const WRAP_UP_EXTRA_SUBJECTS = 10;
+/** How many subjects a wrap-up leaves to finish. */
+export const WRAP_UP_SUBJECTS = 10;
 
 /**
- * The prompt order a wrap-up leaves. Everything up to and including the prompt on screen stays. After
- * it, a subject stays when it has already had a part answered (it is mid-way and gets finished) or is
- * among the first [extra] subjects still waiting in the queue; the rest are dropped. Relative order is
- * untouched, so what remains is asked exactly as it was going to be. A subject answered in a part
- * counts as started; the one on screen counts as waiting when nothing of it was answered yet.
+ * The prompt order a wrap-up leaves: at most [limit] subjects still owed, a subject being owed while
+ * it has a prompt at or after [cursor]. The one on screen and every half-done one (a part answered,
+ * another still to come) are always kept, because a review is only sent once the whole subject is
+ * answered; the room they leave goes to the subjects next in the queue. When they fill it by
+ * themselves, nothing new starts, even if that leaves more than [limit] to finish. Everything behind
+ * [cursor] stays and relative order is untouched, so what remains is asked exactly as it was going
+ * to be.
  */
 export function wrapUpOrder<T extends {index: number}>(
   order: readonly T[],
   cursor: number,
-  extra: number = WRAP_UP_EXTRA_SUBJECTS
+  limit: number = WRAP_UP_SUBJECTS
 ): T[] {
-  const started = new Set<number>();
-  for (let position = 0; position < Math.min(cursor, order.length); position += 1) {
-    started.add(order[position].index);
+  const started = new Set(order.slice(0, cursor).map((prompt) => prompt.index));
+  const ahead = order.slice(cursor);
+  const owed = new Set<number>();
+  ahead.forEach((prompt, position) => {
+    if (position === 0 || started.has(prompt.index)) owed.add(prompt.index);
+  });
+  for (const prompt of ahead) {
+    if (owed.size >= limit) break;
+    owed.add(prompt.index);
   }
-  const waiting = new Set<number>();
-  for (let position = cursor; position < order.length; position += 1) {
-    const subject = order[position].index;
-    if (!started.has(subject) && !waiting.has(subject) && waiting.size < extra) waiting.add(subject);
-  }
-  return order.filter(
-    (prompt, position) =>
-      position <= cursor || started.has(prompt.index) || waiting.has(prompt.index)
-  );
+  return order.filter((prompt, position) => position < cursor || owed.has(prompt.index));
 }
 
 /**

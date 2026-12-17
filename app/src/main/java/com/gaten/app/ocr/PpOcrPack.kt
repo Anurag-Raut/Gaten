@@ -253,6 +253,23 @@ internal object PpOcrPack {
         return true
     }
 
+    suspend fun remove(context: Context) {
+        val manager = manager(context)
+            ?: throw PpOcrModel.RemoveException("Play asset delivery is unavailable.")
+        try {
+            manager.removePack(PACK_NAME).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw PpOcrModel.RemoveException(
+                "Google Play could not remove the ${PACK_NAME} pack: ${e.message ?: e}",
+                e
+            )
+        }
+        _state.value = PpOcrPackState(status = AssetPackStatus.NOT_INSTALLED)
+        refreshNow(context)
+    }
+
     /**
      * True when the app was installed from Google Play, the only channel that can deliver the pack.
      * Read from the package manager rather than asked of Play Core, so a sideloaded build goes
@@ -279,7 +296,10 @@ internal object PpOcrPack {
         // the callback writes every state Play reports into _state, which is what the fetch watch,
         // isTransferring, and the bridge's progress collector read. Play Core keeps the listener
         // alive for the life of the manager, so no reference is held here.
-        created.registerListener(AssetPackStateUpdateListener { state -> record(state) })
+        created.registerListener(AssetPackStateUpdateListener { state ->
+            if (state.name() != PACK_NAME) return@AssetPackStateUpdateListener
+            record(state)
+        })
         manager = created
         created
     }

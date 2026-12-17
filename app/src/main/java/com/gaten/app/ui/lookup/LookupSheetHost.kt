@@ -80,8 +80,10 @@ object LookupSheetHost {
     const val KEY_SOURCE = "source"
     const val KEY_WORDS = "words"
     const val KEY_SELECTED = "selected"
+    const val KEY_TOUCHED = "touched"
     const val KEY_QUERY = "query"
     const val KEY_EMPTY_KIND = "emptyKind"
+    const val KEY_CROP_TO_SENTENCE = "cropToSentence"
     const val MODE_SHEET = "sheet"
     const val MODE_SEARCH = "search"
     const val MODE_EMPTY = "empty"
@@ -138,37 +140,44 @@ object LookupSheetHost {
         source: String,
         words: List<ScannedWord> = emptyList(),
         selected: Int = 0,
+        touched: Int? = null,
         searchQuery: String = "",
-        emptyKind: String? = null
+        emptyKind: String? = null,
+        cropToSentence: Boolean = true
     ) {
         val state = Arguments.createMap().apply {
             putString(KEY_SESSION, sessionId)
             putString(KEY_MODE, mode)
             putString(KEY_SOURCE, source)
             putInt(KEY_SELECTED, selected)
+            putInt(KEY_TOUCHED, touched ?: -1)
             putString(KEY_QUERY, searchQuery)
             if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
+            putBoolean(KEY_CROP_TO_SENTENCE, cropToSentence)
             putString(KEY_WORDS, wordsToJson(words))
         }
         GatenLookupSheetModule.publish(state)
     }
 
-    /** The initial props for a fresh surface: the same map [publish] emits, as a Bundle. */
     fun initialState(
         sessionId: String,
         mode: String,
         source: String,
         words: List<ScannedWord> = emptyList(),
         selected: Int = 0,
+        touched: Int? = null,
         searchQuery: String = "",
-        emptyKind: String? = null
+        emptyKind: String? = null,
+        cropToSentence: Boolean = true
     ): Bundle = Bundle().apply {
         putString(KEY_SESSION, sessionId)
         putString(KEY_MODE, mode)
         putString(KEY_SOURCE, source)
         putInt(KEY_SELECTED, selected)
+        putInt(KEY_TOUCHED, touched ?: -1)
         putString(KEY_QUERY, searchQuery)
         if (emptyKind != null) putString(KEY_EMPTY_KIND, emptyKind)
+        putBoolean(KEY_CROP_TO_SENTENCE, cropToSentence)
         putString(KEY_WORDS, wordsToJson(words))
     }
 
@@ -181,6 +190,23 @@ object LookupSheetHost {
                     put("surface", word.surface)
                     put("baseForm", word.baseForm)
                     put("context", word.context)
+                    put("start", word.start)
+                    put("end", word.end)
+                    put(
+                        "sentenceBoxes",
+                        JSONArray().apply {
+                            word.sentenceBoxes.forEach { box ->
+                                put(
+                                    JSONObject().apply {
+                                        put("left", box.left)
+                                        put("top", box.top)
+                                        put("right", box.right)
+                                        put("bottom", box.bottom)
+                                    }
+                                )
+                            }
+                        }
+                    )
                     put(
                         "entries",
                         JSONArray().apply {

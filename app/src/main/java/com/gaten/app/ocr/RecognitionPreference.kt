@@ -133,6 +133,22 @@ object RecognitionPreference {
         prefs(context).edit().putString(KEY_MODE, RecognitionMode.PP_MEDIUM.id).apply()
     }
 
+    fun fallbackToStandardAfterRemoval(context: Context): RecognitionMode = synchronized(lock) {
+        val prefs = prefs(context)
+        val previous = RecognitionMode.fromId(prefs.getString(KEY_MODE, null))
+        val next = RecognitionAutoSelect.modeAfterEnhancedRemoval(previous)
+        prefs.edit()
+            .putString(KEY_MODE, next.id)
+            .putBoolean(KEY_DOWNLOAD_WINDOW, false)
+            .putBoolean(KEY_MANUAL_IN_WINDOW, false)
+            .apply()
+        previous
+    }
+
+    fun restoreMode(context: Context, mode: RecognitionMode) = synchronized(lock) {
+        prefs(context).edit().putString(KEY_MODE, mode.id).apply()
+    }
+
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

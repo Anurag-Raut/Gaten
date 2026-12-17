@@ -7,6 +7,7 @@
 package com.gaten.app.rn
 
 import android.content.Context
+import android.graphics.Canvas
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -19,6 +20,9 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.events.Event
 import com.gaten.app.R
+import com.gaten.app.anki.AnkiMediaCache
+import java.io.ByteArrayInputStream
+import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -41,8 +45,48 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
     /** What the view is showing: `card` (review card, reports its height) or `svg` (fixed height). */
     enum class Mode { CARD, SVG }
 
-    /** The WebView itself; configured once, here. */
-    private val webView = WebView(context).apply {
+    private var loadedDocument: String? = null
+
+    private var lastColor: Int = 0
+
+    private val heightTracker = CardHeightTracker()
+
+    private var released = false
+
+    private var heightCheckPosted = false
+
+    private var webViewReady = false
+
+    var mode: Mode = Mode.CARD
+
+    private val heightCheckRunnable = Runnable {
+        heightCheckPosted = false
+        reportContentHeight(webView)
+    }
+
+    private val webView = object : WebView(context) {
+        override fun invalidate() {
+            super.invalidate()
+            if (webViewReady) scheduleHeightCheck()
+        }
+
+        override fun postInvalidateOnAnimation() {
+            super.postInvalidateOnAnimation()
+            if (webViewReady) scheduleHeightCheck()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (webViewReady) scheduleHeightCheck()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+            super.onSizeChanged(w, h, ow, oh)
+            if (webViewReady && w > 0 && w != ow) {
+                postHeightCheck()
+            }
+        }
+    }.apply {
         settings.apply {
             javaScriptEnabled = false
             allowFileAccess = false
@@ -88,11 +132,10 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
                 request: WebResourceRequest
             ): WebResourceResponse? {
                 val url = request.url ?: return null
-                if (url.scheme != "https" || url.host != FONT_HOST) return null
+                if (url.scheme != "https") return null
+                if (url.host == MEDIA_HOST) return mediaResponse(url.pathSegments.singleOrNull())
+                if (url.host != FONT_HOST) return null
                 val resource = FONT_RESOURCES[url.path] ?: return null
-                // The document is loaded with no base URL, so its origin is opaque and the font
-                // fetch is cross-origin: `@font-face` is refused unless the response allows it, even
-                // though the bytes never leave the process.
                 return WebResourceResponse(
                     "font/ttf",
                     null,
@@ -103,50 +146,64 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
                 )
             }
 
-            /**
-             * The document's height is reported as soon as the WebView has it laid out — the commit
-             * that precedes the first paint — and again when the page finishes, which is what
-             * catches a layout that was not ready at the commit. [reportContentHeight] ignores a
-             * height of zero, so the earlier call can never report a document with no layout: a
-             * card is never drawn at a height its content has not reached.
-             */
             override fun onPageCommitVisible(view: WebView, url: String?) {
+                heightTracker.onDocumentCommitted()
                 reportContentHeight(view)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                heightTracker.onDocumentCommitted()
                 reportContentHeight(view)
+                val generation = heightTracker.loadGeneration
+                view.postVisualStateCallback(
+                    generation,
+                    object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) {
+                            if (heightTracker.isCurrentGeneration(requestId, released)) {
+                                reportContentHeight(view)
+                            }
+                        }
+                    }
+                )
+            }
+
+            override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+                scheduleHeightCheck()
             }
         }
     }
 
-    /** The document currently loaded, so a repeated prop value never reloads the page. */
-    private var loadedDocument: String? = null
-
-    /** The last background the manager set, so a first load paints in the theme at once. */
-    private var lastColor: Int = 0
-
-    /** The content height last reported in RN dp; 0 until the first page finished. */
-    private var reportedDp = 0f
-
-    /** `svg` mode renders at a fixed style height and reports none. */
-    var mode: Mode = Mode.CARD
+    private fun mediaResponse(filename: String?): WebResourceResponse {
+        val file = filename
+            ?.takeIf { '/' !in it && it != ".." }
+            ?.let { AnkiMediaCache.cachedFile(context, it) }
+        val stream = try {
+            file?.inputStream()
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not open a cached card image", e)
+            null
+        }
+        return if (file == null || stream == null) {
+            WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        } else {
+            val mimeType = AnkiMediaCache.sniffMimeType(file, filename)
+            WebResourceResponse(mimeType, null, stream)
+        }
+    }
 
     init {
+        webViewReady = true
         addView(webView)
     }
 
-    /**
-     * Shows [document], reloading only when it is not the document already on screen. The
-     * background carried here is the last one [setBackgroundColor] set, so the very first paint is
-     * already the theme's and a theme change later repaints without a reload.
-     */
     fun setDocument(document: String) {
         if (document == loadedDocument) return
         loadedDocument = document
-        reportedDp = 0f
+        heightTracker.onDocumentChanged()
+        removeCallbacks(heightCheckRunnable)
+        heightCheckPosted = false
         webView.setBackgroundColor(lastColor)
-        webView.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
+        webView.loadDataWithBaseURL(MEDIA_BASE_URL, document, "text/html", "utf-8", null)
     }
 
     /**
@@ -159,8 +216,10 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
         webView.setBackgroundColor(backgroundColor)
     }
 
-    /** Stops the load and tears the renderer down; the manager calls this as the view is dropped. */
     fun release() {
+        released = true
+        removeCallbacks(heightCheckRunnable)
+        heightCheckPosted = false
         webView.stopLoading()
         webView.webViewClient = WebViewClient()
         removeView(webView)
@@ -192,20 +251,29 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
         setMeasuredDimension(width, height)
     }
 
-    /**
-     * Reports the document's rendered height in RN dp when it is known and has moved by more than a
-     * dp since the last report. WebView content height is in CSS pixels; its scale converts that to
-     * physical pixels, which must be divided by display density before RN uses it as a style height.
-     * A height of zero means the document has no layout yet and is left for the next call.
-     */
+    private fun scheduleHeightCheck() {
+        val contentDp = contentHeightDp(webView)
+        if (!heightTracker.shouldScheduleCheck(contentDp, mode == Mode.CARD, released, heightCheckPosted)) {
+            return
+        }
+        postHeightCheck()
+    }
+
+    private fun postHeightCheck() {
+        if (released || mode != Mode.CARD || !heightTracker.documentCommitted || heightCheckPosted) {
+            return
+        }
+        heightCheckPosted = true
+        post(heightCheckRunnable)
+    }
+
     private fun reportContentHeight(view: WebView) {
-        val contentDp = contentHeightDp(view)
-        if (contentDp <= 0f) return
-        if (reportedDp != 0f && abs(contentDp - reportedDp) <= 1f) return
-        reportedDp = contentDp
+        val contentDp = heightTracker.consumeHeight(
+            contentHeightDp(view),
+            mode == Mode.CARD,
+            released
+        ) ?: return
         emitCardHeight(contentDp)
-        // The measure pass that matters is the one after this: the frame's height answer comes from
-        // the cache this just filled.
         view.requestLayout()
     }
 
@@ -253,6 +321,10 @@ class GatenCardWebView(context: Context) : FrameLayout(context) {
          */
         private const val FONT_HOST = "fonts.gaten.invalid"
 
+        private const val MEDIA_HOST = "media.gaten.invalid"
+
+        private const val MEDIA_BASE_URL = "https://$MEDIA_HOST/"
+
         /**
          * The face each path the card asks for is: the four bundled IBM Plex Sans JP weights, in the
          * same 400/500/600/700 steps the app's own type scale uses. Anything else is not answered.
@@ -275,5 +347,50 @@ private class CardHeightEvent(
 
     override fun getEventData() = Arguments.createMap().apply {
         putDouble("height", heightDp.toDouble())
+    }
+}
+
+internal class CardHeightTracker {
+    var loadGeneration: Long = 0L
+        private set
+
+    var documentCommitted: Boolean = false
+        private set
+
+    private var reportedDp: Float = 0f
+
+    fun onDocumentChanged() {
+        loadGeneration += 1L
+        documentCommitted = false
+        reportedDp = 0f
+    }
+
+    fun onDocumentCommitted() {
+        documentCommitted = true
+    }
+
+    fun isCurrentGeneration(generation: Long, released: Boolean): Boolean =
+        !released && generation == loadGeneration
+
+    fun shouldScheduleCheck(
+        contentDp: Float,
+        isCardMode: Boolean,
+        released: Boolean,
+        checkPosted: Boolean
+    ): Boolean {
+        if (released || !isCardMode || !documentCommitted || checkPosted) return false
+        return isMeaningfulChange(contentDp)
+    }
+
+    fun consumeHeight(contentDp: Float, isCardMode: Boolean, released: Boolean): Float? {
+        if (released || !isCardMode || !documentCommitted) return null
+        if (!isMeaningfulChange(contentDp)) return null
+        reportedDp = contentDp
+        return contentDp
+    }
+
+    private fun isMeaningfulChange(contentDp: Float): Boolean {
+        if (contentDp <= 0f) return false
+        return reportedDp == 0f || abs(contentDp - reportedDp) > 1f
     }
 }

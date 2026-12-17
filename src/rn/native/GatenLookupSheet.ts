@@ -12,11 +12,21 @@ import type {SearchResult} from "./GatenDict";
 /** Which surface the sheet is showing. `hidden` keeps the surface mounted while the panel exits. */
 export type LookupSheetMode = "sheet" | "search" | "empty" | "hidden";
 
+export interface SentenceBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /** One resolved scanned word and the dictionary entries the overlay found for it. */
 export interface LookupSheetWord {
   surface: string;
   baseForm: string;
   context: string;
+  start: number;
+  end: number;
+  sentenceBoxes: SentenceBox[];
   entries: SearchResult[];
 }
 
@@ -28,8 +38,14 @@ export interface LookupSheetState {
   source: string;
   words: LookupSheetWord[];
   selected: number;
+  /**
+   * The index of the word the reader's finger landed on, or -1 when the gesture named no single
+   * word (a lasso, or a tap between words). Only this word counts as looked up on its own.
+   */
+  touched: number;
   query: string;
   emptyKind: "noText" | "noMatches" | null;
+  cropToSentence: boolean;
 }
 
 interface GatenLookupSheetNative {
@@ -72,8 +88,10 @@ export function parseState(raw: Record<string, unknown>): LookupSheetState {
     source: typeof raw.source === "string" ? raw.source : "",
     words,
     selected: typeof raw.selected === "number" ? raw.selected : 0,
+    touched: typeof raw.touched === "number" ? raw.touched : -1,
     query: typeof raw.query === "string" ? raw.query : "",
     emptyKind,
+    cropToSentence: typeof raw.cropToSentence === "boolean" ? raw.cropToSentence : true,
   };
 }
 
