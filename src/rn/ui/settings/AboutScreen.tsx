@@ -32,6 +32,7 @@ const EDRDG_LICENCE_URL = "https://www.edrdg.org/edrdg/licence.html";
 const PADDLE_OCR_URL = "https://github.com/PaddlePaddle/PaddleOCR";
 const MLKIT_TERMS_URL = "https://developers.google.com/ml-kit/terms";
 const WANIKANI_URL = "https://www.wanikani.com/";
+const ANKIDROID_URL = "https://ankidroid.org/";
 const GPL_URL = "https://www.gnu.org/licenses/gpl-3.0.html";
 const CIRCLETOSEARCH_URL = "https://github.com/AKS-Labs/CircleToSearch";
 const PLEX_URL = "https://github.com/IBM/plex";
@@ -100,6 +101,12 @@ export function AboutScreen({onClose}: {onClose: () => void}) {
           title="WaniKani"
           summary="Content © Tofugu LLC · Gaten is not affiliated; no content bundled"
           onPress={() => open(WANIKANI_URL)}
+        />
+        <SettingsRow
+          icon="public"
+          title="Anki and AnkiDroid"
+          summary="Anki is a trademark of Ankitects Pty Ltd · Gaten is an unofficial companion, not affiliated with or endorsed by Anki or AnkiDroid"
+          onPress={() => open(ANKIDROID_URL)}
         />
         <SettingsRow
           icon="public"
