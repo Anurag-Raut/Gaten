@@ -53,6 +53,7 @@ import {APP_FONT, spacing, typeScale} from "./tokens";
 import {Button} from "./components";
 import {BottomBar, isTabRoot} from "./BottomBar";
 import {UpdateBanner} from "./UpdateBanner";
+import {WhatsNewDialog} from "./WhatsNewDialog";
 import {HomeScreen} from "./HomeScreen";
 import {AnalyticsScreen} from "./analytics/AnalyticsScreen";
 import {
@@ -906,6 +907,7 @@ export function AppShell() {
           </View>
         </Animated.View>
       )}
+      <WhatsNewDialog onboardingStep={onboardingStep} />
     </View>
   );
 }

@@ -178,6 +178,23 @@ class GatenAppInfoModule(
         promise.resolve(null)
     }
 
+    /**
+     * The app version name the reader last saw the "What's new" dialog (or a fresh install) for, or
+     * null when none was ever stored. JS compares it with [getAppVersion] to decide whether an
+     * update has happened since.
+     */
+    @ReactMethod
+    fun getLastSeenAppVersion(promise: Promise) {
+        promise.resolve(prefs(reactApplicationContext).getString(KEY_LAST_SEEN_VERSION, null))
+    }
+
+    /** Stores the version name the "What's new" dialog has been dealt with for. */
+    @ReactMethod
+    fun setLastSeenAppVersion(version: String, promise: Promise) {
+        prefs(reactApplicationContext).edit().putString(KEY_LAST_SEEN_VERSION, version).apply()
+        promise.resolve(null)
+    }
+
     @ReactMethod
     fun getFrequentSwipeTips(promise: Promise) {
         val prefs = prefs(reactApplicationContext)
@@ -260,6 +277,7 @@ class GatenAppInfoModule(
         private const val PREFS_NAME = "gaten_settings"
         private const val KEY_ONBOARDING_STEP = "onboarding_step"
         private const val KEY_FREQUENT_SWIPED = "frequent_swipe_used"
+        private const val KEY_LAST_SEEN_VERSION = "whats_new_seen_version"
 
         /** The bytes of the SQLite header the schema version sits behind. */
         private const val HEADER_SIZE = 64

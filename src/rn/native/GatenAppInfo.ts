@@ -15,6 +15,8 @@ interface GatenAppInfoNative {
   dismissSupportPrompt(permanent: boolean): Promise<void>;
   getOnboardingStep(): Promise<number>;
   setOnboardingStep(step: number): Promise<void>;
+  getLastSeenAppVersion?(): Promise<string | null>;
+  setLastSeenAppVersion?(version: string): Promise<void>;
   getFrequentSwipeTips?(): Promise<FrequentSwipeTips>;
   markFrequentSwipeUsed?(): Promise<void>;
 }
@@ -132,4 +134,18 @@ export function getFrequentSwipeTips(): Promise<FrequentSwipeTips> {
 export function markFrequentSwipeUsed(): Promise<void> {
   const fn = nativeAppInfo?.markFrequentSwipeUsed;
   return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve();
+}
+
+/**
+ * The app version the "What's new" dialog was last dealt with for: shown and dismissed, or recorded
+ * silently on a fresh install. `null` when never stored, and also when the native module predates it.
+ */
+export function getLastSeenAppVersion(): Promise<string | null> {
+  const fn = nativeAppInfo?.getLastSeenAppVersion;
+  return typeof fn === "function" ? fn.call(nativeAppInfo) : Promise.resolve(null);
+}
+
+export function setLastSeenAppVersion(version: string): Promise<void> {
+  const fn = nativeAppInfo?.setLastSeenAppVersion;
+  return typeof fn === "function" ? fn.call(nativeAppInfo, version) : Promise.resolve();
 }
