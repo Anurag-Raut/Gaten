@@ -13,13 +13,21 @@
  * whether it is being asked about or taught.
  */
 import React, {useEffect, useMemo, useState} from "react";
-import {StyleSheet, View} from "react-native";
+import {StyleSheet, View, type StyleProp, type ViewStyle} from "react-native";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import {GatenCardWebView} from "../../native/GatenCardWebView";
 import {svgDocument} from "../wanikani/WaniKaniPanel";
 import {useTheme} from "../theme";
 
-export function RadicalDrawing({subjectId}: {subjectId: number}) {
+export const RADICAL_DRAWING_SIZE = 99;
+
+export function RadicalDrawing({
+  subjectId,
+  style,
+}: {
+  subjectId: number;
+  style?: StyleProp<ViewStyle>;
+}) {
   const {colors, dark} = useTheme();
   const [svg, setSvg] = useState<string | null>(null);
 
@@ -46,19 +54,24 @@ export function RadicalDrawing({subjectId}: {subjectId: number}) {
     [svg, dark]
   );
 
-  if (document == null) return <View style={styles.drawing} />;
+  if (document == null) return <View style={[styles.drawing, style]} />;
   return (
-    <View style={styles.drawing} accessibilityLabel="Radical">
+    <View style={[styles.drawing, style]} accessibilityLabel="Radical">
       <GatenCardWebView
         document={document}
         backgroundColor={colors.background}
         mode="svg"
-        style={styles.drawing}
+        style={[styles.drawing, style]}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  drawing: {width: 99, height: 99, marginTop: 22, marginBottom: 8},
+  drawing: {
+    width: RADICAL_DRAWING_SIZE,
+    height: RADICAL_DRAWING_SIZE,
+    marginTop: 22,
+    marginBottom: 8,
+  },
 });
