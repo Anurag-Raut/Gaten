@@ -1,0 +1,82 @@
+# Approved project terms for Gaten documentation (ASD-STE100).
+# Use one term for one concept across all maintained docs.
+
+terms:
+  product:
+    - Gaten
+    - Anki
+    - AnkiDroid
+    - WaniKani
+    - Remembering the Kanji
+    - JMdict
+    - JMnedict
+    - Tanaka Corpus
+    - Google Play
+    - ML Kit
+    - PP-OCRv6 Medium
+    - ONNX Runtime
+    - Key Mapper
+    - Shizuku
+    - React Native
+    - Hermes
+    - Android
+    - OxygenOS
+    - GitHub
+    - Play Console
+
+  ui_surfaces:
+    - Home
+    - Analytics
+    - Settings
+    - Lookup mode
+    - Screen lookup
+    - Text recognition
+    - Anki cards
+    - Appearance
+    - Live captions
+    - Quick Settings tile
+    - floating button
+    - lookup overlay
+    - result sheet
+    - word page
+    - kanji page
+    - radical page
+
+  technical:
+    - accessibility service
+    - broadcast intent
+    - broadcast receiver
+    - fast-follow asset pack
+    - personal access token
+    - content provider
+    - assignment copy
+    - pending answers
+    - review ledger
+    - line box
+    - character box
+    - screen index
+    - deinflection
+    - headword
+    - furigana
+    - romaji
+    - kana
+    - kanji
+    - pre-release
+    - pull request
+    - APK
+    - AAB
+    - ABI
+    - SHA-256
+    - CER
+    - CTC
+
+  avoid_synonyms:
+    "floating bubble": "floating button"
+    "hardware key": "mapped button"
+    "Plus Key": "mapped button (use OnePlus Plus Key only when citing the OEM-intercepted key note)"
+    "recogniser": "recognizer"
+    "licence": "license"
+    "colour": "color"
+    "behaviour": "behavior"
+    "customise": "customize"
+    "visual evidence": "visual evidence"
