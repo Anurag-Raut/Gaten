@@ -600,7 +600,10 @@ test('a reset during the connect hub read is read again instead of leaving skele
   reviewStore.showWaniKaniConnect();
   const connecting = reviewStore.connectWaniKani('token');
   await until(
-    () => reviewStore.getState().step.kind === 'wkHome' && reviewStore.getState().step.refreshing,
+    () =>
+      reviewStore.getState().step.kind === 'wkHome'
+      && reviewStore.getState().step.refreshing
+      && reads === 1,
     'hub reading',
   );
   // A disconnect — or another account — forgets the store while the read is still in flight.
@@ -770,6 +773,100 @@ test('a saved final review stays acknowledged through refresh failure and clears
   assert.equal(finishedReviews.tap, null);
   assert.equal(finishedLessons.subline, 'Next batch · 2 cards');
   assert.deepEqual(finishedLessons.trailing, {value: '2', label: 'ready'});
+});
+
+test('finishing a review reads the hub counts only after the outbox has sent its answers', async () => {
+  const drain = deferred();
+  let armed = false;
+  let drainCalls = 0;
+  let statsReads = 0;
+  const store = mockStore({
+    isConfigured: async () => true,
+    refreshStats: async () => {
+      statsReads += 1;
+      return availableStats({dueNow: statsReads === 1 ? 32 : 31, lessonsNow: 4});
+    },
+    reviewQueue: async () => ({status: 'available', items: [reviewItem(91)]}),
+    queueReview: async () => ({status: 'queued', pending: 1}),
+    drainReviewOutbox: async () => {
+      if (!armed) return {status: 'idle', sent: 0, pending: 0, rejected: 0};
+      drainCalls += 1;
+      if (drainCalls === 1) return drain.promise;
+      return {status: 'idle', sent: 0, pending: 0, rejected: 0};
+    },
+  });
+  store.openWaniKani();
+  await until(
+    () => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing,
+    'initial hub snapshot',
+  );
+  assert.equal(store.getState().step.summary.dueNow, 32);
+  store.startReviews();
+  await until(() => store.getState().step.kind === 'wkReview' && !store.getState().busy, 'review session');
+  armed = true;
+  store.wkEntry('mountain');
+  await checkRight(store);
+
+  // The hub marks itself updating, but waits for the drain before asking for new counts.
+  await until(
+    () => store.getState().step.kind === 'wkHome' && store.getState().step.refreshing && drainCalls >= 1,
+    'hub updating after finished session',
+  );
+  assert.equal(store.getState().step.sessionFinished, true);
+  assert.equal(statsReads, 1);
+  assert.equal(store.getState().step.summary.dueNow, 32);
+
+  drain.resolve({status: 'idle', sent: 1, pending: 0, rejected: 0});
+  await until(
+    () => store.getState().step.kind === 'wkHome' && !store.getState().step.refreshing,
+    'hub settled after drain',
+  );
+  assert.equal(statsReads, 2);
+  assert.equal(store.getState().step.summary.dueNow, 31);
+  assert.equal(store.getState().step.summary.lessonsNow, 4);
+});
+
+test('an outbox drain from outside the hub refresh re-reads both rows and the daily budget', async () => {
+  let armed = false;
+  let statsReads = 0;
+  let sent = 0;
+  const store = mockStore({
+    isConfigured: async () => true,
+    refreshStats: async () => {
+      statsReads += 1;
+      return availableStats({dueNow: sent > 0 ? 5 : 9, lessonsNow: sent > 0 ? 2 : 6});
+    },
+    getLearningPreferences: async () => ({
+      dailyLimit: 15,
+      learnedToday: sent > 0 ? 1 : 0,
+    }),
+    drainReviewOutbox: async () => {
+      if (armed && sent === 0) {
+        sent = 1;
+        return {status: 'idle', sent: 1, pending: 0, rejected: 0};
+      }
+      return {status: 'idle', sent: 0, pending: 0, rejected: 0};
+    },
+  });
+  store.openWaniKani();
+  await until(
+    () => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing,
+    'initial hub snapshot',
+  );
+  assert.equal(store.getState().step.summary.dueNow, 9);
+  assert.equal(store.getState().step.learningPreferences.learnedToday, 0);
+
+  armed = true;
+  store.wkSendWaiting();
+  await until(
+    () => store.getState().step.kind === 'wkHome'
+      && !store.getState().step.refreshing
+      && store.getState().step.summary?.dueNow === 5,
+    'hub re-read after send now',
+  );
+  assert.equal(store.getState().step.summary.lessonsNow, 2);
+  assert.equal(store.getState().step.learningPreferences.learnedToday, 1);
+  assert.equal(statsReads, 2, 'the drain triggered exactly one replacement read');
 });
 
 test('store resumes a paused review at the saved answer', async () => {

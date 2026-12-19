@@ -52,7 +52,7 @@ import {
   SubHeader,
 } from "./review-ui";
 import {SubjectBadge, TaskLabel} from "./wanikani-card-ui";
-import {RadicalDrawing} from "./WaniKaniRadical";
+import {RADICAL_DRAWING_SIZE, RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
@@ -94,10 +94,12 @@ export function WaniKaniReview({
 
   const inputRef = useRef<TextInput>(null);
 
-  // Continue re-arms the same card; the field it cleared is the one the reader now needs.
+  // The one field is reused across prompts, and focusing it on every new prompt keeps the keyboard
+  // up; remounting it would hide the IME and bring it back between questions. Continue after a
+  // wrong answer also re-arms the same prompt's field.
   useEffect(() => {
-    if (session.phase === "answering" && session.retrying) inputRef.current?.focus();
-  }, [session.phase, session.retrying]);
+    if (session.phase === "answering") inputRef.current?.focus();
+  }, [session.phase, session.retrying, session.index, session.part]);
   // The answer's own cue, fired on the judgement and not on the renders that follow it; the key it
   // returns is what the answer field's shake is pinned to. A refused reading is not a judgement, but
   // it earns the same shake and the same buzz: the tap did not go through.
@@ -145,12 +147,11 @@ export function WaniKaniReview({
         </View>
         {/* The footer sits under the keyboard while the reader types, so a save in flight is stated
             above the scrolling card instead: it stays on screen at any scroll position and the
-            keyboard cannot cover it. The next prompt replaces it. */}
-        {submitting && (
-          <View style={[styles.pending, {paddingHorizontal: contentInset}]}>
-            <BusyRow message="Saving to WaniKani" />
-          </View>
-        )}
+            keyboard cannot cover it. The slot is always laid out so showing the save does not push
+            the prompt and field down. */}
+        <View style={[styles.pending, {paddingHorizontal: contentInset}]}>
+          {submitting && <BusyRow message="Saving to WaniKani" />}
+        </View>
         <ScrollView
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
@@ -161,21 +162,23 @@ export function WaniKaniReview({
           <View style={[styles.reviewContent, {paddingHorizontal: contentInset}]}>
             <SubjectBadge type={item.type} level={item.level} />
             <View style={styles.hero}>
-              {characters == null ? (
-                <RadicalDrawing subjectId={item.subjectId} />
-              ) : (
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.prompt,
-                    single ? styles.promptSingle : styles.promptWord,
-                    {color: colors.onSurface},
-                  ]}
-                >
-                  {characters}
-                </Text>
-              )}
+              <View style={styles.heroSlot}>
+                {characters == null ? (
+                  <RadicalDrawing subjectId={item.subjectId} style={styles.radicalInSlot} />
+                ) : (
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.prompt,
+                      single ? styles.promptSingle : styles.promptWord,
+                      {color: colors.onSurface},
+                    ]}
+                  >
+                    {characters}
+                  </Text>
+                )}
+              </View>
               <View style={styles.taskPillWrap}>
                 <TaskLabel task={reading ? "reading" : "meaning"} />
               </View>
@@ -201,7 +204,6 @@ export function WaniKaniReview({
                 )}
                 <AnswerInput
                   ref={inputRef}
-                  key={`${session.index}:${session.part}`}
                   value={session.entry}
                   onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
                   editable={session.phase !== "submitFailed"}
@@ -269,6 +271,11 @@ export function WaniKaniReview({
 /** Lettering of the card's big hero character. */
 const HERO_LETTERING = KANJI_LETTERING;
 
+// The hero slot keeps the task pill and answer field at one height across kanji, vocabulary and
+// radical prompts. The single-kanji line box is 80 dp; a radical's drawn box is taller, so the slot
+// takes the larger of the two and centres every glyph or drawing inside it.
+const HERO_SLOT_HEIGHT = Math.max(typeScale.glyphHero.lineHeight, RADICAL_DRAWING_SIZE);
+
 const styles = StyleSheet.create({
   screen: {flex: 1},
   question: {
@@ -278,7 +285,14 @@ const styles = StyleSheet.create({
   },
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
-  prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
+  heroSlot: {
+    height: HERO_SLOT_HEIGHT,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radicalInSlot: {marginTop: 0, marginBottom: 0},
+  prompt: {textAlign: "center", width: "100%"},
   wrapUpAction: {minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.m},
   wrapUpLabel: {...typeScale.labelMedium},
   promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
@@ -297,5 +311,5 @@ const styles = StyleSheet.create({
     textAlignVertical: "center",
   },
   failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
-  pending: {marginTop: spacing.m},
+  pending: {marginTop: spacing.m, height: 21},
 });
