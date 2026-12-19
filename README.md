@@ -97,8 +97,8 @@ See [Building from source](docs/GUIDE.md#building-from-source) for full details.
 
 ## Learn more
 
-- [Guide](docs/GUIDE.md) — Setup, lookup pipeline, text recognition, Anki, WaniKani, and privacy.
-- [Design docs](docs/README.md) — Design language and maintained documentation index.
+- [Guide](docs/GUIDE.md): Setup, lookup pipeline, text recognition, Anki, WaniKani, and privacy.
+- [Design docs](docs/README.md): Design language and maintained documentation index.
 
 ## Disclaimer
 
