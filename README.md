@@ -10,6 +10,7 @@ Tap or circle text on any screen to see readings and meanings. Turn on Live capt
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-4338ca?style=flat-square)](LICENSE)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#install)
 [![Works offline](https://img.shields.io/badge/dictionary-works%20offline-111827?style=flat-square)](#privacy)
+[![Buy Me a Coffee](https://img.shields.io/badge/sponsor-Buy%20Me%20a%20Coffee-ffdd00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/anuragraut)
 
 </div>
 
@@ -99,6 +100,13 @@ See [Building from source](docs/GUIDE.md#building-from-source) for full details.
 
 - [Guide](docs/GUIDE.md): Setup, lookup pipeline, text recognition, Anki, WaniKani, and privacy.
 - [Design docs](docs/README.md): Design language and maintained documentation index.
+
+## Support Gaten
+
+Gaten is free and has no ads. If Gaten helps you, you can support its development:
+
+- [Buy Me a Coffee](https://buymeacoffee.com/anuragraut)
+- [Leave a review on Google Play](https://play.google.com/store/apps/details?id=com.gaten)
 
 ## Disclaimer
 
