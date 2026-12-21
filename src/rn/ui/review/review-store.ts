@@ -1783,7 +1783,7 @@ class ReviewStore {
 
   /**
    * Reads the lesson queue and enters a batch of it. The batch is the account's own lesson batch size
-   * (the native side reads it from WaniKani and arranges the queue so it is not all vocabulary),
+   * (the native side reads it from WaniKani and mixes radicals, kanji, and vocabulary when available),
    * still capped by [budget], what is left of the day's goal; the rest stay queued for the next one.
    */
   private async enterWaniKaniLessons(budget = LESSON_BATCH_SIZE): Promise<void> {

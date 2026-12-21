@@ -404,8 +404,8 @@ export type WaniKaniLessonQueueResult =
       items: WaniKaniLessonItem[];
       /**
        * How many of `items`, from the front, make up this batch: the account's own lesson batch size
-       * capped by the day's budget. The items are already arranged so those hold a radical or kanji
-       * when the queue has one.
+       * capped by the day's budget. The items are already arranged so those mix radicals, kanji, and
+       * vocabulary when more than one type is waiting.
        */
       batchSize?: number;
     }
