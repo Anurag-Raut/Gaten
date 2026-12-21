@@ -7,9 +7,8 @@
 /**
  * The lookup's two empty marks, in the sheet's own neutral tone. They are not interchangeable:
  * [NoTextArt] is the empty reading frame ("nothing was read here") and [NoMatchesArt] is the
- * dictionary whose lens found nothing. The geometry is the same 140 x 140 source the native overlay
- * drew (`artifacts/lookup-redesign/mockups/artwork/`), so the RN sheet and the old Compose sheet
- * show the same picture — only the renderer changed.
+ * dictionary whose lens found nothing. The geometry matches the 140 x 140 source the native overlay
+ * drew, so the RN sheet and the old Compose sheet show the same picture — only the renderer changed.
  */
 import React from "react";
 import Svg, {Path} from "react-native-svg";

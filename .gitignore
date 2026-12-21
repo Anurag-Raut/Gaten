@@ -19,9 +19,9 @@ local.properties
 # APK Signature Scheme v4 files apksigner writes next to a signed APK
 *.idsig
 
-# Throwaway uiautomator screen dumps and local visual-review captures
+# Throwaway uiautomator screen dumps and local artifacts
 /*.xml
-artifacts/visual-review/
+artifacts/
 
 # Generated dictionary: build it with tools/build_jmdict_db.py
 app/src/main/assets/db/jmdict.sqlite
