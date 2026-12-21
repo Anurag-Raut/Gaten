@@ -121,8 +121,8 @@ sealed interface WaniKaniLessonQueue {
         val offline: Boolean = false,
         /**
          * How many of [items], from the front, make up this batch: the account's own batch size capped
-         * by the day's remaining budget. [items] is already arranged so those hold a radical or kanji
-         * when the queue has one.
+         * by the day's remaining budget. [items] is already arranged so those mix radicals, kanji,
+         * and vocabulary when more than one type is waiting.
          */
         val batchSize: Int = DEFAULT_LESSON_BATCH
     ) : WaniKaniLessonQueue

@@ -325,7 +325,7 @@ internal class WaniKaniClient(
             is LessonItems.Items -> {
                 // The batch is the account's own size - best-effort, from the same GET /user the
                 // entitlement comes from - still capped by what is left of the daily goal, and
-                // arranged so it is not all vocabulary when a radical or kanji is waiting.
+                // interleaved across radicals, kanji, and vocabulary when multiple types are waiting.
                 val size = lessonBatchSize(accountLessonBatch(token), dailyBudget)
                 val arranged = arrangeLessonBatch(read.items, size)
                 WaniKaniLessonQueue.Available(
