@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Gaten</title>
+  <meta name="description" content="How Gaten handles your data: no account, no Gaten server, no ads, and no Gaten analytics. Details for screen lookup, live captions, WaniKani, AnkiDroid, permissions, and this website.">
+  <link rel="canonical" href="https://anurag-raut.github.io/Gaten/privacy/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Gaten">
+  <meta property="og:title" content="Privacy Policy — Gaten">
+  <meta property="og:description" content="How Gaten handles your data: no account, no Gaten server, no ads, and no Gaten analytics. Details for screen lookup, live captions, WaniKani, AnkiDroid, permissions, and this website.">
+  <meta property="og:url" content="https://anurag-raut.github.io/Gaten/privacy/">
+  <meta property="og:image" content="https://anurag-raut.github.io/Gaten/assets/banner.png">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="500">
+  <meta property="og:image:alt" content="Gaten — Look up. Save. Study.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Privacy Policy — Gaten">
+  <meta name="twitter:description" content="How Gaten handles your data: no account, no Gaten server, no ads, and no Gaten analytics. Details for screen lookup, live captions, WaniKani, AnkiDroid, permissions, and this website.">
+  <meta name="twitter:image" content="https://anurag-raut.github.io/Gaten/assets/banner.png">
+  <link rel="icon" href="../assets/gaten-icon-light.svg" type="image/svg+xml">
+
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&display=swap">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.remove("no-js");
+      root.classList.add("js");
+      try {
+        var saved = localStorage.getItem("gaten-theme");
+        if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
+      } catch (err) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="../" aria-label="Gaten home">
+        <img class="wordmark-light" src="../assets/gaten-wordmark-light.svg" alt="Gaten" width="1833" height="472">
+        <img class="wordmark-dark" src="../assets/gaten-wordmark-dark.svg" alt="Gaten" width="1833" height="472">
+      </a>
+
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="../">Home</a>
+        <a href="../#how-it-works">How it works</a>
+        <a href="../#study">Study</a>
+        <a href="./" aria-current="page">Privacy</a>
+        <a href="../#faq">FAQ</a>
+        <a href="https://github.com/Anurag-Raut/Gaten">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
+        <a class="btn btn-primary btn-sm" href="https://play.google.com/store/apps/details?id=com.gaten&amp;utm_source=gaten_website&amp;utm_medium=referral&amp;utm_campaign=install&amp;utm_content=privacy_header">
+          <span class="btn-cta-full">Get on Google Play</span>
+          <span class="btn-cta-short">Install</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container prose-main prose">
+    <header class="policy-header">
+      <p class="eyebrow">Privacy</p>
+      <h1>Privacy Policy</h1>
+      <p>This policy explains what Gaten does with your data, when the app uses the network, and what you can do to control or delete your information.</p>
+      <div class="policy-meta">
+        <span><strong>App:</strong> Gaten (<code>com.gaten</code>)</span>
+        <span><strong>Publisher:</strong> Anurag Raut</span>
+        <span><strong>Contact:</strong> <a href="mailto:rautab0@gmail.com">rautab0@gmail.com</a></span>
+        <span><strong>Last updated:</strong> December 22, 2026</span>
+      </div>
+    </header>
+
+    <section class="policy-summary" aria-labelledby="summary-heading">
+      <h2 id="summary-heading">1. Summary</h2>
+      <p>Gaten has no user account, no Gaten backend server, no advertising, and no Gaten usage analytics or crash reporting. Core dictionary lookup and on-device OCR run locally on your device. Optional integrations (WaniKani and Gemini Live captions) and platform services (Google Play, Android speech recognition, and Android backup) have specific data flows that this policy explains below.</p>
+    </section>
+
+    <section id="screen-lookup" aria-labelledby="screen-lookup-heading">
+      <h2 id="screen-lookup-heading">2. Screen lookup and OCR</h2>
+      <p>Screen lookup uses an Android Accessibility Service. You enable this service in Android settings. When you start a lookup, the service calls <code>takeScreenshot()</code> to capture the screen. At the same time, it can read visible text that the active screen exposes through Android's accessibility tree, such as text in a browser or an app, excluding password fields. Gaten uses this text and the screenshot only to answer your lookup.</p>
+      <p>The accessibility service also uses Android accessibility events to show the lookup overlay and to close it when a call, an alarm, the power menu, or a display change interrupts the screen. Gaten reads only the event metadata that these interruptions need. It does not read notification content.</p>
+      <p>Ordinary lookups keep the screenshot and the extracted text in memory. Gaten discards them when the lookup ends. It does not upload them and does not write the screenshot to storage. The system prevents capture of protected screens that set <code>FLAG_SECURE</code> or use DRM protection, so Gaten cannot read those screens.</p>
+      <p>Text recognition runs on the device. Gaten bundles ML Kit Japanese OCR. You can optionally use PP-OCRv6 Medium for on-device recognition. The screenshot, recognized text, and lookup results stay on the device as part of screen lookup.</p>
+      <p><strong>Image export exception:</strong> If you choose to export an image derived from a screenshot to AnkiDroid, Gaten writes a local copy in its media cache and transfers that image to AnkiDroid. Without that export, Gaten does not save screenshot images.</p>
+    </section>
+
+    <section id="local-storage" aria-labelledby="local-storage-heading">
+      <h2 id="local-storage-heading">3. Local storage and Android backup</h2>
+      <p>Gaten stores app data in private storage on your device:</p>
+      <ul>
+        <li>Settings and preferences, theme choices, lookup frequency counts, and dictionary lookup history.</li>
+        <li>Cached dictionary and kanji reference data, including dictionary files that Gaten copies or extracts from the app, and cached WaniKani reference and queue data.</li>
+        <li>Study state for WaniKani: pending review and lesson outbox entries, a ledger of accepted reviews, an unfinished lesson batch, and a local copy of assignments for queue sync.</li>
+        <li>Held Anki ratings and local copies of exported Anki card images in Gaten's media cache.</li>
+      </ul>
+      <p>Gaten allows Android Auto Backup and device-to-device transfer. On Android 12 and newer, <code>data_extraction_rules.xml</code> defines the backup set. On Android 11 and lower, <code>backup_rules.xml</code> does the same. The backup set can include settings, lookup history, WaniKani preferences, held Anki ratings, the newest exported Anki card images (up to about 18 MB), and the WaniKani study files that only this device holds: pending answers, the review ledger, and an unfinished lesson batch. Bundled dictionary files, caches, and queue assignment copies are left out because Gaten or WaniKani can recreate them.</p>
+      <p>Sensitive credentials are encrypted with an Android Keystore key and stored in <code>noBackupFilesDir</code>. This applies to the WaniKani personal access token and the optional Gemini API key. Android excludes this directory from backup and device-to-device transfer, and the Keystore key does not leave the device. If you restore a backup on a new device, you must enter these credentials again.</p>
+    </section>
+
+    <section id="live-captions" aria-labelledby="live-captions-heading">
+      <h2 id="live-captions-heading">4. Live captions</h2>
+      <p>Live captions use <code>RECORD_AUDIO</code> and Android media projection to capture audio from the device while a caption session is active. Gaten runs a foreground service with a visible notification during the session. Gaten uses the captured audio only to produce captions.</p>
+
+      <h3>Standard mode</h3>
+      <p>Standard mode uses the Android speech recognizer and asks it to prefer offline recognition. It works offline when the Japanese language pack is installed and the on-device recognizer is available. After certain service failures, such as a failed bind or a disconnected on-device service before it returns text, Gaten can fall back to the system or provider speech recognizer for the rest of the session. That recognizer may send audio to its provider's servers. Offline processing is therefore not guaranteed under every condition. The speech provider's privacy policy governs any audio it receives.</p>
+
+      <h3>Gemini Live mode (optional, bring your own key)</h3>
+      <p>Gemini Live mode is optional and requires your own Gemini API key. Gaten validates the key with a request to <code>https://generativelanguage.googleapis.com/v1beta/models?pageSize=1</code>. During a caption session, Gaten streams 16 kHz PCM audio to Google at <code>wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent</code>. Google processes the audio and returns captions. This processing is subject to Google's Gemini API terms and Google's privacy policy. Gaten does not send Gemini audio to a Gaten server.</p>
+    </section>
+
+    <section id="wanikani" aria-labelledby="wanikani-heading">
+      <h2 id="wanikani-heading">5. WaniKani integration (optional)</h2>
+      <p>The WaniKani integration is optional and stays off until you connect a WaniKani personal access token. Gaten stores the token encrypted with Android Keystore in <code>noBackupFilesDir</code>. Gaten sends the token to <code>https://api.wanikani.com/v2</code> to read your account information, subjects, summary, assignments, review statistics, and level progressions. It also uses the token to <strong>submit completed reviews</strong> (<code>POST /reviews</code>) and to <strong>start completed lessons</strong> (<code>PUT /assignments/&lt;id&gt;/start</code>).</p>
+      <p>Gaten fetches radical SVG images from <code>cdn.wanikani.com</code> and vocabulary audio from <code>cdn.wanikani.com</code> and <code>files.wanikani.com</code> without a token. It caches reference pages, images, and audio on your device. A lookup on your screen sends only the character or subject id needed for that WaniKani reference request. It does not send the surrounding sentence, screenshot, or other looked-up words.</p>
+      <p>WaniKani and Tofugu process the requests and data you send to them under WaniKani's privacy policy. You can disconnect WaniKani in Gaten's Settings to delete the local token and cached WaniKani data.</p>
+    </section>
+
+    <section id="ankidroid" aria-labelledby="ankidroid-heading">
+      <h2 id="ankidroid-heading">6. AnkiDroid integration (optional)</h2>
+      <p>AnkiDroid is optional. Gaten communicates with AnkiDroid locally through AnkiDroid's on-device content provider. It does not use a Gaten server or a network service for this integration. Gaten reads your decks and note types, exports flashcards to AnkiDroid (including optional screenshot-derived images that you choose to export), and reads cards so you can review them inside Gaten.</p>
+      <p>Gaten renders card content in a sandboxed WebView with JavaScript disabled, network loads blocked, DOM storage disabled, and file and content access disabled. Gaten sends review answers and scheduling requests to AnkiDroid, and AnkiDroid makes the scheduling decisions. AnkiDroid's own storage, export, and sync settings govern the data that AnkiDroid holds and any sync you enable there.</p>
+    </section>
+
+    <section id="google-play" aria-labelledby="google-play-heading">
+      <h2 id="google-play-heading">7. Google Play and bundled libraries</h2>
+      <p>The optional PP-OCRv6 Medium text recognition pack is delivered by Google Play Asset Delivery as a fast-follow asset pack. Google Play fetches and verifies the pack; Gaten makes no direct model download request. The pack is available only for installs from Google Play. Once the pack is installed, Gaten reads the model files locally for on-device recognition.</p>
+      <p>Google Play processes app installation, updates, and asset pack delivery under Google's privacy policy.</p>
+      <p>The bundled ML Kit and ONNX Runtime libraries declare the <code>INTERNET</code> permission in the merged Android manifest for their own analytics and telemetry backends. Gaten does not call or invoke their telemetry. Those libraries also merge the <code>ACCESS_NETWORK_STATE</code> permission, which Gaten's own code does not use.</p>
+    </section>
+
+    <section id="permissions" aria-labelledby="permissions-heading">
+      <h2 id="permissions-heading">8. Android permissions</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Permissions and services declared by Gaten</caption>
+          <thead>
+            <tr>
+              <th scope="col">Permission or service</th>
+              <th scope="col">Purpose</th>
+              <th scope="col">When it is used</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>BIND_ACCESSIBILITY_SERVICE</code></th>
+              <td>Shows the lookup overlay, calls <code>takeScreenshot()</code>, reads visible accessibility text for a lookup, and closes the overlay for calls and alarms.</td>
+              <td>Only when you enable Lookup mode and start a lookup. Dictionary search works without it.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>RECORD_AUDIO</code></th>
+              <td>Captures device audio for Live captions.</td>
+              <td>Only while you run a Live captions session, after Android grants the permission.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_MEDIA_PROJECTION</code></th>
+              <td>Keeps the caption service running during media projection and shows the required foreground notification.</td>
+              <td>Only while Live captions are active.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>BIND_NOTIFICATION_LISTENER_SERVICE</code></th>
+              <td>Optional access to active media sessions so Gaten can pause and resume a video during a lookup. Gaten reads no notification content.</td>
+              <td>Only if you grant this optional access. Lookup still works without it, using a media key press instead.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>BIND_QUICK_SETTINGS_TILE</code></th>
+              <td>Provides Quick Settings tiles to start a lookup or Live captions.</td>
+              <td>When you add or use the tiles.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>POST_NOTIFICATIONS</code></th>
+              <td>Shows the ongoing notification for the Live captions foreground service.</td>
+              <td>While Live captions run, after Android grants the permission on Android 13 and newer.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>VIBRATE</code></th>
+              <td>Provides haptic feedback for answer feedback.</td>
+              <td>During feedback interactions. This is a normal install-time permission.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>INTERNET</code></th>
+              <td>Connects to WaniKani when connected and to Gemini when you use Gemini Live captions. The bundled ML Kit and ONNX Runtime libraries also declare it, as described in section 7. Gaten does not invoke their telemetry.</td>
+              <td>Only for those optional network features. Core lookup and on-device OCR use no network.</td>
+            </tr>
+            <tr>
+              <th scope="row">AnkiDroid content-provider permission</th>
+              <td>AnkiDroid's <code>READ_WRITE_DATABASE</code> permission for its <code>com.ichi2.anki</code> <code>flashcards</code> content provider. Gaten reads decks and cards, writes notes and media, and sends review ratings locally.</td>
+              <td>Only when you use AnkiDroid integration and grant access in AnkiDroid. Requires AnkiDroid to be installed.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="retention" aria-labelledby="retention-heading">
+      <h2 id="retention-heading">9. Retention and deletion</h2>
+      <p>Gaten has no user account and no Gaten server, so there is no server-side Gaten profile to delete. Local data stays on your device until you remove it.</p>
+      <ul>
+        <li><strong>Clear local data:</strong> Clear Gaten's storage in Android settings (Settings → Apps → Gaten → Storage → Clear storage). This removes settings, history, caches, encrypted credentials, and pending local data. You can also uninstall Gaten. If Android offers to keep app data when you uninstall and you accept, Gaten's local data is kept.</li>
+        <li><strong>WaniKani:</strong> Disconnect WaniKani in Gaten's Settings to delete the local token, cached WaniKani data, the assignment copy, pending outbox entries, the review ledger, and the unfinished lesson batch. To invalidate the token or delete data that WaniKani already received, use WaniKani's own account settings. WaniKani governs that data.</li>
+        <li><strong>Gemini API key:</strong> Remove the key in Gaten's Settings. Gaten deletes the encrypted key file and its Android Keystore key, then returns to the fallback caption mode. To revoke the key itself, use your Google account or Google AI Studio settings.</li>
+        <li><strong>AnkiDroid:</strong> Notes, cards, media, and review history that you export or review through AnkiDroid are stored in AnkiDroid. Delete them in AnkiDroid, or manage Anki sync in AnkiDroid or Anki. Gaten's local image cache is removed when you clear Gaten's storage or uninstall Gaten.</li>
+        <li><strong>Android backup:</strong> Manage or delete Gaten's backup copies in your device's backup settings or Google account backup settings. Uninstalling Gaten does not automatically delete an existing cloud backup. A restored backup can recreate backed-up local data, but not the encrypted WaniKani token or Gemini API key.</li>
+        <li><strong>Third-party data:</strong> Data already sent to WaniKani, Google Gemini, your Android speech provider, AnkiDroid or Anki, or Google Play is governed by those services' privacy policies and deletion tools. Gaten cannot delete copies held by those services.</li>
+      </ul>
+    </section>
+
+    <section id="website" aria-labelledby="website-heading">
+      <h2 id="website-heading">10. Website</h2>
+      <p>This website is at <code>https://anurag-raut.github.io/Gaten/</code> and is hosted on GitHub Pages. GitHub may log visitor IP addresses and request details for security and operational purposes under GitHub's privacy statement.</p>
+      <p>The site loads its typefaces (<code>IBM Plex Sans JP</code> and, on the home page, <code>DotGothic16</code>, <code>Shippori Antique B1</code> and <code>Shippori Mincho</code>) through Google Fonts. Your browser makes stylesheet and font requests to Google, which receives network information such as your IP address and browser details. Gaten does not receive that information.</p>
+      <p>The site stores your light or dark theme choice in browser <code>localStorage</code> under the key <code>gaten-theme</code>. This preference stays in your browser and is not sent to Gaten. The site sets no cookies and uses no analytics scripts or tracking pixels.</p>
+      <p>Links to Google Play include campaign query parameters (<code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, and <code>utm_content</code>). When you select a link, Google Play receives those parameters. This site also links to GitHub; GitHub processes those visits under its own privacy policy.</p>
+    </section>
+
+    <section id="contact" aria-labelledby="contact-heading">
+      <h2 id="contact-heading">11. Children, contact and changes</h2>
+      <p>Gaten is a general-purpose language tool and is not directed at children under 13.</p>
+      <p>If you have questions about this policy or Gaten's data practices, email <a href="mailto:rautab0@gmail.com">rautab0@gmail.com</a>.</p>
+      <p>Gaten is an independent app. It is not affiliated with or endorsed by WaniKani, Tofugu, Anki, or AnkiDroid.</p>
+      <p>Gaten may update this policy when its features or data practices change. The updated policy is published on this page with a new <strong>Last updated</strong> date. The date at the top of this page is the current revision date.</p>
+      <p class="policy-updated"><strong>Last updated:</strong> December 22, 2026</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-top">
+        <a class="brand-link footer-brand" href="../" aria-label="Gaten home">
+          <img class="wordmark-light" src="../assets/gaten-wordmark-light.svg" width="1833" height="472" alt="Gaten">
+          <img class="wordmark-dark" src="../assets/gaten-wordmark-dark.svg" width="1833" height="472" alt="Gaten">
+        </a>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="https://github.com/Anurag-Raut/Gaten">GitHub</a>
+          <a href="./" aria-current="page">Privacy</a>
+          <a href="https://github.com/Anurag-Raut/Gaten/blob/main/docs/GUIDE.md">Guide</a>
+          <a href="https://github.com/Anurag-Raut/Gaten/blob/main/LICENSE">License</a>
+          <a href="https://github.com/Anurag-Raut/Gaten/blob/main/NOTICE">Credits</a>
+          <a href="mailto:rautab0@gmail.com">Contact</a>
+        </nav>
+      </div>
+      <p class="footer-meta">Gaten is an independent app. It is not affiliated with or endorsed by WaniKani, Tofugu, Anki, or AnkiDroid.</p>
+      <p class="footer-disclaimer">Dictionary data comes from EDRDG (JMdict, CC BY-SA 4.0). Gaten started as a fork of CircleToSearch by AKS-Labs (GPL-3.0).</p>
+    </div>
+  </footer>
+
+  <script src="../script.js" defer></script>
+</body>
+</html>
