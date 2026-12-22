@@ -994,19 +994,55 @@ main p {
 
 .novel { padding: 12px 0; }
 
+/* The invitation to circle: one in the opening, a label on each scene until it is used */
+
 .hint {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  margin-top: 24px;
-  color: var(--ink);
+  gap: 14px;
+  margin-top: 32px;
+  color: var(--muted);
   font-size: 15px;
-  font-weight: 500;
   line-height: 1.5;
 }
 
-.hint svg { flex: none; width: 32px; color: var(--primary); }
-.hint-touch, .no-js .hint { display: none; }
+.hint strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--primary);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.hint svg { flex: none; width: 40px; color: var(--primary); }
+
+.try {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px 10px 14px;
+  border-radius: 13px;
+  background: #4338CA;
+  color: #FFFFFF;
+  font-family: "IBM Plex Sans JP", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  pointer-events: none;
+  transition: opacity 0.3s ease, visibility 0.3s;
+}
+
+.try svg { width: 26px; }
+.tried > .try { opacity: 0; visibility: hidden; }
+.manga > .try { top: -22px; left: clamp(14px, 2.4vw, 28px); }
+.game > .try { top: 24px; right: 24px; }
+.train > .try { top: 24px; left: 24px; }
+
+.hint-touch, .no-js .hint, .no-js .try { display: none; }
 
 @media (pointer: coarse) {
   .hint-mouse { display: none; }
@@ -1502,7 +1538,9 @@ main p {
   .container { padding-left: 24px; padding-right: 24px; }
   .hero-grid { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
   .hero-copy { grid-column: 1 / -1; grid-row: 1; }
-  .hero-sheet { padding-top: 0; }
+  .hero-sheet { display: contents; }
+  .hero-sheet > .hint { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+  .hero-sheet > [data-sheet], .novel { grid-row: 3; }
   .manga-grid, .scene-row, .train-grid, .privacy-grid, .faq-grid, .close-inner { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -1513,7 +1551,11 @@ main p {
 
   .hero-grid { gap: 28px 18px; }
   .hint { font-size: 14px; }
+  .hint strong { font-size: 20px; }
   .hint svg { display: none; }
+  .game > .try, .train > .try { top: 16px; }
+  .game > .try { right: 16px; }
+  .train > .try { left: 16px; }
   .novel p { font-size: clamp(38px, 12vw, 56px); }
   .sheet { padding: 18px; }
 

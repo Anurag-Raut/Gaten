@@ -227,6 +227,7 @@
     function choose(node) {
       lookUp(node, true);
       drawAround(node, true);
+      ink.classList.add("tried");
       page.dispatchEvent(new CustomEvent("lookup"));
     }
 
@@ -283,6 +284,7 @@
       });
       if (best) {
         lookUp(best, true);
+        ink.classList.add("tried");
         page.dispatchEvent(new CustomEvent("lookup"));
         return;
       }

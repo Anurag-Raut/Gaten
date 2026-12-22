@@ -102,7 +102,7 @@
           </div>
           <p class="hero-meta">Free and open source. Android 10 or newer. No ads, no account.</p>
         </div>
-        <div class="hero-sheet"><div data-sheet="合点"></div><p class="hint"><svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" aria-hidden="true"><path d="M20 3C9 1 2 6 3 13s11 9 19 6 9-13-3-15"/></svg><span class="hint-mouse">This page works like the app. Draw a loop around any Japanese word, or click it.</span><span class="hint-touch">This page works like the app. Tap any Japanese word.</span></p></div>
+        <div class="hero-sheet"><div data-sheet="合点"></div><div class="hint"><svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path id="loop-mark" d="M20 3C9 1 2 6 3 13s11 9 19 6 9-13-3-15"/></svg><p><strong><span class="hint-mouse">Try it. Circle any Japanese on this page.</span><span class="hint-touch">Try it. Tap any Japanese on this page.</span></strong><span class="hint-mouse">Hold the mouse button and draw a loop around a word. A click works too.</span><span class="hint-touch">Gaten circles the word and shows what it means.</span></p></div></div>
         <div class="ink novel" data-ink><p lang="ja"><span class="w" data-w="なるほど">なるほど</span>、<br><span class="w" data-w="合点">合点</span>が<span class="w" data-w="いく">いった</span>。</p></div>
       </div>
     </section>
@@ -110,6 +110,7 @@
     <section class="scene scene-manga" id="how-it-works" data-page aria-labelledby="manga-title">
       <div class="container manga-grid">
         <div class="ink manga" data-ink lang="ja">
+          <p class="try" lang="en"><svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><use href="#loop-mark"/></svg><span class="hint-mouse">Circle any word here</span><span class="hint-touch">Tap any word here</span></p>
           <div class="panel p1"><img src="./assets/scene-focus.svg" alt=""><p class="bubble"><span class="w" data-w="待つ">待って</span>！<br><span class="w" data-w="まだ">まだ</span><span class="w" data-w="終わる">終わって</span><br>ない！</p></div>
           <div class="panel p2"><p class="sfx"><span class="w" data-w="ドキッ">ドキッ</span></p></div>
           <div class="panel p3"><svg viewBox="0 0 360 260" preserveAspectRatio="xMaxYMax slice" fill="none" stroke="#17171A" aria-hidden="true"><g stroke-width="1.600"><path d="M-10 58Q120 118 262 46T420 70M-10 74Q120 138 262 62T420 88M-10 96Q120 158 262 84T420 110"/></g><path fill="#17171A" stroke="none" d="M258 26h8v234h-8zM228 42h68v5h-68zM234 60h56v5h-56zM238 82h48v4h-48zM0 214l26-20 26 20v-8h18v-14l22-16 22 16v22h30v-12l24-18 24 18v14h36v-20l30-22 30 22v18h72v46H0z"/><circle cx="196" cy="160" r="30" stroke-width="2"/></svg><p class="narr"><span class="w" data-w="夕焼け">夕焼け</span>の<br><span class="w" data-w="帰り道">帰り道</span></p></div>
@@ -129,6 +130,7 @@
           <p>Gaten reads the picture on your screen, so it does not need selectable text. Pixel fonts, scans and signs in a photo are all just Japanese. Recognition runs on your phone.</p>
         </div>
         <div class="game ink" data-ink>
+          <p class="try" lang="en"><svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><use href="#loop-mark"/></svg><span class="hint-mouse">Circle any word here</span><span class="hint-touch">Tap any word here</span></p>
           <img src="./assets/scene-game.png" width="320" height="150" alt="Pixel art night scene: a traveller talks to an innkeeper near a cave" loading="lazy">
           <div class="dialog" lang="ja"><p class="speaker"><span class="w" data-w="宿屋">宿屋</span>の<span class="w" data-w="主人">主人</span></p><p>「この<span class="w" data-w="先">先</span>の<span class="w" data-w="洞窟">洞窟</span>には、<span class="w" data-w="古い">古い</span><span class="w" data-w="剣">剣</span>が<span class="w" data-w="眠る">眠って</span>いる。」</p></div>
           <div class="game-sheet"><div data-sheet="洞窟"></div></div>
@@ -138,6 +140,7 @@
 
     <section class="scene scene-train" data-page data-train aria-labelledby="train-title">
       <div class="train ink" data-ink>
+          <p class="try" lang="en"><svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><use href="#loop-mark"/></svg><span class="hint-mouse">Circle any word here</span><span class="hint-touch">Tap any word here</span></p>
         <div class="view" aria-hidden="true"><i class="far"></i><i class="mid"></i><i class="near"></i><i class="wires"></i></div>
         <p class="caption" lang="ja"><span class="w" data-w="窓">窓</span>からの<span class="w" data-w="景色">景色</span>が<span class="w" data-w="とても">とても</span><span class="w" data-w="綺麗">綺麗</span>ですね。</p>
         <button type="button" class="resume" data-resume hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Resume</button>
