@@ -64,6 +64,10 @@ object WaniKaniRepository {
         refresh: Boolean = false
     ): WaniKaniLookup = client(context).lookup(target, refresh)
 
+    /** The kun'yomi mnemonics from the vocabulary words that teach the kanji [character]. */
+    suspend fun kunyomiMnemonics(context: Context, character: String): List<WaniKaniKunyomiMnemonic> =
+        client(context).kunyomiMnemonics(character)
+
     /**
      * The subjects due for review right now, freshly asked of WaniKani and kept nowhere: a queue is a
      * fact about this minute, not something to answer from the disk.

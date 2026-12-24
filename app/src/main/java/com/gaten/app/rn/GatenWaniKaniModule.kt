@@ -32,6 +32,7 @@ import com.gaten.app.wanikani.MIN_DAILY_LESSONS
 import com.gaten.app.wanikani.WaniKaniConnection
 import com.gaten.app.wanikani.WaniKaniDrainResult
 import com.gaten.app.wanikani.WaniKaniFailure
+import com.gaten.app.wanikani.WaniKaniKunyomiMnemonic
 import com.gaten.app.wanikani.WaniKaniLessonItem
 import com.gaten.app.wanikani.WaniKaniLessonQueue
 import com.gaten.app.wanikani.WaniKaniLessonStart
@@ -476,6 +477,38 @@ class GatenWaniKaniModule(
     @ReactMethod
     fun lookupVocabulary(word: String, refresh: Boolean, promise: Promise) {
         lookup(WaniKaniTarget.Vocabulary(word), refresh, promise)
+    }
+
+    /**
+     * The kun'yomi mnemonics from the vocabulary words that teach the kanji [character], as a list of
+     * `{ kunyomi, word, reading, mnemonic }`. Resolves an empty list with no token, no kanji, or a
+     * fetch that has nothing cached; the entries are never the reason a page fails.
+     */
+    @ReactMethod
+    fun kunyomiMnemonics(character: String, promise: Promise) {
+        scope.launch {
+            try {
+                val entries = WaniKaniRepository.kunyomiMnemonics(reactApplicationContext, character)
+                promise.resolve(
+                    Arguments.createArray().apply {
+                        entries.forEach { entry ->
+                            pushMap(
+                                Arguments.createMap().apply {
+                                    putString("kunyomi", entry.kunyomi)
+                                    putString("word", entry.word)
+                                    putString("reading", entry.reading)
+                                    putString("mnemonic", entry.mnemonic)
+                                }
+                            )
+                        }
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
     }
 
     private fun lookup(target: WaniKaniTarget, refresh: Boolean, promise: Promise) {
@@ -1428,6 +1461,7 @@ class GatenWaniKaniModule(
                 putInt("level", subject.level)
                 putArray("onyomi", subject.onyomi.toJsArray())
                 putArray("kunyomi", subject.kunyomi.toJsArray())
+                subject.readingType?.let { putString("readingType", it) }
                 putArray(
                     "components",
                     Arguments.createArray().apply {

@@ -31,6 +31,14 @@ export interface WaniKaniComponent {
   name: string | null;
 }
 
+/** One kun'yomi mnemonic from the vocabulary word that teaches that reading. */
+export interface WaniKaniKunyomiMnemonic {
+  kunyomi: string;
+  word: string;
+  reading: string;
+  mnemonic: string;
+}
+
 export interface KanjiSubject {
   kind: "kanji";
   id: number;
@@ -38,6 +46,8 @@ export interface KanjiSubject {
   level: number;
   onyomi: string[];
   kunyomi: string[];
+  /** The primary accepted reading's type (`onyomi`, `kunyomi`, `nanori`), or absent. */
+  readingType?: string | null;
   /** The radicals the kanji is built from, in WaniKani's order. */
   components: WaniKaniComponent[];
   meanings: string[];
@@ -574,6 +584,7 @@ interface GatenWaniKaniNative {
   lookupKanji(character: string, refresh: boolean): Promise<WaniKaniLookupResult>;
   lookupRadical(id: number, refresh: boolean): Promise<WaniKaniLookupResult>;
   lookupVocabulary(word: string, refresh: boolean): Promise<WaniKaniLookupResult>;
+  kunyomiMnemonics(character: string): Promise<WaniKaniKunyomiMnemonic[]>;
   stats(): Promise<WaniKaniStatsResult>;
   refreshStats(): Promise<WaniKaniStatsResult>;
   reviewQueue(): Promise<WaniKaniReviewQueueResult>;
@@ -693,6 +704,11 @@ export function lookupVocabulary(
   refresh = false
 ): Promise<WaniKaniLookupResult> {
   return GatenWaniKani.lookupVocabulary(word, refresh);
+}
+
+/** The kun'yomi mnemonics from the vocabulary words that teach the kanji [character]. */
+export function kunyomiMnemonics(character: string): Promise<WaniKaniKunyomiMnemonic[]> {
+  return GatenWaniKani.kunyomiMnemonics(character);
 }
 
 /**
