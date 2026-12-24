@@ -29,7 +29,6 @@ import type {
   RadicalSubject,
   VocabularySubject,
   WaniKaniFailure,
-  WaniKaniKunyomiMnemonic,
   WaniKaniLookupResult,
   WaniKaniSubject,
 } from "../../native/GatenWaniKani";
@@ -37,22 +36,19 @@ import {Button, Icon, IconButton} from "../components";
 import {
   FIRST_SECTION_GAP,
   ReferenceBody,
-  ReferenceReading,
   ReferenceSection,
   ReferenceTile,
   ReferenceTileGroup,
-  ReferenceValue,
 } from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
-import {PronunciationButton} from "../review/PronunciationButton";
 import {WaniKaniComposition} from "../review/WaniKaniAnswerDetails";
 import {useTheme} from "../theme";
 import {ProgressPips} from "./LookupProgressMark";
 import {filledPips, lookupRequests, requestKey, statusLine} from "./lookupProgressModel";
 import {useLookupProgress} from "./useLookupProgress";
-import {wordUsesKunyomi} from "./kunyomiMnemonics";
+import {WaniKaniReading} from "./WaniKaniReading";
 import {
   CONTENT_COLUMN,
   contentInsetFor,
@@ -379,34 +375,6 @@ export function WaniKaniPanel({
 }
 
 /**
- * The kun'yomi mnemonics of the words that teach a kanji, each under a caption naming its word and
- * reading; nothing until an entry arrives or when the load fails.
- */
-function KunyomiMnemonicList({entries}: {entries: WaniKaniKunyomiMnemonic[]}) {
-  const {colors} = useTheme();
-  if (entries.length === 0) return null;
-  return (
-    <>
-      {entries.map((entry, index) => (
-        <View key={`${entry.word}・${entry.reading}・${index}`} style={styles.kunyomiEntry}>
-          <Text
-            style={[
-              typeScale.labelSmall,
-              {color: colors.onSurfaceVariant},
-            ]}
-          >
-            {`${entry.word} ・ ${entry.reading}`}
-          </Text>
-          <View style={styles.kunyomiBody}>
-            <ReferenceBody selectable>{entry.mnemonic}</ReferenceBody>
-          </View>
-        </View>
-      ))}
-    </>
-  );
-}
-
-/**
  * One line under a kanji page's heading saying where the kanji stands on the connected account, from
  * the device's local copy: the pips, the group in words, and - only when that copy is more than a day
  * old - when it is from. Nothing for a kanji the account does not track, or with the setting off.
@@ -465,57 +433,6 @@ function AvailableContent({
   const primaryMeaning = subject?.primaryMeaning ?? "";
   const alternates = meanings.filter((meaning) => meaning !== primaryMeaning);
   const meaningMnemonic = subject?.meaningMnemonic ?? "";
-  const readingMnemonic = kanji?.readingMnemonic.trim() ?? "";
-  const [kunyomiMnemonics, setKunyomiMnemonics] = useState<WaniKaniKunyomiMnemonic[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setKunyomiMnemonics([]);
-    if (kanji != null) {
-      void GatenWaniKani.kunyomiMnemonics(kanji.character).then(
-        (entries) => {
-          if (!cancelled) setKunyomiMnemonics(entries);
-        },
-        () => {
-          // The page stays as it is without the extra entries.
-        },
-      );
-    } else if (vocabulary != null) {
-      const characters = vocabulary.components
-        .map((component) => component.character)
-        .filter((character): character is string => character != null && character !== "")
-        .filter((character, index, all) => all.indexOf(character) === index);
-      if (characters.length > 0) {
-        void Promise.all(
-          characters.map(async (character) => {
-            try {
-              const entries = await GatenWaniKani.kunyomiMnemonics(character);
-              return entries.filter(
-                (entry) =>
-                  entry.word !== vocabulary.characters &&
-                  wordUsesKunyomi(vocabulary.characters, vocabulary.readings, character, entry.kunyomi),
-              );
-            } catch {
-              return [];
-            }
-          }),
-        ).then((lists) => {
-          if (!cancelled) setKunyomiMnemonics(lists.flat());
-        });
-      }
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [kanji, vocabulary]);
-
-  const mnemonicWithOnyomi =
-    kanji != null &&
-    readingMnemonic !== "" &&
-    kanji.onyomi.length > 0 &&
-    (kanji.readingType !== "kunyomi" || kanji.kunyomi.length === 0);
-  const mnemonicWithKunyomi =
-    kanji != null && readingMnemonic !== "" && kanji.kunyomi.length > 0 && !mnemonicWithOnyomi;
 
   return (
     <View style={CONTENT_COLUMN}>
@@ -541,74 +458,35 @@ function AvailableContent({
         </ReferenceSection>
       )}
       {kanji != null && (kanji.onyomi.length > 0 || kanji.kunyomi.length > 0) && (
-        <ReferenceSection title="Reading">
-          {kanji.onyomi.length > 0 && (
-            <View>
-              {kanji.kunyomi.length > 0 && (
-                <Text
-                  style={[
-                    typeScale.labelSmall,
-                    styles.readingCaption,
-                    {color: colors.onSurfaceVariant},
-                  ]}
-                >
-                  On’yomi
-                </Text>
-              )}
-              <ReferenceValue>{kanji.onyomi.join("・")}</ReferenceValue>
-              {mnemonicWithOnyomi && (
-                <ReferenceBody selectable>{kanji.readingMnemonic}</ReferenceBody>
-              )}
-            </View>
-          )}
-          {kanji.kunyomi.length > 0 && (
-            <View style={kanji.onyomi.length > 0 ? styles.readingGroup : undefined}>
-              {kanji.onyomi.length > 0 && (
-                <Text
-                  style={[
-                    typeScale.labelSmall,
-                    styles.readingCaption,
-                    {color: colors.onSurfaceVariant},
-                  ]}
-                >
-                  Kun’yomi
-                </Text>
-              )}
-              <ReferenceValue>{kanji.kunyomi.join("・")}</ReferenceValue>
-              {mnemonicWithKunyomi && (
-                <ReferenceBody selectable>{kanji.readingMnemonic}</ReferenceBody>
-              )}
-              <KunyomiMnemonicList entries={kunyomiMnemonics} />
-            </View>
-          )}
-        </ReferenceSection>
+        <WaniKaniReading
+          subjectId={kanji.id}
+          characters={kanji.character}
+          groups={[
+            {type: "onyomi", readings: kanji.onyomi},
+            {type: "kunyomi", readings: kanji.kunyomi},
+          ].filter((group) => group.readings.length > 0)}
+          readings={[...kanji.onyomi, ...kanji.kunyomi]}
+          readingType={kanji.readingType}
+          mnemonic={kanji.readingMnemonic}
+          flat={flat}
+        />
       )}
       {vocabulary != null &&
         (vocabulary.readings.length > 0 ||
           vocabulary.readingMnemonic.trim() !== "" ||
-          vocabulary.audios.length > 0 ||
-          kunyomiMnemonics.length > 0) && (
-          <ReferenceSection title="Reading">
-            {(vocabulary.readings.length > 0 || vocabulary.audios.length > 0) && (
-              <ReferenceReading
-                readings={
-                  vocabulary.readings.length > 0
-                    ? vocabulary.readings
-                    : [vocabulary.characters]
-                }
-              >
-                <PronunciationButton
-                  subjectId={vocabulary.id}
-                  reading={vocabulary.readings[0] ?? vocabulary.characters}
-                  audios={vocabulary.audios}
-                />
-              </ReferenceReading>
-            )}
-            {vocabulary.readingMnemonic.trim() !== "" && (
-              <ReferenceBody selectable>{vocabulary.readingMnemonic}</ReferenceBody>
-            )}
-            <KunyomiMnemonicList entries={kunyomiMnemonics} />
-          </ReferenceSection>
+          vocabulary.audios.length > 0) && (
+          <WaniKaniReading
+            subjectId={vocabulary.id}
+            characters={vocabulary.characters}
+            readings={
+              vocabulary.readings.length > 0 || vocabulary.audios.length === 0
+                ? vocabulary.readings
+                : [vocabulary.characters]
+            }
+            mnemonic={vocabulary.readingMnemonic}
+            audios={vocabulary.audios}
+            flat={flat}
+          />
         )}
       {kanji != null && kanji.components.length > 0 && onRadical != null && (
         <ReferenceSection title="Radical composition">
@@ -827,13 +705,6 @@ const styles = StyleSheet.create({
   radicalMark: {alignItems: "flex-start"},
   // The radical page's actions, at the foot and out of the reading path.
   pageActions: {flexDirection: "row", flexWrap: "wrap", gap: spacing.m, paddingTop: spacing.m},
-  // A reading keeps its two kinds apart when both exist: a small caption, its value, then the next.
-  readingCaption: {marginBottom: spacing.xs},
-  readingGroup: {marginTop: spacing.l},
-  // More space above a caption than below it, so it reads with its own mnemonic.
-  kunyomiEntry: {marginTop: spacing.l},
-  // Takes back most of the body's own top gap, which is meant for text under a large value.
-  kunyomiBody: {marginTop: spacing.xs - spacing.m},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {
     paddingVertical: spacing.s,

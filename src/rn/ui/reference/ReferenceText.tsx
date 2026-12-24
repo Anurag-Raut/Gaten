@@ -274,6 +274,7 @@ export function ReferenceTile({
   accessory,
   flat = false,
   selected,
+  muted = false,
   onPress,
   accessibilityLabel,
   accessibilityHint,
@@ -283,13 +284,19 @@ export function ReferenceTile({
   accessory?: React.ReactNode;
   flat?: boolean;
   selected?: boolean;
+  /** Quiet text for a tile that cannot be chosen (a reading with no mnemonic). */
+  muted?: boolean;
   onPress?: () => void;
   accessibilityLabel?: string;
   accessibilityHint?: string;
 }) {
   const { colors } = useTheme();
   const isSelected = selected ?? false;
-  const textColor = isSelected ? colors.onPrimaryContainer : colors.onSurface;
+  const textColor = muted
+    ? colors.onSurfaceVariant
+    : isSelected
+      ? colors.onPrimaryContainer
+      : colors.onSurface;
   const hasGlyph = glyph != null && glyph !== "";
   const hasName = name != null && name !== "";
   const content = (
