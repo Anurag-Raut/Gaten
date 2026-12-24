@@ -5,9 +5,9 @@
  */
 
 /**
- * The "Reading" section of a WaniKani subject, the same on its page, in a review's answer and in a
- * lesson. When there is more than one reading to learn, each is a pill and only the chosen one's
- * mnemonic is shown.
+ * The "Reading" section of a WaniKani reference page. When there is more than one reading to learn,
+ * each is a pill and only the chosen one's mnemonic is shown. WaniKani's own reviews and lessons do not
+ * use it: they state only the reading WaniKani teaches.
  */
 import React, {useEffect, useState} from "react";
 import {StyleSheet, Text, View} from "react-native";
@@ -25,8 +25,8 @@ import {PronunciationButton} from "../review/PronunciationButton";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
 import {
+  READING_TYPE_NAMES,
   kanjiReadingPills,
-  readingTypeName,
   wordReadingPills,
   type ReadingGroup,
   type ReadingPill,
@@ -35,7 +35,7 @@ import {
 type KunyomiEntries = Record<string, WaniKaniKunyomiMnemonic[]>;
 
 /**
- * The kun’yomi mnemonics of every kanji in [characters], read once [active]. They are an extra: until
+ * The kun’yomi mnemonics of every kanji in [characters], read while [active]. They are an extra: until
  * they arrive, and when they cannot be read, the section simply has none.
  */
 function useKunyomiEntries(characters: string, active: boolean): KunyomiEntries {
@@ -43,7 +43,7 @@ function useKunyomiEntries(characters: string, active: boolean): KunyomiEntries 
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-        void Promise.all(
+    void Promise.all(
       distinctIdeographs(characters).map(async (character) => [
         character,
         await GatenWaniKani.kunyomiMnemonics(character).catch(() => []),
@@ -114,7 +114,7 @@ function ReadingPills({
 /**
  * A kanji with several [groups] of readings gets pills, opening on the reading its own mnemonic
  * teaches. Anything else states its reading, audio and mnemonic, and a word adds the words that teach
- * its kun’yomi. A caller keys it by subject, so the next one starts on its own first reading.
+ * its kun’yomi. The page keys it by subject.
  */
 export function WaniKaniReading({
   subjectId,
@@ -124,9 +124,7 @@ export function WaniKaniReading({
   readingType = null,
   mnemonic,
   audios,
-  active = true,
   flat = false,
-  topGap,
 }: {
   subjectId: number;
   characters: string;
@@ -138,21 +136,18 @@ export function WaniKaniReading({
   readingType?: string | null;
   mnemonic: string;
   audios?: WaniKaniAudio[];
-  /** False while the section is mounted but hidden, so that nothing is requested for it. */
-  active?: boolean;
   flat?: boolean;
-  topGap?: number;
 }) {
   const choosable = groups != null && groups.flatMap((group) => group.readings).length > 1;
-  const entries = useKunyomiEntries(characters, active && (groups == null || choosable));
+  const entries = useKunyomiEntries(characters, groups == null || choosable);
 
   if (choosable) {
     const pills = kanjiReadingPills(groups, readingType, mnemonic, entries[characters] ?? []);
     const primary = groups.findIndex((group) => group.type === readingType);
     return (
-      <ReferenceSection title="Reading" topGap={topGap}>
+      <ReferenceSection title="Reading">
         <ReadingPills
-          groups={groups.map((group, index) => ({caption: readingTypeName(group.type), pills: pills[index]}))}
+          groups={groups.map((group, index) => ({caption: READING_TYPE_NAMES[group.type], pills: pills[index]}))}
           initialKey={pills[primary]?.[0].key}
           fallback={mnemonic}
           flat={flat}
@@ -162,7 +157,7 @@ export function WaniKaniReading({
   }
   const words = groups == null ? wordReadingPills(characters, readings, entries) : [];
   return (
-    <ReferenceSection title="Reading" topGap={topGap}>
+    <ReferenceSection title="Reading">
       {readings.length > 0 && (
         <ReferenceReading readings={readings}>
           <PronunciationButton subjectId={subjectId} reading={readings[0]} audios={audios} />

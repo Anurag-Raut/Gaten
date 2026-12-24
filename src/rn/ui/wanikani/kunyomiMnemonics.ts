@@ -5,14 +5,14 @@
  */
 
 /**
- * Which reading pills a kanji or a word offers, and the WaniKani mnemonic behind each. Pure, so every
- * screen that shows a reading offers the same ones.
+ * Which reading pills a kanji or a word offers, and the WaniKani mnemonic behind each. Pure, so the
+ * choice can be tested without a screen.
  */
-import type {WaniKaniKunyomiMnemonic, WaniKaniReadingHint} from "../../native/GatenWaniKani";
+import type {WaniKaniKunyomiMnemonic} from "../../native/GatenWaniKani";
 
-/** One kind of reading a kanji has: `onyomi`, `kunyomi`, or the kind a quiz accepts. */
+/** One kind of reading a kanji has. */
 export interface ReadingGroup {
-  type: string | null;
+  type: "onyomi" | "kunyomi";
   readings: readonly string[];
 }
 
@@ -28,31 +28,7 @@ export interface ReadingPill {
 }
 
 const KANA = /[぀-ヿ]/;
-const TYPE_NAMES: Record<string, string> = {onyomi: "On’yomi", kunyomi: "Kun’yomi", nanori: "Nanori"};
-
-export function readingTypeName(type: string | null): string | null {
-  return type == null ? null : TYPE_NAMES[type] ?? null;
-}
-
-/**
- * The readings a quiz item lists: the accepted ones first, then the on’yomi and kun’yomi it does not
- * accept.
- */
-export function quizReadingGroups(item: {
-  readings: readonly string[];
-  readingType?: string | null;
-  otherReadings?: readonly WaniKaniReadingHint[];
-}): ReadingGroup[] {
-  const others = item.otherReadings ?? [];
-  const accepted = item.readingType ?? null;
-  const ofType = (type: string) => others.filter((other) => other.type === type).map((other) => other.reading);
-  return [
-    {type: accepted, readings: accepted == null ? item.readings : [...item.readings, ...ofType(accepted)]},
-    ...["onyomi", "kunyomi"]
-      .filter((type) => type !== accepted)
-      .map((type) => ({type, readings: ofType(type)})),
-  ].filter((group) => group.readings.length > 0);
-}
+export const READING_TYPE_NAMES = {onyomi: "On’yomi", kunyomi: "Kun’yomi"};
 
 /**
  * A kanji's pills, one list per group. The first reading of [primaryType] is the one the kanji's own
@@ -75,9 +51,7 @@ export function kanjiReadingPills(
         glyph: reading,
         mnemonic: text ? text : null,
         from: entry && `${entry.word}（${entry.reading}）`,
-        accessibilityLabel: [reading, readingTypeName(type), text ? "show mnemonic" : "no mnemonic"]
-          .filter(Boolean)
-          .join(", "),
+        accessibilityLabel: `${reading}, ${READING_TYPE_NAMES[type]}, ${text ? "show" : "no"} mnemonic`,
       };
     }),
   );

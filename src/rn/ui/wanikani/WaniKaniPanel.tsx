@@ -462,8 +462,8 @@ function AvailableContent({
           subjectId={kanji.id}
           characters={kanji.character}
           groups={[
-            {type: "onyomi", readings: kanji.onyomi},
-            {type: "kunyomi", readings: kanji.kunyomi},
+            {type: "onyomi" as const, readings: kanji.onyomi},
+            {type: "kunyomi" as const, readings: kanji.kunyomi},
           ].filter((group) => group.readings.length > 0)}
           readings={[...kanji.onyomi, ...kanji.kunyomi]}
           readingType={kanji.readingType}

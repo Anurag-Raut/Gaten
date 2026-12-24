@@ -51,19 +51,16 @@ import {RadicalDrawing} from "./WaniKaniRadical";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {romajiToHiragana} from "./wanikani-romaji";
 import {lessonCue} from "./wanikani-cue";
-import {
-  AnswerRefusal,
-  WaniKaniAnswerDetails,
-  WaniKaniComposition,
-  WaniKaniQuizReading,
-} from "./WaniKaniAnswerDetails";
+import {AnswerRefusal, WaniKaniAnswerDetails, WaniKaniComposition} from "./WaniKaniAnswerDetails";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {PronunciationButton} from "./PronunciationButton";
 import {atTeachStart, lessonStepsOf, teachForward, type LessonStep} from "./wanikani-lesson-steps";
 import {revealEntering} from "../reference/reveal";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {
   FIRST_SECTION_GAP,
   ReferenceBody,
+  ReferenceReading,
   ReferenceSection,
   ReferenceWord,
 } from "../reference/ReferenceText";
@@ -79,7 +76,18 @@ import type {WaniKaniLessonItem} from "../../native/GatenWaniKani";
 function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}) {
   switch (step) {
     case "reading":
-      return <WaniKaniQuizReading item={item} topGap={FIRST_SECTION_GAP} />;
+      return (
+        <ReferenceSection title="Reading" topGap={FIRST_SECTION_GAP}>
+          <ReferenceReading readings={item.readings}>
+            <PronunciationButton
+              subjectId={item.subjectId}
+              reading={item.primaryReading}
+              audios={item.audios}
+            />
+          </ReferenceReading>
+          {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
+        </ReferenceSection>
+      );
     case "composition":
       return (
         <WaniKaniComposition

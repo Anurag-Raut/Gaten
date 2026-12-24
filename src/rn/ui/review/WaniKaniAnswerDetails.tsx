@@ -17,6 +17,7 @@ import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {PressableScale} from "../PressableScale";
 import {
   ReferenceBody,
+  ReferenceReading,
   ReferenceSection,
   ReferenceTile,
   ReferenceTileGroup,
@@ -24,8 +25,7 @@ import {
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {kanjiPillAccessibilityLabel} from "../reference/kanji-meanings";
-import {quizReadingGroups} from "../wanikani/kunyomiMnemonics";
-import {WaniKaniReading} from "../wanikani/WaniKaniReading";
+import {PronunciationButton} from "./PronunciationButton";
 import {DETAIL_TAB_LABELS, defaultDetailTab, detailTabs, type DetailTab} from "./wanikani-detail-tabs";
 import type {WaniKaniComponent, WaniKaniReviewItem} from "../../native/GatenWaniKani";
 
@@ -34,12 +34,9 @@ type AnswerSubject = Pick<
   WaniKaniReviewItem,
   | "subjectId"
   | "type"
-  | "characters"
   | "meanings"
   | "primaryMeaning"
   | "readings"
-  | "readingType"
-  | "otherReadings"
   | "primaryReading"
   | "audios"
   | "meaningMnemonic"
@@ -106,42 +103,25 @@ export function WaniKaniComposition({
   );
 }
 
-/** A quiz item's readings, the accepted ones first; [active] is false while the answer is still hidden. */
-export function WaniKaniQuizReading({
-  item,
-  active,
-  topGap,
-}: {
-  item: AnswerSubject;
-  active?: boolean;
-  topGap: number;
-}) {
-  return (
-    <WaniKaniReading
-      key={item.subjectId}
-      subjectId={item.subjectId}
-      characters={item.characters ?? ""}
-      groups={item.type === "kanji" ? quizReadingGroups(item) : undefined}
-      readings={item.readings}
-      readingType={item.readingType}
-      mnemonic={item.readingMnemonic}
-      audios={item.audios}
-      active={active}
-      topGap={topGap}
-    />
-  );
-}
-
 /**
  * The expanded answer behind "Show answer": the meaning or reading the subject carries, its mnemonic,
  * or its example sentences. Only what the subject actually has is offered, so a radical never grows a
  * fabricated reading and a subject without examples never grows a context tab.
  */
-function DetailBody({item, tab, active}: {item: AnswerSubject; tab: DetailTab; active: boolean}) {
+function DetailBody({item, tab}: {item: AnswerSubject; tab: DetailTab}) {
   if (tab === "reading") {
     return (
       <View style={styles.detailBlock}>
-        <WaniKaniQuizReading item={item} active={active} topGap={0} />
+        <ReferenceSection title="Reading" topGap={0}>
+          <ReferenceReading readings={item.readings}>
+            <PronunciationButton
+              subjectId={item.subjectId}
+              reading={item.primaryReading}
+              audios={item.audios}
+            />
+          </ReferenceReading>
+          {item.readingMnemonic !== "" && <ReferenceBody>{item.readingMnemonic}</ReferenceBody>}
+        </ReferenceSection>
       </View>
     );
   }
@@ -227,7 +207,7 @@ export function WaniKaniAnswerDetails({
           </View>
         )}
         {/* Keyed by subject so the next one starts with its meanings collapsed. */}
-        <DetailBody key={item.subjectId} item={item} tab={activeTab} active={revealed} />
+        <DetailBody key={item.subjectId} item={item} tab={activeTab} />
       </Collapsible>
     </>
   );

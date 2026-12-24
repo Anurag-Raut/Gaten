@@ -20,7 +20,7 @@ function loadTypeScript(relativePath) {
   return module.exports;
 }
 
-const {kanjiReadingPills, quizReadingGroups, wordReadingPills, wordUsesKunyomi} = loadTypeScript('src/rn/ui/wanikani/kunyomiMnemonics.ts');
+const {kanjiReadingPills, wordReadingPills, wordUsesKunyomi} = loadTypeScript('src/rn/ui/wanikani/kunyomiMnemonics.ts');
 
 test('a kunyomi matches only the component kanji read that way in the word', () => {
   const word = '貫き通す';
@@ -59,22 +59,6 @@ test('each reading carries its own mnemonic, or none', () => {
 test('a mnemonic for a nanori is not given to an onyomi or kunyomi', () => {
   const groups = [{type: 'onyomi', readings: ['つう']}, {type: 'kunyomi', readings: ['とお']}];
   assert.deepEqual(kanjiReadingPills(groups, 'nanori', 'own note', []).flat().map((pill) => pill.mnemonic), [null, null]);
-});
-
-test('a quiz lists its accepted readings first', () => {
-  const groups = quizReadingGroups({
-    readings: ['とお'],
-    readingType: 'kunyomi',
-    otherReadings: [
-      {reading: 'つう', type: 'onyomi'},
-      {reading: 'みち', type: 'nanori'},
-      {reading: 'かよ', type: 'kunyomi'},
-    ],
-  });
-  assert.deepEqual(groups, [
-    {type: 'kunyomi', readings: ['とお', 'かよ']},
-    {type: 'onyomi', readings: ['つう']},
-  ]);
 });
 
 test('a word offers the words that teach its kunyomi, and never itself', () => {
