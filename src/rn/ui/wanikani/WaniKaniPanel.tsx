@@ -392,13 +392,14 @@ function KunyomiMnemonicList({entries}: {entries: WaniKaniKunyomiMnemonic[]}) {
           <Text
             style={[
               typeScale.labelSmall,
-              styles.readingCaption,
               {color: colors.onSurfaceVariant},
             ]}
           >
             {`${entry.word} ・ ${entry.reading}`}
           </Text>
-          <ReferenceBody selectable>{entry.mnemonic}</ReferenceBody>
+          <View style={styles.kunyomiBody}>
+            <ReferenceBody selectable>{entry.mnemonic}</ReferenceBody>
+          </View>
         </View>
       ))}
     </>
@@ -828,8 +829,11 @@ const styles = StyleSheet.create({
   pageActions: {flexDirection: "row", flexWrap: "wrap", gap: spacing.m, paddingTop: spacing.m},
   // A reading keeps its two kinds apart when both exist: a small caption, its value, then the next.
   readingCaption: {marginBottom: spacing.xs},
-  readingGroup: {marginTop: spacing.m},
-  kunyomiEntry: {marginTop: spacing.m},
+  readingGroup: {marginTop: spacing.l},
+  // More space above a caption than below it, so it reads with its own mnemonic.
+  kunyomiEntry: {marginTop: spacing.l},
+  // Takes back most of the body's own top gap, which is meant for text under a large value.
+  kunyomiBody: {marginTop: spacing.xs - spacing.m},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {
     paddingVertical: spacing.s,
