@@ -58,48 +58,50 @@ function useKunyomiEntries(characters: string, active: boolean): KunyomiEntries 
   return entries;
 }
 
-/** Rows of reading pills over the chosen one's mnemonic; [fallback] is shown while none is chosen. */
+/** Groups of reading pills over the chosen one's mnemonic; [fallback] is shown while none is chosen. */
 function ReadingPills({
-  rows,
+  groups,
   initialKey,
   fallback,
   flat,
 }: {
-  rows: {caption: string | null; pills: ReadingPill[]}[];
+  groups: {caption: string | null; pills: ReadingPill[]}[];
   initialKey?: string;
   fallback?: string;
   flat: boolean;
 }) {
   const {colors} = useTheme();
   const [chosenKey, setChosenKey] = useState(initialKey);
-  const chosen = rows.flatMap((row) => row.pills).find((pill) => pill.key === chosenKey);
+  const chosen = groups.flatMap((group) => group.pills).find((pill) => pill.key === chosenKey);
   const mnemonic = chosen == null ? fallback : chosen.mnemonic;
   const caption = [typeScale.labelSmall, {color: colors.onSurfaceVariant}];
   return (
-    <View style={styles.rows}>
-      {rows.map((row, index) => (
-        <View key={index} style={styles.row}>
-          {row.caption != null && <Text style={caption}>{row.caption}</Text>}
-          <ReferenceTileGroup>
-            {row.pills.map((pill) => (
-              <ReferenceTile
-                key={pill.key}
-                glyph={pill.glyph}
-                name={pill.name}
-                flat={flat}
-                muted={pill.mnemonic == null}
-                selected={pill.key === chosenKey}
-                onPress={pill.mnemonic == null ? undefined : () => setChosenKey(pill.key)}
-                accessibilityLabel={pill.accessibilityLabel}
-              />
-            ))}
-          </ReferenceTileGroup>
-        </View>
-      ))}
+    <View style={styles.pills}>
+      <View style={styles.groups}>
+        {groups.map((group, index) => (
+          <View key={index} style={styles.group}>
+            {group.caption != null && <Text style={caption}>{group.caption}</Text>}
+            <ReferenceTileGroup>
+              {group.pills.map((pill) => (
+                <ReferenceTile
+                  key={pill.key}
+                  glyph={pill.glyph}
+                  name={pill.name}
+                  flat={flat}
+                  muted={pill.mnemonic == null}
+                  selected={pill.key === chosenKey}
+                  onPress={pill.mnemonic == null ? undefined : () => setChosenKey(pill.key)}
+                  accessibilityLabel={pill.accessibilityLabel}
+                />
+              ))}
+            </ReferenceTileGroup>
+          </View>
+        ))}
+      </View>
       {mnemonic != null && mnemonic !== "" && (
         <View>
           {chosen?.from != null && <Text style={caption}>From {chosen.from}</Text>}
-          {/* The body's own top gap is meant for text under a large value; the rows already space it. */}
+          {/* The body's own top gap is meant for text under a large value; the pills already space it. */}
           <View style={styles.body}>
             <ReferenceBody selectable>{mnemonic}</ReferenceBody>
           </View>
@@ -150,7 +152,7 @@ export function WaniKaniReading({
     return (
       <ReferenceSection title="Reading" topGap={topGap}>
         <ReadingPills
-          rows={groups.map((group, index) => ({caption: readingTypeName(group.type), pills: pills[index]}))}
+          groups={groups.map((group, index) => ({caption: readingTypeName(group.type), pills: pills[index]}))}
           initialKey={pills[primary]?.[0].key}
           fallback={mnemonic}
           flat={flat}
@@ -169,7 +171,7 @@ export function WaniKaniReading({
       {mnemonic.trim() !== "" && <ReferenceBody selectable>{mnemonic}</ReferenceBody>}
       {words.length > 0 && (
         <View style={styles.words}>
-          <ReadingPills rows={[{caption: null, pills: words}]} initialKey={words[0].key} flat={flat} />
+          <ReadingPills groups={[{caption: null, pills: words}]} initialKey={words[0].key} flat={flat} />
         </View>
       )}
     </ReferenceSection>
@@ -177,8 +179,10 @@ export function WaniKaniReading({
 }
 
 const styles = StyleSheet.create({
-  rows: {gap: spacing.l},
-  row: {gap: spacing.s},
+  pills: {gap: spacing.l},
+  // The kinds of reading sit side by side while they fit, which keeps the mnemonic near the pills.
+  groups: {flexDirection: "row", flexWrap: "wrap", columnGap: spacing.xl, rowGap: spacing.l},
+  group: {gap: spacing.s, maxWidth: "100%"},
   body: {marginTop: spacing.xs - spacing.m},
   words: {marginTop: spacing.l},
 });
