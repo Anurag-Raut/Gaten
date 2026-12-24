@@ -647,6 +647,148 @@ class WaniKaniClientTest {
         assertEquals("一", (available.subject as WaniKaniSubject.Kanji).character)
     }
 
+    @Test
+    fun `kunyomi mnemonics fetch teaching words once then answer from the cache`() = runBlocking {
+        val word = WaniKaniJson.vocabulary(
+            id = 101, character = "一つ", reading = "ひとつ", level = 1,
+            readingMnemonic = "Mnemonic for ひとつ.", componentIds = emptyList()
+        )
+        val api = fakeApi(
+            user = paidUser(),
+            kanji = WaniKaniJson.collection(
+                WaniKaniJson.kanji(
+                    id = 440, character = "一", componentIds = emptyList(),
+                    amalgamationIds = listOf(101)
+                )
+            ),
+            components = WaniKaniJson.collection(word)
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        val expected = listOf(
+            WaniKaniKunyomiMnemonic("ひと", "一つ", "ひとつ", "Mnemonic for ひとつ.")
+        )
+        assertEquals(expected, client.kunyomiMnemonics("一"))
+        assertTrue(api.requests.any { it == "subjects?ids=101" })
+        val requests = api.requests.size
+
+        assertEquals(expected, client.kunyomiMnemonics("一"))
+        assertEquals(requests, api.requests.size)
+    }
+
+    @Test
+    fun `kunyomi mnemonics consider every amalgamation id past thirty`() = runBlocking {
+        val ids = (101..131).toList()
+        val api = fakeApi(
+            user = paidUser(),
+            kanji = WaniKaniJson.collection(
+                WaniKaniJson.kanji(
+                    id = 440, character = "一", componentIds = emptyList(),
+                    amalgamationIds = ids
+                )
+            ),
+            components = WaniKaniJson.collection(
+                WaniKaniJson.vocabulary(
+                    id = 131, character = "一つ", reading = "ひとつ", level = 1,
+                    readingMnemonic = "Last word.", componentIds = emptyList()
+                )
+            )
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        assertEquals(
+            listOf(WaniKaniKunyomiMnemonic("ひと", "一つ", "ひとつ", "Last word.")),
+            client.kunyomiMnemonics("一")
+        )
+        assertTrue(api.requests.any { it.startsWith("subjects?ids=101,") && it.endsWith(",131") })
+    }
+
+    @Test
+    fun `kunyomi mnemonics leave out a teaching word above the granted level`() = runBlocking {
+        val api = fakeApi(
+            user = freeUser(),
+            kanji = WaniKaniJson.collection(
+                WaniKaniJson.kanji(
+                    id = 440, character = "一", level = 1, componentIds = emptyList(),
+                    amalgamationIds = listOf(101)
+                )
+            ),
+            components = WaniKaniJson.collection(
+                WaniKaniJson.vocabulary(
+                    id = 101, character = "一つ", reading = "ひとつ", level = 5,
+                    readingMnemonic = "Above the grant.", componentIds = emptyList()
+                )
+            )
+        )
+        val client = client(api)
+        client.connect(TOKEN)
+
+        assertEquals(emptyList<WaniKaniKunyomiMnemonic>(), client.kunyomiMnemonics("一"))
+    }
+
+    @Test
+    fun `kunyomi mnemonics use cached words and leave missing ones out when the fetch fails`() =
+        runBlocking {
+            val store = WaniKaniStore(dir)
+            assertTrue(
+                store.saveSubject(
+                    440,
+                    WaniKaniJson.kanji(
+                        id = 440, character = "一", componentIds = emptyList(),
+                        amalgamationIds = listOf(101, 102)
+                    )
+                )
+            )
+            assertTrue(store.putIndex("一", 440))
+            assertTrue(
+                store.saveSubject(
+                    101,
+                    WaniKaniJson.vocabulary(
+                        id = 101, character = "一つ", reading = "ひとつ", level = 1,
+                        readingMnemonic = "Cached mnemonic.", componentIds = emptyList()
+                    )
+                )
+            )
+            val api = fakeApi(failure = WaniKaniFailure.OFFLINE)
+
+            val entries = client(api).kunyomiMnemonics("一")
+
+            assertEquals(
+                listOf(WaniKaniKunyomiMnemonic("ひと", "一つ", "ひとつ", "Cached mnemonic.")),
+                entries
+            )
+            assertEquals(listOf("subjects?ids=102"), api.requests)
+        }
+
+    @Test
+    fun `kunyomi mnemonics are empty when nothing is cached and the fetch fails`() = runBlocking {
+        val store = WaniKaniStore(dir)
+        assertTrue(
+            store.saveSubject(
+                440,
+                WaniKaniJson.kanji(
+                    id = 440, character = "一", componentIds = emptyList(),
+                    amalgamationIds = listOf(103)
+                )
+            )
+        )
+        assertTrue(store.putIndex("一", 440))
+        val api = fakeApi(failure = WaniKaniFailure.OFFLINE)
+
+        assertEquals(emptyList<WaniKaniKunyomiMnemonic>(), client(api).kunyomiMnemonics("一"))
+        assertEquals(listOf("subjects?ids=103"), api.requests)
+    }
+
+    @Test
+    fun `kunyomi mnemonics without a token or for a non-ideograph ask nothing`() = runBlocking {
+        val api = fakeApi()
+        assertTrue(client(api, FakeCredentials()).kunyomiMnemonics("一").isEmpty())
+        assertTrue(client(api).kunyomiMnemonics("食い").isEmpty())
+        assertEquals(emptyList<String>(), api.requests)
+    }
+
     private fun paidUser() = WaniKaniJson.user(type = "lifetime", maxLevelGranted = 60, periodEndsAt = null)
 
     private fun freeUser() = WaniKaniJson.user(type = "free", maxLevelGranted = 3, periodEndsAt = null)

@@ -24,6 +24,7 @@ import {
 } from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
+import {kanjiPillAccessibilityLabel} from "../reference/kanji-meanings";
 import {PronunciationButton} from "./PronunciationButton";
 import {DETAIL_TAB_LABELS, defaultDetailTab, detailTabs, type DetailTab} from "./wanikani-detail-tabs";
 import type {WaniKaniComponent, WaniKaniReviewItem} from "../../native/GatenWaniKani";
@@ -53,15 +54,22 @@ export function AnswerRefusal({text}: {text: string | null}) {
   );
 }
 
-/** A kanji's radicals or a word's kanji, as pills; nothing when none of them can be drawn. */
+/**
+ * A kanji's radicals or a word's kanji, as pills; nothing when none of them can be drawn. When
+ * [onKanji] is given, a pill with a character opens that kanji.
+ */
 export function WaniKaniComposition({
   type,
   components,
   topGap,
+  flat = false,
+  onKanji,
 }: {
   type: AnswerSubject["type"];
   components: WaniKaniComponent[];
   topGap?: number;
+  flat?: boolean;
+  onKanji?: (character: string) => void;
 }) {
   const drawable = components.filter(
     (component) => component.character != null || component.name != null
@@ -73,13 +81,23 @@ export function WaniKaniComposition({
       topGap={topGap}
     >
       <ReferenceTileGroup>
-        {drawable.map((component) => (
-          <ReferenceTile
-            key={component.id}
-            glyph={component.character}
-            name={component.name ?? ""}
-          />
-        ))}
+        {drawable.map((component) => {
+          const character = component.character;
+          const pressable = onKanji != null && character != null && character !== "";
+          return (
+            <ReferenceTile
+              key={component.id}
+              glyph={character}
+              name={component.name ?? ""}
+              flat={flat}
+              onPress={pressable ? () => onKanji(character) : undefined}
+              accessibilityLabel={
+                pressable ? kanjiPillAccessibilityLabel(character, component.name) : undefined
+              }
+              accessibilityHint={pressable ? "Opens the kanji details" : undefined}
+            />
+          );
+        })}
       </ReferenceTileGroup>
     </ReferenceSection>
   );

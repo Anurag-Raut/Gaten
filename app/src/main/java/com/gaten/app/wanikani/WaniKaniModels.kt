@@ -124,7 +124,9 @@ sealed interface WaniKaniSubject {
         override val meaningMnemonic: String,
         /** The reading mnemonic as plain text; empty when WaniKani lists none. */
         val readingMnemonic: String,
-        override val documentUrl: String?
+        override val documentUrl: String?,
+        /** The primary accepted reading's type (`onyomi`, `kunyomi`, `nanori`), or null when unnamed. */
+        val readingType: String? = null
     ) : WaniKaniSubject
 
     /** A radical; a component of a kanji, or a subject looked up by id. */
@@ -185,6 +187,18 @@ data class WaniKaniComponent(
     val id: Int,
     val character: String?,
     val name: String?
+)
+
+/**
+ * One kun'yomi reading's mnemonic from the vocabulary word that teaches it. [kunyomi] is the kanji's
+ * reading, [word] the teaching word, [reading] that word's accepted reading, and [mnemonic] the
+ * word's reading mnemonic (with WaniKani's highlight markers, like other subject mnemonics).
+ */
+data class WaniKaniKunyomiMnemonic(
+    val kunyomi: String,
+    val word: String,
+    val reading: String,
+    val mnemonic: String
 )
 
 /** What a tap answered. */
