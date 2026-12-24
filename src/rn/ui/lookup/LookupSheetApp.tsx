@@ -474,6 +474,9 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
                   word={reference.word}
                   onBack={closeReference}
                   onOpenRadical={(id) => setReferences((s) => [...s, {kind: "radical", id}])}
+                  onOpenKanji={(character) =>
+                    setReferences((s) => [...s, {kind: "kanji", character}])
+                  }
                   showSettings={false}
                   overlay
                 />

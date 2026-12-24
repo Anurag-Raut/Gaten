@@ -1048,6 +1048,13 @@ function AnkiSession({
                         compact={false}
                         embedded
                         onRadical={onRadical}
+                        onKanji={(character) => {
+                          onKanji(character);
+                          scrollRef.current?.scrollTo({
+                            y: Math.max(0, stripY.current - spacing.s),
+                            animated: true,
+                          });
+                        }}
                         onSettings={onOpenSettings}
                         reloadKey={referenceReload}
                       />

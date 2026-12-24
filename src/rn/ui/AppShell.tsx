@@ -306,6 +306,9 @@ function HomeVocabularyRoute({
       word={route.params.word}
       onBack={() => navigation.goBack()}
       onOpenRadical={(id) => whenFocused(navigation, () => openRadical(navigation, id))}
+      onOpenKanji={(character) =>
+        whenFocused(navigation, () => navigation.push("Kanji", {character}))
+      }
       onOpenSettingsPage={(page) => openSettingsPage(navigation, page)}
     />
   );

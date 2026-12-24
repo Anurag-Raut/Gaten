@@ -85,6 +85,8 @@ export interface WaniKaniPanelProps {
   flat?: boolean;
   /** A component chip was tapped; the caller owns the Tick and the open-or-toggle decision. */
   onRadical?: (id: number) => void;
+  /** A vocabulary page's kanji pill was tapped: open that kanji, if the host has somewhere to go. */
+  onKanji?: (character: string) => void;
   /** The NeedsToken/AuthRejected notices' button: the shell opens the WaniKani settings page. */
   onSettings?: () => void;
   /**
@@ -150,6 +152,7 @@ export function WaniKaniPanel({
   embedded = false,
   flat = false,
   onRadical,
+  onKanji,
   onSettings,
   reloadKey = 0,
 }: WaniKaniPanelProps) {
@@ -252,6 +255,7 @@ export function WaniKaniPanel({
           stale={lookup.stale}
           cacheFailure={lookup.cacheFailure}
           onRadical={onRadical}
+          onKanji={onKanji}
           onRefresh={() => setRetry({key: targetKey, count: retryCount + 1})}
           embedded={embedded}
         />
@@ -405,6 +409,7 @@ function AvailableContent({
   stale,
   cacheFailure,
   onRadical,
+  onKanji,
   onRefresh,
   embedded,
   flat,
@@ -415,6 +420,7 @@ function AvailableContent({
   stale: boolean;
   cacheFailure: WaniKaniFailure | undefined;
   onRadical?: (id: number) => void;
+  onKanji?: (character: string) => void;
   /** Asks WaniKani again; the foot actions are where the heading row's icons are not drawn. */
   onRefresh: () => void;
   /** The Anki answer's inline page: no heading row, so its page actions sit at the foot. */
@@ -537,7 +543,12 @@ function AvailableContent({
         </ReferenceSection>
       )}
       {vocabulary != null && (
-        <WaniKaniComposition type={vocabulary.type} components={vocabulary.components} />
+        <WaniKaniComposition
+          type={vocabulary.type}
+          components={vocabulary.components}
+          flat={flat}
+          onKanji={onKanji}
+        />
       )}
       {vocabulary != null && vocabulary.contextSentences.length > 0 && (
         <ReferenceSection title="Example sentences">
