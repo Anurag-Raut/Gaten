@@ -9,6 +9,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {AppState} from "react-native";
 import * as Anki from "../../native/GatenAnki";
 import * as GatenDict from "../../native/GatenDict";
+import * as GatenWaniKani from "../../native/GatenWaniKani";
 import type {AnkiDeckResult} from "../../native/GatenAnki";
 import type {FrequentLookup} from "../../native/GatenDict";
 import type {WaniKaniFailure} from "../../native/GatenWaniKani";
@@ -247,8 +248,8 @@ function ankiCard(decks: AnkiDecksState, completedToday: number | null): HomeAnk
  * [focused] is Home's own visibility, as the screen's `useIsFocused` reports it. The words looked
  * up often follow it: a word opened from Home's search or from the lookup overlay is recorded while Home sits
  * behind that page, so the list is read again as soon as Home is back in front. The study services
- * are only read on a mount or a foreground return, which is what keeps a tab switch from asking
- * AnkiDroid anything.
+ * are only read on a mount, a foreground return, or when the shared deck state's today count changes
+ * to a real value, which is what keeps a plain tab switch from asking AnkiDroid anything.
  */
 export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const waniKaniStats = useWaniKaniStats();
@@ -366,6 +367,14 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   useEffect(() => {
     loadServices();
   }, [loadServices]);
+
+  // The deck list is read again after an in-app review session saves, and its today count is the same
+  // collection-wide count Home's week starts from. A new non-null value means Home's seven days may be
+  // stale or may have failed to load the first time, so they are read again.
+  useEffect(() => {
+    if (decks.studiedToday == null) return;
+    loadStudyDays();
+  }, [decks.studiedToday, loadStudyDays]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (status) => {
@@ -593,7 +602,31 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     if (!focused) setFrequentNotice(null);
   }, [focused]);
 
-  const waniKaniConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
+  const waniKaniStatsConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
+  const waniKaniStatsPending = waniKaniStats.status === "loading" || waniKaniStats.status === "failed";
+  const [waniKaniPendingConfigured, setWaniKaniPendingConfigured] = useState(false);
+  // The WaniKani ledger is a local file, so it can still be drawn while the network stats read is
+  // loading or failed. No token produces an empty ledger from native, so ask whether a token exists.
+  useEffect(() => {
+    if (!waniKaniStatsPending) {
+      setWaniKaniPendingConfigured(false);
+      return;
+    }
+    let cancelled = false;
+    GatenWaniKani.isConfigured().then(
+      (configured) => {
+        if (!cancelled) setWaniKaniPendingConfigured(configured);
+      },
+      () => {
+        if (!cancelled) setWaniKaniPendingConfigured(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [waniKaniStats.status, waniKaniStatsPending]);
+  const waniKaniConnected =
+    waniKaniStatsConnected || (waniKaniStatsPending && waniKaniPendingConfigured);
   const ledger = useWaniKaniLedger(waniKaniConnected, focused);
   const anki = ankiCard(decks, daily?.[0] ?? null);
   const ankiUnavailable =
