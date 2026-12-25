@@ -33,6 +33,23 @@ internal fun decodeSubjectResource(text: String): DecodedSubject? {
     return decodeSubject(resource)
 }
 
+internal data class KanjiRawDetails(
+    val primaryReadingType: String?,
+    val amalgamationIds: List<Int>
+)
+
+/**
+ * The raw details of a cached kanji resource that the public subject does not carry: the type of its
+ * primary reading and every amalgamation subject id, without the lesson decoder's cap.
+ */
+internal fun decodeKanjiRawDetails(text: String): KanjiRawDetails? {
+    val data = jsonObject(text)?.optJSONObject("data") ?: return null
+    return KanjiRawDetails(
+        primaryReadingType = decodePrimaryReadingType(data.optJSONArray("readings")),
+        amalgamationIds = decodeIds(data.optJSONArray("amalgamation_subject_ids"))
+    )
+}
+
 /** What one `GET /subjects/<id>` body turned out to be. */
 internal sealed interface SubjectBody {
 
@@ -546,7 +563,8 @@ private fun decodeSubject(resource: JSONObject): DecodedSubject? {
                 primaryMeaning = primaryMeaning,
                 meaningMnemonic = meaningMnemonic,
                 readingMnemonic = markedWaniKaniText(data.optionalText("reading_mnemonic") ?: ""),
-                documentUrl = documentUrl
+                documentUrl = documentUrl,
+                readingType = decodePrimaryReadingType(data.optJSONArray("readings"))
             )
         }
 

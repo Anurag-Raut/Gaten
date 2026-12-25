@@ -36,21 +36,19 @@ import {Button, Icon, IconButton} from "../components";
 import {
   FIRST_SECTION_GAP,
   ReferenceBody,
-  ReferenceReading,
   ReferenceSection,
   ReferenceTile,
   ReferenceTileGroup,
-  ReferenceValue,
 } from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
-import {PronunciationButton} from "../review/PronunciationButton";
 import {WaniKaniComposition} from "../review/WaniKaniAnswerDetails";
 import {useTheme} from "../theme";
 import {ProgressPips} from "./LookupProgressMark";
 import {filledPips, lookupRequests, requestKey, statusLine} from "./lookupProgressModel";
 import {useLookupProgress} from "./useLookupProgress";
+import {WaniKaniReading} from "./WaniKaniReading";
 import {
   CONTENT_COLUMN,
   contentInsetFor,
@@ -85,6 +83,8 @@ export interface WaniKaniPanelProps {
   flat?: boolean;
   /** A component chip was tapped; the caller owns the Tick and the open-or-toggle decision. */
   onRadical?: (id: number) => void;
+  /** A vocabulary page's kanji pill was tapped: open that kanji, if the host has somewhere to go. */
+  onKanji?: (character: string) => void;
   /** The NeedsToken/AuthRejected notices' button: the shell opens the WaniKani settings page. */
   onSettings?: () => void;
   /**
@@ -150,6 +150,7 @@ export function WaniKaniPanel({
   embedded = false,
   flat = false,
   onRadical,
+  onKanji,
   onSettings,
   reloadKey = 0,
 }: WaniKaniPanelProps) {
@@ -252,6 +253,7 @@ export function WaniKaniPanel({
           stale={lookup.stale}
           cacheFailure={lookup.cacheFailure}
           onRadical={onRadical}
+          onKanji={onKanji}
           onRefresh={() => setRetry({key: targetKey, count: retryCount + 1})}
           embedded={embedded}
         />
@@ -405,6 +407,7 @@ function AvailableContent({
   stale,
   cacheFailure,
   onRadical,
+  onKanji,
   onRefresh,
   embedded,
   flat,
@@ -415,6 +418,7 @@ function AvailableContent({
   stale: boolean;
   cacheFailure: WaniKaniFailure | undefined;
   onRadical?: (id: number) => void;
+  onKanji?: (character: string) => void;
   /** Asks WaniKani again; the foot actions are where the heading row's icons are not drawn. */
   onRefresh: () => void;
   /** The Anki answer's inline page: no heading row, so its page actions sit at the foot. */
@@ -454,68 +458,35 @@ function AvailableContent({
         </ReferenceSection>
       )}
       {kanji != null && (kanji.onyomi.length > 0 || kanji.kunyomi.length > 0) && (
-        <ReferenceSection title="Reading">
-          {kanji.onyomi.length > 0 && (
-            <View>
-              {kanji.kunyomi.length > 0 && (
-                <Text
-                  style={[
-                    typeScale.labelSmall,
-                    styles.readingCaption,
-                    {color: colors.onSurfaceVariant},
-                  ]}
-                >
-                  On’yomi
-                </Text>
-              )}
-              <ReferenceValue>{kanji.onyomi.join("・")}</ReferenceValue>
-            </View>
-          )}
-          {kanji.kunyomi.length > 0 && (
-            <View style={kanji.onyomi.length > 0 ? styles.readingGroup : undefined}>
-              {kanji.onyomi.length > 0 && (
-                <Text
-                  style={[
-                    typeScale.labelSmall,
-                    styles.readingCaption,
-                    {color: colors.onSurfaceVariant},
-                  ]}
-                >
-                  Kun’yomi
-                </Text>
-              )}
-              <ReferenceValue>{kanji.kunyomi.join("・")}</ReferenceValue>
-            </View>
-          )}
-          {kanji.readingMnemonic.trim() !== "" && (
-            <ReferenceBody selectable>{kanji.readingMnemonic}</ReferenceBody>
-          )}
-        </ReferenceSection>
+        <WaniKaniReading
+          subjectId={kanji.id}
+          characters={kanji.character}
+          groups={[
+            {type: "onyomi" as const, readings: kanji.onyomi},
+            {type: "kunyomi" as const, readings: kanji.kunyomi},
+          ].filter((group) => group.readings.length > 0)}
+          readings={[...kanji.onyomi, ...kanji.kunyomi]}
+          readingType={kanji.readingType}
+          mnemonic={kanji.readingMnemonic}
+          flat={flat}
+        />
       )}
       {vocabulary != null &&
         (vocabulary.readings.length > 0 ||
           vocabulary.readingMnemonic.trim() !== "" ||
           vocabulary.audios.length > 0) && (
-          <ReferenceSection title="Reading">
-            {(vocabulary.readings.length > 0 || vocabulary.audios.length > 0) && (
-              <ReferenceReading
-                readings={
-                  vocabulary.readings.length > 0
-                    ? vocabulary.readings
-                    : [vocabulary.characters]
-                }
-              >
-                <PronunciationButton
-                  subjectId={vocabulary.id}
-                  reading={vocabulary.readings[0] ?? vocabulary.characters}
-                  audios={vocabulary.audios}
-                />
-              </ReferenceReading>
-            )}
-            {vocabulary.readingMnemonic.trim() !== "" && (
-              <ReferenceBody selectable>{vocabulary.readingMnemonic}</ReferenceBody>
-            )}
-          </ReferenceSection>
+          <WaniKaniReading
+            subjectId={vocabulary.id}
+            characters={vocabulary.characters}
+            readings={
+              vocabulary.readings.length > 0 || vocabulary.audios.length === 0
+                ? vocabulary.readings
+                : [vocabulary.characters]
+            }
+            mnemonic={vocabulary.readingMnemonic}
+            audios={vocabulary.audios}
+            flat={flat}
+          />
         )}
       {kanji != null && kanji.components.length > 0 && onRadical != null && (
         <ReferenceSection title="Radical composition">
@@ -537,7 +508,12 @@ function AvailableContent({
         </ReferenceSection>
       )}
       {vocabulary != null && (
-        <WaniKaniComposition type={vocabulary.type} components={vocabulary.components} />
+        <WaniKaniComposition
+          type={vocabulary.type}
+          components={vocabulary.components}
+          flat={flat}
+          onKanji={onKanji}
+        />
       )}
       {vocabulary != null && vocabulary.contextSentences.length > 0 && (
         <ReferenceSection title="Example sentences">
@@ -729,9 +705,6 @@ const styles = StyleSheet.create({
   radicalMark: {alignItems: "flex-start"},
   // The radical page's actions, at the foot and out of the reading path.
   pageActions: {flexDirection: "row", flexWrap: "wrap", gap: spacing.m, paddingTop: spacing.m},
-  // A reading keeps its two kinds apart when both exist: a small caption, its value, then the next.
-  readingCaption: {marginBottom: spacing.xs},
-  readingGroup: {marginTop: spacing.m},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {
     paddingVertical: spacing.s,

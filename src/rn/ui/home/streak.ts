@@ -56,7 +56,7 @@ export interface HomeStreakInput {
   daily: Array<number | null> | null;
   /** Error message if reading AnkiDroid's study days failed. */
   dailyError: string | null;
-  /** True when WaniKani is connected (ready or refreshing). */
+  /** True when WaniKani is connected, or the stats read is pending and a token is configured. */
   waniKaniConnected: boolean;
   /** True while WaniKani's connection status is still being checked. */
   waniKaniLoading: boolean;

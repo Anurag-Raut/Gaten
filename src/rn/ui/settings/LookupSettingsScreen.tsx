@@ -52,7 +52,7 @@ const HELP_PARAGRAPHS = [
   "Circle text or tap a Japanese line. A missed tap keeps lookup open.",
   "Drag the floating button to move it, or drop it on the X at the bottom of the screen to remove it. Switch Floating button back on here to bring it back. The button appears while lookup mode is on.",
   "The Quick Settings tile can be switched off here and removed in Android's Quick Settings editor.",
-  "Map a key to the broadcast action shown in Key Mapper.",
+  "Map any button to the lookup broadcast intent. Use Key Mapper or another app that sends a broadcast intent. The Hardware button row shows the values.",
   "Gaten pauses what's playing while you look a word up, then resumes it. Notification access lets it see whether a video is playing or paused, so a paused video stays paused. Gaten doesn't read your notifications. Without access, a video you just paused may start playing when the lookup closes. Media stays paused after an interruption.",
   "Japanese recognition and dictionary lookup run on this device. Standard recognition is included with Gaten, so lookups work offline out of the box. Google ML Kit locates text for selection; its readings are not used as lookup answers. A selection the Enhanced engine cannot read falls back to Standard.",
   "WaniKani is an optional online reference. Its content is not included in Anki exports.",
@@ -289,7 +289,7 @@ export function LookupSettingsScreen({onClose}: {onClose: () => void}) {
           />
         </SettingsTile>
         <SettingsTile>
-          <KeyMapperRow />
+          <HardwareButtonRow />
         </SettingsTile>
         <SettingsTile>
           <SettingsRow
@@ -327,18 +327,17 @@ function tileSummary(added: boolean, enabled: boolean, addTileAvailable: boolean
 }
 
 /**
- * Optional hardware-key instructions: the row itself expands — its value says what a tap does — into
- * the broadcast action, package and receiver class, each in monospace with a copy button, plus
- * the target mode Key Mapper expects.
+ * Optional button-mapping instructions: the row expands into the broadcast intent action, package
+ * and receiver class, each in monospace with a copy button, and tells the reader how to send it.
  */
-function KeyMapperRow() {
+function HardwareButtonRow() {
   const {colors} = useTheme();
   const [expanded, setExpanded] = useState(false);
   return (
     <View>
       <SettingsRow
         icon="key"
-        title="Key Mapper"
+        title="Hardware button"
         value={expanded ? "Hide" : "Set up"}
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
@@ -400,8 +399,9 @@ function KeyMapperRow() {
             />
           </View>
           <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant, marginTop: spacing.s}]}>
-            In Key Mapper use Send intent with Broadcast receiver as the target. Fill in Action,
-            Package and Class using the values above.
+            Use Key Mapper or another app that sends a broadcast intent. In Key Mapper, select Send
+            intent and Broadcast receiver as the target. Fill in Action, Package and Class with
+            the values above.
           </Text>
         </View>
       </Collapsible>

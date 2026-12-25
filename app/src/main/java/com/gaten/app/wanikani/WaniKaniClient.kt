@@ -325,7 +325,7 @@ internal class WaniKaniClient(
             is LessonItems.Items -> {
                 // The batch is the account's own size - best-effort, from the same GET /user the
                 // entitlement comes from - still capped by what is left of the daily goal, and
-                // arranged so it is not all vocabulary when a radical or kanji is waiting.
+                // interleaved across radicals, kanji, and vocabulary when multiple types are waiting.
                 val size = lessonBatchSize(accountLessonBatch(token), dailyBudget)
                 val arranged = arrangeLessonBatch(read.items, size)
                 WaniKaniLessonQueue.Available(
@@ -826,6 +826,45 @@ internal class WaniKaniClient(
     }
 
     /**
+     * The kun'yomi mnemonics of the vocabulary words that teach [character]: one entry per teaching
+     * word and kun'yomi reading, from the local cache first. A separate call so a page's own lookup is
+     * never slowed by loading the words it appears in; an unknown id, no token or a failed fetch
+     * simply leaves entries out.
+     */
+    suspend fun kunyomiMnemonics(character: String): List<WaniKaniKunyomiMnemonic> = serialized {
+        val token = credentials.read() ?: return@serialized emptyList()
+        if (!isSingleIdeograph(character)) return@serialized emptyList()
+        val maxLevel = entitlementLevel()
+        val kanji = (lookupKanji(character, token, maxLevel, refresh = false) as? WaniKaniLookup.Available)
+            ?.subject as? WaniKaniSubject.Kanji ?: return@serialized emptyList()
+        val raw = store.subject(kanji.id) ?: return@serialized emptyList()
+        val details = decodeKanjiRawDetails(raw) ?: return@serialized emptyList()
+        val ids = details.amalgamationIds.distinct()
+        if (ids.isEmpty()) return@serialized emptyList()
+        val subjects = LinkedHashMap<Int, DecodedSubject>()
+        for (id in ids) {
+            store.subject(id)?.let { decodeSubjectResource(it) }?.let { subjects[id] = it }
+        }
+        val missing = ids.filter { it !in subjects }
+        if (missing.isNotEmpty()) {
+            when (val read = api.getSubjectsInChunks(missing, token, ::decodeSubjectCollection)) {
+                is ChunkedRead.Complete -> for (decoded in read.items) {
+                    store.saveSubject(decoded.id, decoded.json)
+                    subjects[decoded.id] = decoded
+                }
+                else -> Unit
+            }
+        }
+        selectKunyomiMnemonics(
+            kanji = kanji.character,
+            kunyomi = kanji.kunyomi,
+            primaryReadingType = details.primaryReadingType,
+            subjects = subjects.values.map { it.subject },
+            maxLevel = maxLevel
+        )
+    }
+
+    /**
      * The kanji of [character], by slug: `types=kanji` plus `slugs=<character>` returns at most the
      * one subject WaniKani knows that character as.
      */
@@ -1257,6 +1296,48 @@ internal class WaniKaniClient(
 internal fun isSingleIdeograph(text: String): Boolean {
     if (text.isEmpty() || text.codePointCount(0, text.length) != 1) return false
     return Character.isIdeographic(text.codePointAt(0))
+}
+
+/**
+ * Picks at most one vocabulary word per kun'yomi reading of [kanji], from [subjects]: a `vocabulary`
+ * word within [maxLevel] with a reading mnemonic, whose characters are the kanji plus zero or more
+ * hiragana, and whose reading is the kun'yomi plus that okurigana. Lowest level then lowest id wins;
+ * when the kanji's primary reading type is `kunyomi`, the first kun'yomi is skipped because the
+ * kanji's own mnemonic already teaches it. Pure, so the rule can be tested without a device.
+ */
+internal fun selectKunyomiMnemonics(
+    kanji: String,
+    kunyomi: List<String>,
+    primaryReadingType: String?,
+    subjects: Collection<WaniKaniSubject>,
+    maxLevel: Int
+): List<WaniKaniKunyomiMnemonic> {
+    val readings = kunyomi
+        .map { it.trim().trim('-', '.') }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    val wanted = if (primaryReadingType == "kunyomi") readings.drop(1) else readings
+    val words = subjects.filterIsInstance<WaniKaniSubject.Vocabulary>()
+    return wanted.mapNotNull { reading ->
+        val best = words.asSequence()
+            .filter { word ->
+                word.type == "vocabulary" &&
+                    word.level <= maxLevel &&
+                    word.readingMnemonic.isNotBlank() &&
+                    word.characters.startsWith(kanji) &&
+                    word.characters.substring(kanji.length).all { it in '\u3040'..'\u309F' } &&
+                    word.readings.any { it == reading + word.characters.substring(kanji.length) }
+            }
+            .sortedWith(compareBy({ it.level }, { it.id }))
+            .firstOrNull()
+            ?: return@mapNotNull null
+        WaniKaniKunyomiMnemonic(
+            kunyomi = reading,
+            word = best.characters,
+            reading = reading + best.characters.substring(kanji.length),
+            mnemonic = best.readingMnemonic
+        )
+    }
 }
 
 /** The character a subject is drawn as, when it has one: only an image-only radical has none. */

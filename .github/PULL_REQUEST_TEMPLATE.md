@@ -1,36 +1,31 @@
 ## Changes
 
-<!-- Explain the problem and list the changes made. For a bug fix, briefly
-     describe the cause and how the fix changes the behavior. Link the issue
-     if one exists. Mention breaking changes if any. -->
+<!-- Explain the problem and list the changes. For a bug fix, state the root cause and the new behavior. Link any related issue. Note any breaking changes. -->
 
 -
 
 ## Visual evidence
 
-UI changes require screenshots embedded below. Include a real-app recording for changes to interactions, navigation, or motion.
+UI changes require embedded screenshots below. For interaction, navigation, or motion changes, include a recording from the real app.
 
-<!-- No UI changes? Write "No UI changes" and delete the rest. -->
+<!-- If there are no UI changes, write "No UI changes." and delete the bullets below. -->
 
-- **UI changed:** <!-- Yes, or "No UI changes". -->
-- **Screenshots:** <!-- Paste the rendered screenshots inline in this body, not a link — the changed screen, before/after where a before exists. -->
-- **Interaction, navigation or motion:** <!-- Direct link to a short recording of the affected steps and their result, captured from the real app — never a preview or mockup. -->
-- **Source:** <!-- Head SHA, device/emulator, build command and APK hash; what the capture did not exercise. -->
-- **Assets:** <!-- Upload evidence as PR attachments; keep local copies outside the repository. Include device, build SHA, and limitations here. Do not commit evidence or capture notes. -->
-- **Blocked capture:** <!-- No device, no test account, flaky emulator: state what is missing and why, and keep this pull request a draft / not ready for review. -->
+- **UI changed:** <!-- Yes, or "No UI changes." -->
+- **Screenshots:** <!-- Embed rendered screenshots inline in this body. Show before and after when a before state exists. -->
+- **Interaction, navigation, or motion:** <!-- Link a short recording of the affected steps from the real app. Do not use a preview or mockup. -->
+- **Source:** <!-- Head SHA, device or emulator, build command, APK hash, and untested paths. -->
+- **Assets:** <!-- Upload evidence as pull request attachments. Keep local copies outside the repository. Do not commit evidence or capture notes. -->
+- **Blocked capture:** <!-- If a device, test account, or emulator is unavailable, state why and keep the pull request in draft. -->
 
 ## Verification
 
-<!-- Authors and agents: verify on the current head before asking for review.
-     Compile, type and unit checks complement the visual evidence above; they
-     never stand in for it. -->
+<!-- Verify on the current head before requesting review. Compile, type, and unit checks supplement visual evidence and do not replace it. -->
 
-- **Steps and result:** <!-- What you did and what happened -->
-- **Checks:** <!-- Build/tests actually run and their results; note anything not run -->
+- **Steps and result:** <!-- State what you ran and what happened. -->
+- **Checks:** <!-- List builds and tests run, their results, and anything skipped. -->
 
 ## Problems
 
-<!-- List known issues, verification blockers, or remaining limitations.
-     Write "None" if there are none. -->
+<!-- List known issues, blockers, or remaining limits. Write "None" if there are none. -->
 
 -

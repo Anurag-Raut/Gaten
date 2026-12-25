@@ -56,6 +56,8 @@ export interface SearchVocabularyScreenProps {
   word: string;
   onBack: () => void;
   onOpenRadical: (id: number) => void;
+  /** A kanji pill in the word's composition; pushed above the vocabulary page. */
+  onOpenKanji: (character: string) => void;
   onOpenSettingsPage?: (page: "wanikani") => void;
   /** @see SearchKanjiScreenProps.showSettings */
   showSettings?: boolean;
@@ -67,6 +69,7 @@ function ReferencePage({
   target,
   onBack,
   onOpenRadical,
+  onOpenKanji,
   onOpenSettingsPage,
   showSettings = true,
   overlay = false,
@@ -74,6 +77,7 @@ function ReferencePage({
   target: WaniKaniTarget;
   onBack: () => void;
   onOpenRadical: (id: number) => void;
+  onOpenKanji?: (character: string) => void;
   onOpenSettingsPage?: (page: "wanikani") => void;
   showSettings?: boolean;
   overlay?: boolean;
@@ -125,6 +129,7 @@ function ReferencePage({
           onBack={onBack}
           scrollable
           onRadical={onOpenRadical}
+          onKanji={onOpenKanji}
           onSettings={onSettings}
           flat={overlay}
         />
@@ -177,6 +182,7 @@ export function SearchVocabularyScreen({
   word,
   onBack,
   onOpenRadical,
+  onOpenKanji,
   onOpenSettingsPage,
   showSettings,
   overlay,
@@ -186,6 +192,7 @@ export function SearchVocabularyScreen({
       target={{kind: "vocabulary", word}}
       onBack={onBack}
       onOpenRadical={onOpenRadical}
+      onOpenKanji={onOpenKanji}
       onOpenSettingsPage={onOpenSettingsPage}
       showSettings={showSettings}
       overlay={overlay}

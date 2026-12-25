@@ -31,6 +31,14 @@ export interface WaniKaniComponent {
   name: string | null;
 }
 
+/** One kun'yomi mnemonic from the vocabulary word that teaches that reading. */
+export interface WaniKaniKunyomiMnemonic {
+  kunyomi: string;
+  word: string;
+  reading: string;
+  mnemonic: string;
+}
+
 export interface KanjiSubject {
   kind: "kanji";
   id: number;
@@ -38,6 +46,8 @@ export interface KanjiSubject {
   level: number;
   onyomi: string[];
   kunyomi: string[];
+  /** The primary accepted reading's type (`onyomi`, `kunyomi`, `nanori`), or absent. */
+  readingType?: string | null;
   /** The radicals the kanji is built from, in WaniKani's order. */
   components: WaniKaniComponent[];
   meanings: string[];
@@ -404,8 +414,8 @@ export type WaniKaniLessonQueueResult =
       items: WaniKaniLessonItem[];
       /**
        * How many of `items`, from the front, make up this batch: the account's own lesson batch size
-       * capped by the day's budget. The items are already arranged so those hold a radical or kanji
-       * when the queue has one.
+       * capped by the day's budget. The items are already arranged so those mix radicals, kanji, and
+       * vocabulary when more than one type is waiting.
        */
       batchSize?: number;
     }
@@ -574,6 +584,7 @@ interface GatenWaniKaniNative {
   lookupKanji(character: string, refresh: boolean): Promise<WaniKaniLookupResult>;
   lookupRadical(id: number, refresh: boolean): Promise<WaniKaniLookupResult>;
   lookupVocabulary(word: string, refresh: boolean): Promise<WaniKaniLookupResult>;
+  kunyomiMnemonics(character: string): Promise<WaniKaniKunyomiMnemonic[]>;
   stats(): Promise<WaniKaniStatsResult>;
   refreshStats(): Promise<WaniKaniStatsResult>;
   reviewQueue(): Promise<WaniKaniReviewQueueResult>;
@@ -693,6 +704,11 @@ export function lookupVocabulary(
   refresh = false
 ): Promise<WaniKaniLookupResult> {
   return GatenWaniKani.lookupVocabulary(word, refresh);
+}
+
+/** The kun'yomi mnemonics from the vocabulary words that teach the kanji [character]. */
+export function kunyomiMnemonics(character: string): Promise<WaniKaniKunyomiMnemonic[]> {
+  return GatenWaniKani.kunyomiMnemonics(character);
 }
 
 /**

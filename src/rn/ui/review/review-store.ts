@@ -1421,21 +1421,26 @@ class ReviewStore {
       noteSupportMoment();
     }
     const request = ++this.hubRequest;
-    void this.syncOutbox(false);
-    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true, failed: false, failure: null,
       ...(options.sessionFinished ? {sessionFinished: true} : {})})});
+    void this.readLessonOverview(request);
     const learning = WaniKani.getLearningPreferences().then(
       (preferences) => ({preferences, failed: false}),
       () => ({preferences: null, failed: true}),
     );
+    // The answers this session just queued are sent before the counts are read, so the read reflects
+    // them rather than the queue from before the session. The drain's invalidate must not drop the
+    // read that follows it, and the hub stays on its refreshing state until that read settles.
+    const drained = await this.syncOutbox(false, false);
+    if (request !== this.hubRequest || this.state.step.kind !== "wkHome") return;
+    const force = options.force === true || drained > 0;
     // A read a reset superseded answers nothing at all: the store it wrote to no longer exists, so
     // the hub would sit on its skeletons forever. Read again rather than take that for an answer.
     // The retry is bounded, so a store that is forgotten in a loop cannot keep this page spinning,
     // and it joins any read already in flight instead of starting a second run of requests.
     let stats = getWaniKaniStats();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await loadWaniKaniStats(options.force === true);
+      await loadWaniKaniStats(force);
       if (request !== this.hubRequest || this.state.step.kind !== "wkHome") return;
       // The snapshot is read back from the store, never taken from the promise's own answer: a read
       // this call joined — Home's card's, or another surface's — writes that same singleton, and
@@ -1451,17 +1456,22 @@ class ReviewStore {
    * and the local daily budget are both read again — the same pair the hub opens with. Nothing is
    * bumped here: a background read must not supersede a queue the reader is already starting, and
    * its answer is dropped the moment an account reset or a newer hub entry takes over.
+   * [force] re-reads the summary past its cache, for the post-drain refresh this makes itself.
    */
-  private async refreshWaniKaniHub(): Promise<void> {
+  private async refreshWaniKaniHub(force = false): Promise<void> {
     const request = this.hubRequest;
-    void this.syncOutbox(false);
-    void this.readLessonOverview(request);
     this.set({step: this.hubStep({refreshing: true})});
+    void this.readLessonOverview(request);
     const learning = WaniKani.getLearningPreferences().then(
       (preferences) => ({preferences, failed: false}),
       () => ({preferences: null, failed: true}),
     );
-    await loadWaniKaniStats(false);
+    // Send waiting answers first; a sent answer invalidates the cached numbers, so the read below
+    // must come after the drain and must bypass the cache when anything went out.
+    const drained = await this.syncOutbox(false, false);
+    if (request !== this.hubRequest || this.state.step.kind !== "wkHome") return;
+    await loadWaniKaniStats(force || drained > 0);
+    if (request !== this.hubRequest || this.state.step.kind !== "wkHome") return;
     this.settleWaniKaniHub(request, await learning);
   }
 
@@ -1773,7 +1783,7 @@ class ReviewStore {
 
   /**
    * Reads the lesson queue and enters a batch of it. The batch is the account's own lesson batch size
-   * (the native side reads it from WaniKani and arranges the queue so it is not all vocabulary),
+   * (the native side reads it from WaniKani and mixes radicals, kanji, and vocabulary when available),
    * still capped by [budget], what is left of the day's goal; the rest stay queued for the next one.
    */
   private async enterWaniKaniLessons(budget = LESSON_BATCH_SIZE): Promise<void> {
@@ -2101,21 +2111,29 @@ class ReviewStore {
 
   /**
    * Sends the answers waiting on the device and republishes what is left. Never throws: a failed send
-   * leaves the rows, and the hub says how many are waiting. `force` is "Send again".
+   * leaves the rows, and the hub says how many are waiting. `force` is "Send again". Answers back how
+   * many were sent, and unless [autoRefresh] is off, a send that changed the counts while the hub is
+   * open refreshes both rows and the daily budget together.
    */
-  private async syncOutbox(force: boolean): Promise<void> {
+  private async syncOutbox(force: boolean, autoRefresh = true): Promise<number> {
+    let sent = 0;
     try {
       const drained = await WaniKani.drainReviewOutbox(force);
-      if (drained.sent > 0) invalidateWaniKaniStats();
+      sent = drained.sent;
+      if (sent > 0) invalidateWaniKaniStats();
+    } catch {
+      // A failed drain leaves the answers waiting; the outbox read below still reports them.
+    }
+    try {
       this.outbox = await WaniKani.reviewOutbox();
     } catch {
-      try {
-        this.outbox = await WaniKani.reviewOutbox();
-      } catch {
-        return;
-      }
+      // Keep the last known outbox; a sent answer still needs its fresh counts read.
     }
     if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
+    if (sent > 0 && autoRefresh && this.state.step.kind === "wkHome") {
+      void this.refreshWaniKaniHub(true);
+    }
+    return sent;
   }
 
   /** The hub's "Send now": tries the waiting answers again, backoff ignored. */

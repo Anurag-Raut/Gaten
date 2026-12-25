@@ -79,33 +79,58 @@ class WaniKaniWave2Test {
         assertEquals(5, (c.lessonsQueue() as WaniKaniLessonQueue.Available).batchSize)
     }
 
-    // --- radical / kanji guarantee ------------------------------------------------------------
+    // --- interleaved batch mixing -------------------------------------------------------------
 
     @Test
-    fun `a batch of only vocabulary gets the first radical or kanji from further down`() {
+    fun `a batch mixes radicals, kanji, and vocabulary instead of serving all radicals`() {
+        val queue = listOf(
+            item(1, "radical"), item(2, "radical"), item(3, "radical"),
+            item(4, "radical"), item(5, "radical"),
+            item(6, "kanji"), item(7, "kanji"),
+            item(8, "vocabulary"), item(9, "kana_vocabulary")
+        )
+        val arranged = arrangeLessonBatch(queue, 5)
+        // Round-robin across radical -> kanji -> vocabulary, keeping within-type order, then rest.
+        assertEquals(listOf(1, 6, 8, 2, 7, 3, 4, 5, 9), arranged.map { it.subjectId })
+    }
+
+    @Test
+    fun `a batch of radicals and vocabulary mixes both when no kanji are waiting`() {
+        val queue = listOf(
+            item(1, "radical"), item(2, "radical"), item(3, "radical"),
+            item(4, "radical"), item(5, "radical"),
+            item(6, "vocabulary"), item(7, "vocabulary"), item(8, "vocabulary")
+        )
+        val arranged = arrangeLessonBatch(queue, 5)
+        assertEquals(listOf(1, 6, 2, 7, 3, 4, 5, 8), arranged.map { it.subjectId })
+    }
+
+    @Test
+    fun `a batch of only vocabulary pulls in waiting radicals and kanji`() {
         val queue = listOf(
             item(1, "vocabulary"), item(2, "vocabulary"), item(3, "kana_vocabulary"),
             item(4, "vocabulary"), item(5, "kanji"), item(6, "radical"), item(7, "vocabulary")
         )
         val arranged = arrangeLessonBatch(queue, 4)
-        // The kanji comes to the front; everything else keeps WaniKani's order.
-        assertEquals(listOf(5, 1, 2, 3, 4, 6, 7), arranged.map { it.subjectId })
-        assertTrue(arranged.take(4).any { it.type == "kanji" || it.type == "radical" })
+        assertEquals(listOf(6, 5, 1, 2, 3, 4, 7), arranged.map { it.subjectId })
+        assertTrue(arranged.take(4).any { it.type == "radical" })
+        assertTrue(arranged.take(4).any { it.type == "kanji" })
+        assertTrue(arranged.take(4).any { it.type == "vocabulary" })
     }
 
     @Test
-    fun `the order is untouched when the batch has a radical or kanji, or the queue has none`() {
-        val withKanji = listOf(item(1, "vocabulary"), item(2, "kanji"), item(3, "vocabulary"), item(4, "radical"))
-        assertEquals(withKanji, arrangeLessonBatch(withKanji, 2))
-        val onlyVocab = listOf(item(1, "vocabulary"), item(2, "vocabulary"), item(3, "vocabulary"))
+    fun `the order is untouched when only one subject type is waiting or size is zero`() {
+        val onlyRadicals = listOf(item(1, "radical"), item(2, "radical"), item(3, "radical"))
+        assertEquals(onlyRadicals, arrangeLessonBatch(onlyRadicals, 2))
+        val onlyVocab = listOf(item(1, "vocabulary"), item(2, "kana_vocabulary"), item(3, "vocabulary"))
         assertEquals(onlyVocab, arrangeLessonBatch(onlyVocab, 2))
-        // A batch that is the whole queue has nothing to bring forward.
         assertEquals(onlyVocab, arrangeLessonBatch(onlyVocab, 5))
-        assertEquals(withKanji, arrangeLessonBatch(withKanji, 0))
+        val mixed = listOf(item(1, "radical"), item(2, "kanji"), item(3, "vocabulary"))
+        assertEquals(mixed, arrangeLessonBatch(mixed, 0))
     }
 
     @Test
-    fun `the queue the client returns carries the guarantee`() = runBlocking {
+    fun `the queue the client returns mixes available types in the batch`() = runBlocking {
         val api = lessonApi(
             user = WaniKaniJson.user(lessonsBatchSize = 3), vocabularyCount = 5, trailingKanji = true
         )
@@ -114,6 +139,7 @@ class WaniKaniWave2Test {
         val queue = c.lessonsQueue() as WaniKaniLessonQueue.Available
         assertEquals(3, queue.batchSize)
         assertTrue(queue.items.take(3).any { it.type == "kanji" })
+        assertTrue(queue.items.take(3).any { it.type == "vocabulary" })
     }
 
     // --- Apprentice gate ----------------------------------------------------------------------

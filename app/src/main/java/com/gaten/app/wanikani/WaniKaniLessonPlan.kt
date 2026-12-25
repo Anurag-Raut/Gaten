@@ -36,22 +36,39 @@ internal fun lessonBatchSize(accountBatch: Int?, dailyBudget: Int): Int {
     return minOf(batch, dailyBudget.coerceAtLeast(0))
 }
 
-private fun isRadicalOrKanji(item: WaniKaniLessonItem) = item.type == "radical" || item.type == "kanji"
+private fun lessonBucket(item: WaniKaniLessonItem): Int = when (item.type) {
+    "radical" -> 0
+    "kanji" -> 1
+    else -> 2
+}
 
 /**
- * [items] (already in WaniKani's lesson order) arranged so the first [size] - the batch - hold at
- * least one radical or kanji whenever the queue has one to give, instead of a batch of nothing but
- * vocabulary. When the batch already has one, or the queue has none, the order is untouched; otherwise
- * the first radical or kanji further down is brought to the front (where a radical or kanji belongs,
- * ahead of the words built from it) and everything else keeps its order.
+ * Arranges [items] (already in WaniKani's level and lesson-position order) so the first [size]
+ * items — the batch — mix radicals, kanji, and vocabulary whenever more than one type is waiting.
+ *
+ * Within each type (`radical`, `kanji`, and `vocabulary`/`kana_vocabulary` together), WaniKani's
+ * original order is preserved. The batch is filled round-robin across the non-empty types in
+ * radical -> kanji -> vocabulary order, and every remaining item follows in its original order.
  */
 internal fun arrangeLessonBatch(items: List<WaniKaniLessonItem>, size: Int): List<WaniKaniLessonItem> {
-    if (size <= 0 || size >= items.size) return items
-    if (items.take(size).any(::isRadicalOrKanji)) return items
-    val promoted = items.drop(size).indexOfFirst(::isRadicalOrKanji)
-    if (promoted < 0) return items
-    val pick = items[size + promoted]
-    return listOf(pick) + items.filterIndexed { index, _ -> index != size + promoted }
+    if (size <= 0 || items.size <= 1) return items
+    val buckets = listOf(ArrayDeque<Int>(), ArrayDeque<Int>(), ArrayDeque<Int>())
+    items.forEachIndexed { index, item -> buckets[lessonBucket(item)].addLast(index) }
+    if (buckets.count { it.isNotEmpty() } <= 1) return items
+
+    val batchCount = minOf(size, items.size)
+    val batch = ArrayList<WaniKaniLessonItem>(batchCount)
+    val picked = BooleanArray(items.size)
+    while (batch.size < batchCount) {
+        for (bucket in buckets) {
+            if (batch.size >= batchCount) break
+            val index = bucket.removeFirstOrNull() ?: continue
+            picked[index] = true
+            batch.add(items[index])
+        }
+    }
+    val rest = items.filterIndexed { index, _ -> !picked[index] }
+    return batch + rest
 }
 
 /** The Apprentice stages: Apprentice I through IV. */

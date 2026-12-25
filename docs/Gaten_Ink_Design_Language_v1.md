@@ -741,9 +741,7 @@ page.
 The lookup workflow is the one part of Gaten drawn *over* somebody else's content: an accessibility
 overlay window, a frozen screenshot, a finger-drawn selection, and a reading surface. It carries the
 same paper, ink, accent and type scale as the app; what it adds is a small set of overlay-specific
-recipes (§10.10) that exist only because the pixels underneath are not ours. The exhaustive tables —
-every value, state, string and mockup — are in
-[the lookup design specification](../artifacts/lookup-redesign/DESIGN.md).
+recipes (§10.10) that exist only because the pixels underneath are not ours.
 
 ### 10.1 Surfaces and states
 
@@ -833,9 +831,7 @@ centred in the bounded modal body, with **Search dictionary** as the primary rec
 again** as the secondary action. They persist until the reader acts, reflow and scroll at large type,
 and have no word tabs or Anki footer. Recognized source is preserved for the no-matches state.
 **Dictionary unavailable** is a persistent inline error rail with its real readable cause, not an
-illustrated empty state. No terminal message is duplicated in a floating rail. The exact artwork,
-centring rules and search behaviour are specified in
-[DESIGN-REV2.md](../artifacts/lookup-redesign/DESIGN-REV2.md) §§2–4.
+illustrated empty state. No terminal message is duplicated in a floating rail.
 
 ### 10.5 The result sheet
 
@@ -917,8 +913,6 @@ frozen capture is never resized or shifted. A positively attributed handoff to t
 IME is not a focus-loss dismissal, while another app or unrelated window taking focus still uses the
 existing 200 ms bounce and automatic-dismiss policy, keyboard visible or not. System Back hides the
 keyboard first, leaves search second, and then follows the existing sheet/reference/overlay order.
-Full interaction and accessibility rules are in
-[DESIGN-REV2.md](../artifacts/lookup-redesign/DESIGN-REV2.md) §4.
 
 ### 10.6 The floating button
 
@@ -946,8 +940,7 @@ on a locked screen.
 
 ### 10.8 Copy
 
-Sentence case, one clause per line, in the app's voice; the workflow's full string list is in
-[the specification](../artifacts/lookup-redesign/DESIGN.md#9-copy-inventory). Data — the OCR source,
+Sentence case, one clause per line, in the app's voice. Data — the OCR source,
 glosses, forms, parts of speech, deck names, mnemonics — is never rewritten to fit the one-clause
 rule. Failure copy names the real cause and the one action that fixes it, and never claims a success
 the app did not observe.
@@ -1076,7 +1069,6 @@ may be longer when the reader needs it.
 | Lookup result sheet and inner reference pages (RN surface in the native window) | [LookupSheetApp.tsx](../src/rn/ui/lookup/LookupSheetApp.tsx), [LookupSheetHost.kt](../app/src/main/java/com/gaten/app/ui/lookup/LookupSheetHost.kt), [LookupSheetView.kt](../app/src/main/java/com/gaten/app/ui/lookup/LookupSheetView.kt), [SheetPlacement.kt](../app/src/main/java/com/gaten/app/ui/lookup/SheetPlacement.kt), [WaniKaniDetail.kt](../app/src/main/java/com/gaten/app/ui/wanikani/WaniKaniDetail.kt) |
 | Lookup trigger: floating button, tile, capture ordering | [FloatingTriggerButton.kt](../app/src/main/java/com/gaten/app/trigger/FloatingTriggerButton.kt), [LookupTileService.kt](../app/src/main/java/com/gaten/app/LookupTileService.kt), [GatenAccessibilityService.kt](../app/src/main/java/com/gaten/app/GatenAccessibilityService.kt), [OverlayWindowController.kt](../app/src/main/java/com/gaten/app/ui/overlay/OverlayWindowController.kt) |
 | Lookup strings, settings page and disclosure | [strings_lookup.xml](../app/src/main/res/values/strings_lookup.xml), [LookupSettingsScreen.tsx](../src/rn/ui/settings/LookupSettingsScreen.tsx) |
-| Lookup design specification and evidence | [lookup-redesign/DESIGN.md](../artifacts/lookup-redesign/DESIGN.md), [lookup-redesign/](../artifacts/lookup-redesign/) |
 
 For a future UI change, update the affected section here and the shared token source where
 applicable. Keep supplied historical packages intact and keep proposals out of this file.

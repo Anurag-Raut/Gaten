@@ -22,7 +22,7 @@
 
     <!-- Settings hub: one row per page, with what that page is for -->
     <string name="settings_row_lookup_title">Screen lookup</string>
-    <string name="settings_row_lookup_support">Floating button, Quick Settings tile and hardware key</string>
+    <string name="settings_row_lookup_support">Floating button, Quick Settings tile and mapped button</string>
     <string name="settings_row_recognition_title">Text recognition</string>
     <string name="settings_row_anki_support">Deck, note type and card layout</string>
     <string name="settings_row_wanikani_support">Kanji and vocabulary reference</string>
@@ -71,10 +71,10 @@
     <string name="settings_lookup_tile_add">Add tile</string>
     <string name="settings_lookup_tile_manual">Open the Quick Settings editor and drag Gaten into your tiles.</string>
     <string name="settings_lookup_tile_add_failed">Could not add the tile. Try the Quick Settings editor.</string>
-    <string name="settings_lookup_key_title">Hardware key (Key Mapper)</string>
+    <string name="settings_lookup_key_title">Hardware button</string>
     <string name="settings_lookup_key_setup">Set up</string>
     <string name="settings_lookup_key_hide">Hide</string>
-    <string name="settings_lookup_key_support">Send a broadcast with this action:</string>
+    <string name="settings_lookup_key_support">Send a broadcast intent with these values:</string>
     <string name="settings_lookup_cd_copy">Copy the trigger action</string>
     <string name="settings_lookup_group_media">While a lookup is open</string>
     <string name="settings_lookup_media_title">Pause video while looking up</string>
