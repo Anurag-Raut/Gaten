@@ -536,16 +536,16 @@ test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural
   assert.equal(model.activeDaysCaption(2), 'active days');
   assert.equal(model.activeDaysCaption(null), 'active days');
 
-  assert.equal(model.activityCountCaption('reviews', 0), 'reviews');
-  assert.equal(model.activityCountCaption('reviews', 1), 'review');
-  assert.equal(model.activityCountCaption('reviews', 2), 'reviews');
+  assert.equal(model.activityCountCaption('subjects', 0), 'subjects');
+  assert.equal(model.activityCountCaption('subjects', 1), 'subject');
+  assert.equal(model.activityCountCaption('subjects', 2), 'subjects');
   assert.equal(model.activityCountCaption('cards', 1), 'card');
   assert.equal(model.activityCountCaption('cards', 2), 'cards');
 
-  const single = model.heatmap([{daysAgo: 0, cards: 1}], NOW, 'reviews');
+  const single = model.heatmap([{daysAgo: 0, cards: 1}], NOW, 'subjects');
   assert.equal(single.activeDays, 1);
   assert.equal(single.cards, 1);
-  assert.match(single.columns.flat().find(Boolean).spoken, /, 1 review$/);
+  assert.match(single.columns.flat().find(Boolean).spoken, /, 1 subject$/);
 
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
   assert.match(screen, /entrance=\{activitySource === "wanikani" \? wkEntrance : ankiEntrance\}/);
@@ -563,7 +563,7 @@ test('the forecast and study-activity captions stay short', () => {
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
   assert.match(screen, /"Outlined hours not read yet\."/);
   assert.match(screen, /"From an earlier read\."/);
-  assert.match(screen, /<Note>Only reviews done in Gaten\.<\/Note>/);
+  assert.match(screen, /"Older days may be incomplete\."/);
   assert.match(screen, /"12 weeks · WaniKani"/);
   assert.doesNotMatch(screen, /Busiest|Nothing is due in the next/);
 });

@@ -61,7 +61,9 @@ import java.util.concurrent.atomic.AtomicLong
  *  - **No answer history, and no predictions.** `GET /reviews` has returned an empty dataset since
  *    April 2023 (a WaniKani staff decision announced on its community forum), and nothing here
  *    pretends otherwise: no per-day heatmap, no accuracy trend, no retention curve, no completion
- *    estimate. The recall section's accuracies come from `GET /review_statistics`, which keeps a
+ *    estimate. (The Study activity heatmap is rebuilt apart from this, from the dates WaniKani does
+ *    keep: see [WaniKaniActivityStore].)
+ *    The recall section's accuracies come from `GET /review_statistics`, which keeps a
  *    running total per subject rather than a log of answers: they are cumulative over every answer the
  *    account has ever given and are never date-scoped, the per-type rows are sums of those same
  *    running totals, and the three difficult subjects are ranked over them. The one dated record the
@@ -413,13 +415,18 @@ internal class WaniKaniStats(
     private suspend fun readRecall(token: String): WaniKaniRecall? {
         val key = accountKey(token)
         val tokenDigest = digest(token)
-        val copy = loadCopy(key, tokenDigest)
+        // Without a stored activity, a full read is what fills in the weeks before now.
+        val copy = if (activityStore(token).exists()) loadCopy(key, tokenDigest) else null
         val records: Map<Int, ReviewStatistic>
         if (copy != null) {
             // No `If-None-Match` and no `hidden` filter: the delta has to see a statistic that has just
             // become hidden, or the copy would keep counting it.
             val delta = readStatistics(token, listOf("updated_after" to copy.cursor.toString()))
                 ?: return null
+            // A record whose answers did not change was updated for another reason than a review.
+            val activityKept = saveActivity(token, delta.rows.filter {
+                it is StatisticRow.Kept && it.statistic.attempts > (copy.records[it.statistic.id]?.attempts ?: 0)
+            })
             val merged = LinkedHashMap(copy.records)
             for (row in delta.rows) {
                 when (row) {
@@ -428,17 +435,31 @@ internal class WaniKaniStats(
                 }
             }
             records = merged
-            saveCopy(key, tokenDigest, ReviewStatisticsCopy(newer(copy.cursor, delta.latest?.toString()), copy.syncedAt, merged))
+            // The cursor only moves on once the review times are kept, or they would never be asked for again.
+            if (activityKept) {
+                saveCopy(key, tokenDigest, ReviewStatisticsCopy(newer(copy.cursor, delta.latest?.toString()), copy.syncedAt, merged))
+            }
         } else {
             val full = readStatistics(token, listOf("hidden" to "false")) ?: return null
+            val activityKept = saveActivity(token, full.rows)
             val all = LinkedHashMap<Int, ReviewStatistic>(full.rows.size * 2)
             for (row in full.rows) {
                 if (row is StatisticRow.Kept) all[row.statistic.id] = row.statistic
             }
             records = all
-            saveCopy(key, tokenDigest, ReviewStatisticsCopy(full.latest, now(), all))
+            if (activityKept) saveCopy(key, tokenDigest, ReviewStatisticsCopy(full.latest, now(), all))
         }
         return recallOf(records.values, difficultOf(token, records.values))
+    }
+
+    private fun activityStore(token: String) = WaniKaniActivityStore(studyActivityFile(dir, token))
+
+    /** Keeps the review times [rows] carry, and says whether it could; see [WaniKaniActivityStore]. */
+    private fun saveActivity(token: String, rows: List<StatisticRow>): Boolean {
+        val seen = rows.filterIsInstance<StatisticRow.Kept>().flatMap { row ->
+            listOfNotNull(row.firstReviewAt, row.lastReviewAt).map { StudyEvent(row.statistic.subjectId, it) }
+        }
+        return activityStore(token).add(seen, now())
     }
 
     /** The copy for [key], or null when there is none worth a delta: missing, foreign, old, or cursorless. */

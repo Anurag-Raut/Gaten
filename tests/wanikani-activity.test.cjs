@@ -1,7 +1,7 @@
 /**
- * WaniKani's side of study activity: the ledger of reviews Gaten sent, drawn as a twelve-week series
- * where days before its first entry are unknown (never zero), and the Home streak that counts a day
- * when Anki or the ledger has activity.
+ * WaniKani's side of study activity: the account's study per day, drawn as a twelve-week series where
+ * an older day with nothing on it is unknown (never zero), and the Home streak that counts a day when
+ * Anki or WaniKani has activity.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -34,58 +34,44 @@ const streak = loadTypeScript('src/rn/ui/home/streak.ts', (name) => {
 // Wednesday 2 Dec 2026, noon local time.
 const now = new Date(2026, 11, 2, 12).getTime();
 const key = (daysAgo) => model.localDateKey(new Date(2026, 11, 2 - daysAgo));
-const ledger = (perDay, patch = {}) => ({
-  total: perDay.reduce((n, d) => n + d.count, 0), perDay, truncatedThrough: null, dropped: 0, ...patch,
-});
+const studied = (perDay, knownFrom = perDay[0]?.date ?? null) => ({perDay, knownFrom});
 
-test('days before the first ledger entry are unknown, days after it with no review are zero', () => {
-  // First review ten days ago; reviews today and four days ago.
-  const answer = ledger([
-    {date: key(10), count: 3}, {date: key(4), count: 12}, {date: key(0), count: 7},
-  ]);
-  const {activity, since} = model.ledgerActivity(answer, now, 84);
-  assert.equal(since, key(10));
+test('a day with study on it always counts; an empty one is zero only once the activity is known', () => {
+  // Study seen thirty days ago, before the activity was kept (ten days ago), and since.
+  const answer = studied(
+    [{date: key(30), count: 3}, {date: key(4), count: 12}, {date: key(0), count: 7}], key(10)
+  );
+  const activity = model.waniKaniDays(answer, now, 84);
   assert.equal(activity.length, 84);
   const at = (daysAgo) => activity.find((day) => day.daysAgo === daysAgo).cards;
   assert.equal(at(0), 7);
   assert.equal(at(4), 12);
-  assert.equal(at(2), 0, 'inside the ledger, no review is a zero');
-  assert.equal(at(10), 3);
-  assert.equal(at(11), null, 'before the first entry is unknown');
-  assert.equal(at(83), null);
+  assert.equal(at(2), 0);
+  assert.equal(at(10), 0);
+  assert.equal(at(11), null, 'before the activity was kept an empty day is unknown');
+  assert.equal(at(30), 3, 'but a day with study on it is known');
 });
 
-test('a ledger with nothing in it, or none at all, knows no day', () => {
-  for (const empty of [null, ledger([])]) {
-    const {activity, since} = model.ledgerActivity(empty, now, 84);
-    assert.equal(since, null);
-    assert.ok(activity.every((day) => day.cards == null));
+test('no activity at all knows no day', () => {
+  for (const empty of [null, studied([])]) {
+    assert.ok(model.waniKaniDays(empty, now, 84).every((day) => day.cards == null));
   }
 });
 
-test('a ledger the cap has cut is complete only from the day after the cut', () => {
-  const cut = new Date(2026, 11, 2 - 20, 15).getTime();
-  const answer = ledger([{date: key(20), count: 1}, {date: key(5), count: 4}], {truncatedThrough: cut, dropped: 50});
-  const {activity, since} = model.ledgerActivity(answer, now, 84);
-  assert.equal(since, key(19));
-  assert.equal(activity.find((d) => d.daysAgo === 20).cards, null, 'the cut day is partial, so unknown');
-  assert.equal(activity.find((d) => d.daysAgo === 19).cards, 0);
-});
-
-test('the grid labels itself in reviews and keeps unknown cells apart from zeros', () => {
-  const answer = ledger([{date: key(6), count: 2}, {date: key(0), count: 5}]);
-  const grid = model.heatmap(model.ledgerActivity(answer, now, 84).activity, now, 'reviews');
-  assert.equal(grid.unit, 'reviews');
+test('the grid labels itself in subjects and keeps unknown cells apart from zeros', () => {
+  const answer = studied([{date: key(6), count: 2}, {date: key(0), count: 5}]);
+  const grid = model.heatmap(model.waniKaniDays(answer, now, 84), now, 'subjects');
+  assert.equal(grid.unit, 'subjects');
   assert.equal(grid.partial, true, 'days before the first entry are unknown');
   assert.equal(grid.cards, 7);
   assert.equal(grid.activeDays, 2);
   const cells = grid.columns.flat().filter(Boolean);
   const today = cells.find((cell) => cell.daysAgo === 0);
-  assert.equal(today.unit, 'reviews');
-  assert.match(today.spoken, /5 reviews$/);
+  assert.equal(today.unit, 'subjects');
+  assert.match(today.spoken, /5 subjects$/);
   const zero = cells.find((cell) => cell.daysAgo === 3);
   assert.equal(zero.level, 0);
-  assert.match(zero.spoken, /No reviews$/);
+  assert.match(zero.spoken, /No subjects$/);
   const unknown = cells.find((cell) => cell.daysAgo === 30);
   assert.equal(unknown.level, null);
   assert.match(unknown.spoken, /Activity unknown$/);
@@ -97,7 +83,7 @@ test('the grid labels itself in reviews and keeps unknown cells apart from zeros
 
 const days = (...counts) => counts; // today first
 
-test('without a ledger the streak is exactly the Anki-only one', () => {
+test('without WaniKani activity the streak is exactly the Anki-only one', () => {
   const week = streak.makeStreak(days(2, 3, 0, 1, 1, 1, 1), null, now);
   assert.equal(week.status, 'ready');
   assert.equal(week.days, 2);
@@ -106,8 +92,8 @@ test('without a ledger the streak is exactly the Anki-only one', () => {
   assert.equal(streak.makeStreak(days(2, null, 1, 1, 1, 1, 1), null, now).status, 'unavailable');
 });
 
-test('a day Anki missed counts when the WaniKani ledger has reviews on it', () => {
-  const answer = ledger([{date: key(6), count: 1}, {date: key(1), count: 9}]);
+test('a day Anki missed counts when WaniKani has study on it', () => {
+  const answer = studied([{date: key(6), count: 1}, {date: key(1), count: 9}]);
   const anki = days(4, 0, 2, 2, 2, 2, 2);
   assert.equal(streak.makeStreak(anki, null, now).days, 1);
   const week = streak.makeStreak(anki, answer, now);
@@ -116,9 +102,9 @@ test('a day Anki missed counts when the WaniKani ledger has reviews on it', () =
   assert.equal(week.weekdays.find((d) => d.daysAgo === 1).active, true);
 });
 
-test('an Anki zero stands when the ledger is silent or does not reach back that far', () => {
-  // The ledger starts today, so yesterday is unknown to it and Anki's zero stands.
-  const answer = ledger([{date: key(0), count: 3}]);
+test('an Anki zero stands when WaniKani is silent or does not reach back that far', () => {
+  // WaniKani is known from today, so yesterday is unknown to it and Anki's zero stands.
+  const answer = studied([{date: key(0), count: 3}]);
   const week = streak.makeStreak(days(0, 0, 5, 5, 5, 5, 5), answer, now);
   assert.equal(week.days, 1);
   assert.equal(week.weekdays.find((d) => d.daysAgo === 1).active, false);
@@ -131,24 +117,24 @@ test('WaniKani alone can fill a day Anki could not answer, but a WaniKani zero c
   assert.equal(streak.combineDay(0, 0), 0);
   assert.equal(streak.combineDay(0, null), 0);
   assert.equal(streak.combineDay(3, 4), 7);
-  const answer = ledger([{date: key(2), count: 1}, {date: key(0), count: 1}]);
+  const answer = studied([{date: key(2), count: 1}, {date: key(0), count: 1}]);
   const filled = streak.makeStreak(days(null, 5, null, 5, 5, 5, 5), answer, now);
   assert.equal(filled.status, 'ready', 'both Anki-less days are carried by WaniKani');
   assert.equal(filled.days, 7);
   // Only one of them is: the other stays unknown, so the week is still not answerable.
-  const half = streak.makeStreak(days(null, 5, null, 5, 5, 5, 5), ledger([{date: key(2), count: 1}]), now);
+  const half = streak.makeStreak(days(null, 5, null, 5, 5, 5, 5), studied([{date: key(2), count: 1}]), now);
   assert.equal(half.status, 'unavailable');
 });
 
-test('a streak the ledger carries today counts as running', () => {
-  const answer = ledger([{date: key(0), count: 2}]);
+test('a streak WaniKani carries today counts as running', () => {
+  const answer = studied([{date: key(0), count: 2}]);
   const week = streak.makeStreak(days(0, 3, 3, 0, 1, 1, 1), answer, now);
   assert.equal(week.days, 3);
   assert.equal(week.completedToday, 2);
 });
 
-test('Anki missing with WaniKani ledger activity yields a WaniKani-only streak > 0', () => {
-  const answer = ledger([
+test('Anki missing with WaniKani activity yields a WaniKani-only streak > 0', () => {
+  const answer = studied([
     {date: key(2), count: 4},
     {date: key(1), count: 2},
     {date: key(0), count: 3},
@@ -159,7 +145,7 @@ test('Anki missing with WaniKani ledger activity yields a WaniKani-only streak >
     dailyError: 'ANKI_NOT_INSTALLED',
     waniKaniConnected: true,
     waniKaniLoading: false,
-    ledger: answer,
+    waniKaniActivity: answer,
     now,
   });
   assert.equal(week.status, 'ready');
@@ -169,18 +155,18 @@ test('Anki missing with WaniKani ledger activity yields a WaniKani-only streak >
   assert.equal(week.includesWaniKani, true);
   assert.equal(week.weekdays.find((d) => d.daysAgo === 0).active, true);
   assert.equal(week.weekdays.find((d) => d.daysAgo === 1).active, true);
-  assert.match(streak.streakBannerLabel(week), /WaniKani reviews Gaten sent/);
+  assert.match(streak.streakBannerLabel(week), /when WaniKani shows activity/);
   assert.doesNotMatch(streak.streakBannerLabel(week), /Anki study days/);
   assert.equal(streak.streakWeekdaySourcePrefix(week), 'WaniKani ');
 
-  // Connected with empty ledger is still ready at 0 days (not unavailable).
+  // Connected with empty WaniKani activity is still ready at 0 days (not unavailable).
   const emptyWeek = streak.resolveHomeStreak({
     ankiUnavailable: true,
     daily: null,
     dailyError: null,
     waniKaniConnected: true,
     waniKaniLoading: false,
-    ledger: ledger([]),
+    waniKaniActivity: studied([]),
     now,
   });
   assert.equal(emptyWeek.status, 'ready');
@@ -196,7 +182,7 @@ test('both Anki and WaniKani missing yields unavailable', () => {
     dailyError: 'AnkiDroid not installed',
     waniKaniConnected: false,
     waniKaniLoading: false,
-    ledger: null,
+    waniKaniActivity: null,
     now,
   });
   assert.equal(week.status, 'unavailable');
@@ -207,32 +193,32 @@ test('both Anki and WaniKani missing yields unavailable', () => {
 });
 
 test('both Anki and WaniKani present unions study days and names both sources', () => {
-  const answer = ledger([{date: key(3), count: 1}, {date: key(1), count: 5}]);
+  const answer = studied([{date: key(3), count: 1}, {date: key(1), count: 5}]);
   const week = streak.resolveHomeStreak({
     ankiUnavailable: false,
     daily: days(2, 0, 3, 0, 1, 1, 1),
     dailyError: null,
     waniKaniConnected: true,
     waniKaniLoading: false,
-    ledger: answer,
+    waniKaniActivity: answer,
     now,
   });
   assert.equal(week.status, 'ready');
   assert.equal(week.days, 7);
   assert.equal(week.includesAnki, true);
   assert.equal(week.includesWaniKani, true);
-  assert.match(streak.streakBannerLabel(week), /Anki or the WaniKani reviews Gaten sent/);
+  assert.match(streak.streakBannerLabel(week), /Anki or WaniKani shows activity/);
   assert.equal(streak.streakWeekdaySourcePrefix(week), '');
 });
 
-test('Anki-only present ignores disconnected ledger and names only Anki', () => {
+test('Anki-only present ignores a disconnected WaniKani and names only Anki', () => {
   const week = streak.resolveHomeStreak({
     ankiUnavailable: false,
     daily: days(1, 2, 0, 0, 0, 0, 0),
     dailyError: null,
     waniKaniConnected: false,
     waniKaniLoading: false,
-    ledger: ledger([{date: key(2), count: 9}]),
+    waniKaniActivity: studied([{date: key(2), count: 9}]),
     now,
   });
   assert.equal(week.status, 'ready');

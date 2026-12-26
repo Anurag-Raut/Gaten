@@ -58,7 +58,7 @@ import {
   type SourceTone,
 } from "./ink";
 import {ForecastChart} from "./wanikani-charts";
-import {useWaniKaniLedger} from "./useWaniKaniLedger";
+import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
   AccuracyArt,
   AnkiConnectionArt,
@@ -80,10 +80,10 @@ import {
   forecastTotalLabel,
   formatCount,
   heatmap,
-  ledgerActivity,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
+  waniKaniDays,
   type HeatmapCell,
 } from "./model";
 import {
@@ -528,19 +528,16 @@ export function AnalyticsScreen({
   }
 
   // --- Study activity -------------------------------------------------------
-  // WaniKani's side is the ledger of reviews Gaten itself sent, so it is only read once the account
-  // has answered, and it names Gaten wherever it is shown.
-  const ledger = useWaniKaniLedger(wkData != null, focused);
+  const waniKaniActivity = useWaniKaniActivity(wkData != null, focused, wkData?.fetchedAt ?? null);
   const activitySource: "anki" | "wanikani" =
     wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
       ? "wanikani"
       : "anki";
-  const ledgerWindow = ledgerActivity(ledger, now, ANKI_ACTIVITY_DAYS);
   const grid =
     activitySource === "wanikani"
-      ? ledger == null
+      ? waniKaniActivity == null
         ? null
-        : heatmap(ledgerWindow.activity, now, "reviews")
+        : heatmap(waniKaniDays(waniKaniActivity, now, ANKI_ACTIVITY_DAYS), now, "subjects")
       : ankiData != null
         ? heatmap(ankiData.activity, now)
         : null;
@@ -870,8 +867,11 @@ export function AnalyticsScreen({
                 selectedDayAgo={selectedDayAgo}
                 onSelectDay={toggleDay}
               />
-              {activitySource === "wanikani" && <Note>Only reviews done in Gaten.</Note>}
-              {grid.partial && <Note>Some days unknown.</Note>}
+              {grid.partial && (
+                <Note>
+                  {activitySource === "wanikani" ? "Older days may be incomplete." : "Some days unknown."}
+                </Note>
+              )}
             </>
           )}
         </AnalyticsSection>

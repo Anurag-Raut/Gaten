@@ -957,22 +957,21 @@ class GatenWaniKaniModule(
     }
 
     /**
-     * The on-device ledger of reviews WaniKani accepted: `total`, `perDay` (`[{ date: "YYYY-MM-DD",
-     * count }]` in the device's local time zone, oldest first), and where the cap cut it -
-     * `truncatedThrough` (epoch milliseconds, or null) and `dropped`. All-empty with no token.
+     * The account's study per day, wherever it was done: `perDay` (`[{ date: "YYYY-MM-DD", count }]`
+     * in the device's local time zone, oldest first) and `knownFrom`, the first day a missing count
+     * means nothing was studied, or null. Empty with no token.
      */
     @ReactMethod
-    fun reviewLedger(promise: Promise) {
+    fun studyActivity(promise: Promise) {
         scope.launch {
             try {
-                val ledger = WaniKaniRepository.reviewLedger(reactApplicationContext)
+                val activity = WaniKaniRepository.studyActivity(reactApplicationContext)
                 promise.resolve(
                     Arguments.createMap().apply {
-                        putInt("total", ledger?.total ?: 0)
                         putArray(
                             "perDay",
                             Arguments.createArray().apply {
-                                ledger?.perDay?.forEach { (date, count) ->
+                                activity?.perDay?.forEach { (date, count) ->
                                     pushMap(
                                         Arguments.createMap().apply {
                                             putString("date", date)
@@ -982,8 +981,7 @@ class GatenWaniKaniModule(
                                 }
                             }
                         )
-                        ledger?.truncatedThrough?.let { putDouble("truncatedThrough", it.toDouble()) } ?: putNull("truncatedThrough")
-                        putDouble("dropped", (ledger?.dropped ?: 0L).toDouble())
+                        putString("knownFrom", activity?.knownFrom)
                     }
                 )
             } catch (e: CancellationException) {

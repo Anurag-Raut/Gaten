@@ -49,14 +49,3 @@ data class WaniKaniDrainResult(
 ) {
     enum class Outcome { IDLE, DRAINED, WAITING, AUTH_REJECTED, FAILED, NEEDS_TOKEN }
 }
-
-/** The review ledger as the UI asks for it. */
-data class WaniKaniLedgerSummary(
-    /** Reviews the ledger holds. */
-    val total: Int,
-    /** Reviews per local calendar day, `YYYY-MM-DD` to count, oldest day first. */
-    val perDay: List<Pair<String, Int>>,
-    /** Reviews credited at or before this instant (epoch ms) may be missing: the cap cut them. Null if none was cut. */
-    val truncatedThrough: Long?,
-    val dropped: Long
-)

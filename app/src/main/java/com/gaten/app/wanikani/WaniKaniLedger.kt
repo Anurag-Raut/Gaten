@@ -12,8 +12,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.time.Instant
-import java.time.ZoneId
 
 /**
  * One review WaniKani accepted, as the device remembers it: compact, and built from the response to
@@ -49,8 +47,7 @@ internal data class LedgerSnapshot(
  *
  * Appending is a one-line write, so sending a long outbox does not rewrite the file for every review;
  * the file is only rewritten (compacted) once it has grown [slack] entries past the cap, and a read
- * shows at most [cap] either way. What was dropped is recorded - [LedgerSnapshot.truncatedThrough] -
- * so a heatmap can say "from here on, complete" instead of silently starting late.
+ * shows at most [cap] either way. What was dropped is recorded in [LedgerSnapshot.truncatedThrough].
  */
 internal class WaniKaniLedger(
     private val file: File,
@@ -87,16 +84,6 @@ internal class WaniKaniLedger(
             truncatedThrough = through.takeIf { it != Long.MIN_VALUE },
             dropped = metaDropped + excess
         )
-    }
-
-    /** Reviews per local calendar day, as `YYYY-MM-DD` to count, oldest day first. */
-    fun perDay(zone: ZoneId): List<Pair<String, Int>> {
-        val counts = java.util.TreeMap<String, Int>()
-        for (entry in read().entries) {
-            val day = Instant.ofEpochMilli(entry.createdAt).atZone(zone).toLocalDate().toString()
-            counts[day] = (counts[day] ?: 0) + 1
-        }
-        return counts.map { it.key to it.value }
     }
 
     /** Drops the oldest entries past the cap; returns how many lines the file holds afterwards. */

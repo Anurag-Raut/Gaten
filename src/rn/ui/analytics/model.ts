@@ -22,7 +22,7 @@
  * count was taken over — the copy beside the grid says so rather than letting the reader assume
  * midnight.
  */
-import type {WaniKaniLedgerSummary} from "../../native/GatenWaniKani";
+import type {WaniKaniActivity} from "../../native/GatenWaniKani";
 import type {AnkiActivityDay, AnkiCollectionCounts} from "./useAnkiStats";
 
 /**
@@ -202,8 +202,8 @@ function dayBefore(now: number, daysAgo: number): Date {
   return day;
 }
 
-/** What a grid counts: Anki's distinct cards, or the reviews Gaten itself sent to WaniKani. */
-export type ActivityUnit = "cards" | "reviews";
+/** What a grid counts per day: Anki's distinct cards, or WaniKani's distinct subjects. */
+export type ActivityUnit = "cards" | "subjects";
 
 /** Caption for the Study activity active-days figure, singular for 1 and plural otherwise. */
 export function activeDaysCaption(activeDays: number | null): string {
@@ -212,8 +212,8 @@ export function activeDaysCaption(activeDays: number | null): string {
 
 /** Caption for the Study activity total-count figure, singular for 1 and plural otherwise. */
 export function activityCountCaption(unit: ActivityUnit, count: number | null): string {
-  if (unit === "reviews") {
-    return count === 1 ? "review" : "reviews";
+  if (unit === "subjects") {
+    return count === 1 ? "subject" : "subjects";
   }
   return count === 1 ? "card" : "cards";
 }
@@ -342,7 +342,7 @@ export function heatmap(
   };
 }
 
-/** The local `YYYY-MM-DD` of [date], the form the ledger's `perDay` is keyed by. */
+/** The local `YYYY-MM-DD` of [date], the form `WaniKaniActivity.perDay` is keyed by. */
 export function localDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
@@ -350,48 +350,22 @@ export function localDateKey(date: Date): string {
 }
 
 /**
- * The first local day the ledger can speak for, as `YYYY-MM-DD`, or null when it has recorded nothing.
- * Everything before it is unknown rather than zero: the ledger only holds reviews Gaten sent, so a day
- * before the first one says nothing about what was reviewed elsewhere. A ledger the cap has cut is
- * complete only from the day after the newest dropped review, because the cut day is partial.
+ * WaniKani's study per local day as the window the grid reads, today first. A day with study on it is
+ * its count. A day without is zero from `knownFrom` on and null (unknown) before it, because WaniKani
+ * keeps no review log to prove an older day was empty. A null [wanikani] knows no day at all.
  */
-export function ledgerKnownFrom(ledger: WaniKaniLedgerSummary): string | null {
-  if (ledger.perDay.length === 0) {
-    return null;
-  }
-  let from = ledger.perDay[0].date;
-  if (ledger.truncatedThrough != null) {
-    const afterCut = new Date(ledger.truncatedThrough);
-    afterCut.setDate(afterCut.getDate() + 1);
-    const key = localDateKey(afterCut);
-    if (key > from) {
-      from = key;
-    }
-  }
-  return from;
-}
-
-/**
- * The ledger's reviews per local day as the window the grid reads, today first: a number from the
- * first known day on (zero when that day holds no review), null before it. `since` is that first known
- * day. A null ledger — WaniKani not connected, or never read — has no known day at all.
- */
-export function ledgerActivity(
-  ledger: WaniKaniLedgerSummary | null,
+export function waniKaniDays(
+  wanikani: WaniKaniActivity | null,
   now: number,
   days: number
-): {activity: AnkiActivityDay[]; since: string | null} {
-  const since = ledger == null ? null : ledgerKnownFrom(ledger);
-  const counts = new Map<string, number>();
-  for (const day of ledger?.perDay ?? []) {
-    counts.set(day.date, day.count);
-  }
-  const activity: AnkiActivityDay[] = [];
-  for (let daysAgo = 0; daysAgo < days; daysAgo += 1) {
+): AnkiActivityDay[] {
+  const counts = new Map(wanikani?.perDay.map((day) => [day.date, day.count]));
+  const knownFrom = wanikani?.knownFrom ?? null;
+  return Array.from({length: days}, (_, daysAgo) => {
     const key = localDateKey(dayBefore(now, daysAgo));
-    activity.push({daysAgo, cards: since == null || key < since ? null : counts.get(key) ?? 0});
-  }
-  return {activity, since};
+    const empty = knownFrom != null && key >= knownFrom ? 0 : null;
+    return {daysAgo, cards: counts.get(key) ?? empty};
+  });
 }
 
 /**

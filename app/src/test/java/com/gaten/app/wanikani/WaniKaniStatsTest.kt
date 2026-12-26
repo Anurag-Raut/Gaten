@@ -994,6 +994,56 @@ class WaniKaniStatsTest {
     }
 
     @Test
+    fun `the review times are kept, so a day stays when its subject is reviewed again`() = runBlocking {
+        now = Instant.parse("2026-12-20T12:00:00Z").toEpochMilli()
+        fun millis(text: String) = Instant.parse(text).toEpochMilli()
+        val first = "2026-12-10T09:00:00Z"
+        val latest = "2026-12-18T09:00:00Z"
+        val api = StatsApi()
+        api.reviewRecords = listOf(
+            reviewStatistic(10, 1, 0, 1, 0, percentage = 100, createdAt = first, updatedAt = latest),
+            reviewStatistic(11, 1, 0, 1, 0, percentage = 100, createdAt = first, updatedAt = first)
+        )
+        val client = stats(api)
+        client.read()
+
+        // 10 is reviewed again; 11 comes back changed with the same answers, which is not a review.
+        val again = "2026-12-20T12:02:00Z"
+        api.deltaRecords = listOf(
+            reviewStatistic(10, 2, 0, 2, 0, percentage = 100, createdAt = first, updatedAt = again),
+            reviewStatistic(11, 1, 0, 1, 0, percentage = 100, createdAt = first, updatedAt = again)
+        )
+        val since = now
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        client.read()
+
+        assertEquals(
+            StudyEvents(
+                since,
+                setOf(
+                    StudyEvent(10, millis(first)), StudyEvent(10, millis(latest)),
+                    StudyEvent(11, millis(first)), StudyEvent(10, millis(again))
+                )
+            ),
+            WaniKaniActivityStore(studyActivityFile(dir, TOKEN)).read()
+        )
+    }
+
+    @Test
+    fun `a copy from before the activity was kept is read in full once to fill it`() = runBlocking {
+        val api = StatsApi()
+        val client = stats(api)
+        client.read()
+        assertTrue(studyActivityFile(dir, TOKEN).delete())
+
+        now += WaniKaniStats.STATS_TTL_MS + 1
+        api.requests.clear()
+        client.read()
+        assertTrue(api.requests.contains("review_statistics?hidden=false"))
+        assertTrue(studyActivityFile(dir, TOKEN).isFile)
+    }
+
+    @Test
     fun `a delta that fails part-way publishes nothing and leaves the copy as it was`() = runBlocking {
         val api = StatsApi()
         val client = stats(api)
@@ -1273,7 +1323,8 @@ class WaniKaniStatsTest {
             subjectType: String = "kanji",
             hidden: Boolean = false,
             id: Int = subjectId,
-            updatedAt: String = "2018-04-03T11:50:31.558505Z"
+            updatedAt: String = "2018-04-03T11:50:31.558505Z",
+            createdAt: String = "2017-09-05T23:38:10.964821Z"
         ): String = """
             {
               "id": $id,
@@ -1281,7 +1332,7 @@ class WaniKaniStatsTest {
               "url": "https://api.wanikani.com/v2/review_statistics/$id",
               "data_updated_at": "$updatedAt",
               "data": {
-                "created_at": "2017-09-05T23:38:10.964821Z",
+                "created_at": "$createdAt",
                 "subject_id": $subjectId,
                 "subject_type": "$subjectType",
                 "meaning_correct": $meaningCorrect,
