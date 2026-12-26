@@ -979,7 +979,7 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
   const unit = columns.flat().find((cell) => cell != null)?.unit ?? "cards";
   const parts = [
     `${studiedDays} ${studiedDays === 1 ? "day" : "days"} studied`,
-    `${cards} ${unit === "reviews" ? (cards === 1 ? "review" : "reviews") : cards === 1 ? "card" : "cards"}`,
+    `${cards} ${unit === "subjects" ? (cards === 1 ? "subject" : "subjects") : cards === 1 ? "card" : "cards"}`,
   ];
   if (unknownDays > 0) parts.push(`${unknownDays} ${unknownDays === 1 ? "day" : "days"} not read`);
   return `Study activity, last twelve weeks: ${parts.join(", ")}`;
@@ -990,10 +990,10 @@ function dayDetailText(cell: HeatmapCell): string {
   if (cell.cards == null) {
     return "Activity unknown";
   }
-  if (cell.unit === "reviews") {
+  if (cell.unit === "subjects") {
     return cell.cards === 0
-      ? "No reviews"
-      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"}`;
+      ? "No subjects studied"
+      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "subject" : "subjects"} studied`;
   }
   if (cell.cards === 0) {
     return "No cards studied";

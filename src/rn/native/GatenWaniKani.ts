@@ -344,14 +344,12 @@ export interface WaniKaniSubjectStatus {
   burned: boolean;
 }
 
-/** The on-device ledger of accepted reviews. */
-export interface WaniKaniLedgerSummary {
-  total: number;
-  /** Reviews per local calendar day, oldest first. */
+/** The account's study per day: in Gaten, on wanikani.com or in another app. */
+export interface WaniKaniActivity {
+  /** Subjects studied per local calendar day, oldest first. */
   perDay: { date: string; count: number }[];
-  /** Reviews credited at or before this (epoch ms) may be missing: the cap cut them. */
-  truncatedThrough: number | null;
-  dropped: number;
+  /** The first day (`YYYY-MM-DD`) a missing count means nothing was studied; null when none can. */
+  knownFrom: string | null;
 }
 
 /** One sentence a vocabulary lesson is taught with: the Japanese, and its English. */
@@ -611,7 +609,7 @@ interface GatenWaniKaniNative {
     syncedAt: number | null;
     statuses: WaniKaniSubjectStatus[];
   }>;
-  reviewLedger(): Promise<WaniKaniLedgerSummary>;
+  studyActivity(): Promise<WaniKaniActivity>;
 }
 
 const GatenWaniKani = NativeModules.GatenWaniKani as GatenWaniKaniNative;
@@ -871,7 +869,7 @@ export function subjectStatuses(
   return GatenWaniKani.subjectStatuses(subjectIds);
 }
 
-/** The on-device ledger of accepted reviews, with reviews per local day. */
-export function reviewLedger(): Promise<WaniKaniLedgerSummary> {
-  return GatenWaniKani.reviewLedger();
+/** Subjects studied per local day, from the device's own copies: no request is made. */
+export function studyActivity(): Promise<WaniKaniActivity> {
+  return GatenWaniKani.studyActivity();
 }

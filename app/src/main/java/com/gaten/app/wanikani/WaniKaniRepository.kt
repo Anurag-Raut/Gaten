@@ -164,8 +164,8 @@ object WaniKaniRepository {
     suspend fun syncLookupProgress(context: Context, maxAgeMillis: Long): WaniKaniLookupSync =
         client(context).syncLookupProgress(maxAgeMillis)
 
-    /** The ledger of reviews WaniKani accepted, with reviews per local day. */
-    fun reviewLedger(context: Context): WaniKaniLedgerSummary? = client(context).reviewLedger()
+    /** Subjects studied per local day, in Gaten or anywhere else; no request is made. */
+    fun studyActivity(context: Context): WaniKaniActivitySummary? = client(context).studyActivity()
 
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {

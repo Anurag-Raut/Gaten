@@ -159,7 +159,7 @@ test('lookup progress sync is triggered on connect, review/lesson finish, and to
       },
       stale: false,
     }),
-    reviewLedger: async () => ({total: 0, perDay: [], truncatedThrough: null, dropped: 0}),
+    studyActivity: async () => ({perDay: [], knownFrom: null}),
     reviewOutbox: async () => ({pending: 0, failed: 0, rejected: 0}),
     drainReviewOutbox: async () => ({sent: 0, pending: 0, failed: 0, rejected: 0}),
     lessonOverview: async () => null,

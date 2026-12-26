@@ -19,7 +19,6 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.URI
 import java.time.Instant
-import java.time.ZoneId
 
 /**
  * What the device now keeps of the account - an assignment copy, the answers waiting to be sent, and a
@@ -425,10 +424,10 @@ class WaniKaniLocalStoreTest {
         alice.queueReview(2, 12, 0, 0, NOW - HOUR, 0)
 
         assertEquals(0, bob.reviewOutbox()!!.pending)
-        assertEquals(0, bob.reviewLedger()!!.total)
+        assertEquals(emptyList<Pair<String, Int>>(), bob.studyActivity()!!.perDay)
         assertFalse(bob.subjectStatuses(listOf(11)).statuses.single().tracked)
         assertEquals(1, alice.reviewOutbox()!!.pending)
-        assertEquals(1, alice.reviewLedger()!!.total)
+        assertEquals(1, alice.studyActivity()!!.perDay.last().second)
     }
 
     @Test
@@ -448,7 +447,7 @@ class WaniKaniLocalStoreTest {
         assertFalse(File(dir, "account").exists())
         credentials.save(TOKEN)
         assertEquals(0, client.reviewOutbox()!!.pending)
-        assertEquals(0, client.reviewLedger()!!.total)
+        assertEquals(emptyList<Pair<String, Int>>(), client.studyActivity()!!.perDay)
         assertNull(client.subjectStatuses(listOf(11)).syncedAt)
     }
 
@@ -471,8 +470,6 @@ class WaniKaniLocalStoreTest {
 
         client.drainReviewOutbox(force = false)
 
-        val ledger = client.reviewLedger(ZoneId.of("UTC"))!!
-        assertEquals(1, ledger.total)
         val entry = WaniKaniLedger(File(File(dir, "account").listFiles()!!.single(), "ledger.jsonl")).read().entries.single()
         assertEquals(LedgerEntry(900, 7, 70, 3, 4, 1, 2, NOW - HOUR), entry)
     }
@@ -507,25 +504,6 @@ class WaniKaniLocalStoreTest {
         ledger.append(entry(1, 1000L))
         assertNull(ledger.read().truncatedThrough)
         assertEquals(0L, ledger.read().dropped)
-    }
-
-    @Test
-    fun `reviews are bucketed by local calendar day`() {
-        val ledger = WaniKaniLedger(File(folder.root, "ledger.jsonl"))
-        fun at(text: String) = Instant.parse(text).toEpochMilli()
-        // 23:30 UTC on the 1st is already the 2nd in Tokyo, and still the 1st in UTC.
-        ledger.append(entry(1, at("2026-12-01T09:00:00Z")))
-        ledger.append(entry(2, at("2026-12-01T23:30:00Z")))
-        ledger.append(entry(3, at("2026-12-02T01:00:00Z")))
-
-        assertEquals(
-            listOf("2026-12-01" to 2, "2026-12-02" to 1),
-            ledger.perDay(ZoneId.of("UTC"))
-        )
-        assertEquals(
-            listOf("2026-12-01" to 1, "2026-12-02" to 2),
-            ledger.perDay(ZoneId.of("Asia/Tokyo"))
-        )
     }
 
     @Test
