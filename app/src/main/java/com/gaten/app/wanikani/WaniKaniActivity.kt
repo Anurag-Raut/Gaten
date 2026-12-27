@@ -100,5 +100,5 @@ internal fun studyActivity(
 internal fun studyActivityFile(cache: File, token: String): File =
     File(WaniKaniFiles.accountDir(cache, token), "activity.json")
 
-/** Longer than the twelve weeks the heatmap draws, so its oldest day is never cut. */
-internal const val STUDY_ACTIVITY_KEEP_MS = 100L * 24 * 60 * 60 * 1000
+/** Longer than the sixty weeks the heatmap can page back through, so its oldest day is never cut. */
+internal const val STUDY_ACTIVITY_KEEP_MS = 430L * 24 * 60 * 60 * 1000

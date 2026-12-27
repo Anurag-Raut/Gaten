@@ -450,7 +450,8 @@ geometry, colour roles and states are recorded in
   15 sp/700 with an 11–12 sp right-aligned meta line capped at 44 % of the width.
 - **Paired figures** sit side by side split by exactly one vertical 1 dp rule, 18 dp of inset on the
   right figure and 12 dp on the left. There is no outer boundary of any kind.
-- **Charts** are unboxed: a 12 × 7 heatmap of 17 dp cells with only `M`/`W`/`F` row labels, 84 dp
+- **Charts** are unboxed: a 12 × 7 heatmap of 17 dp cells with only `M`/`W`/`F` row labels and
+  left/right buttons that page it 12 weeks at a time (it never scrolls by hand), 84 dp
   rings with a 9 dp stroke, 9 dp distribution bars, two labelled accuracy tracks, and the level
   durations as rows. Nothing on this screen animates.
 - **Copy is a label, not an explanation.** The meta line carries the scope (`12 weeks · Anki`,

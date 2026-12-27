@@ -256,6 +256,23 @@ test('heatmap puts today in the last column at the weekday of now', () => {
   assert.equal(grid.columns[10][6].daysAgo, 4);
 });
 
+test('heatmap pages meet without a gap or a repeat, and each names its own dates', () => {
+  const now = new Date(2026, 11, 27, 12).getTime(); // a Sunday
+  const wednesday = new Date(2026, 11, 23, 12).getTime();
+  for (const at of [now, wednesday]) {
+    const pages = Array.from({length: model.HEATMAP_PAGES}, (_, page) =>
+      // The screen hands page n the first 84 * (n + 1) days, so that much must fill the page.
+      model.heatmap(window(84 * (page + 1), () => 1), at, 'cards', page));
+    const days = pages.flatMap((page) => page.columns.flat().filter(Boolean).map((cell) => cell.daysAgo));
+    assert.deepEqual([...days].sort((a, b) => a - b), days.map((_, index) => index));
+    for (const page of pages.slice(1)) assert.equal(page.cards, 84);
+  }
+  const range = (page) => model.heatmap([], now, 'cards', page).range;
+  assert.equal(range(0), '5 Oct – 27 Dec 2026');
+  assert.equal(range(1), '13 Jul – 4 Oct 2026');
+  assert.equal(range(4), '3 Nov 2025 – 25 Jan 2026');
+});
+
 test('heatmap speaks a confirmed zero differently from a day it could not read', () => {
   const now = noon(2026, 1, 5);
   const today = (cards) => model.heatmap([{daysAgo: 0, cards}], now).columns[11][0];

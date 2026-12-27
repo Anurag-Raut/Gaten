@@ -34,7 +34,8 @@
  * One read is 88 searches — four card states and [ANKI_ACTIVITY_DAYS] days — and the bridge refuses
  * more than [ANKI_QUERIES_PER_CALL] in a single call, so the days go out in chunks of that size. That
  * cost is also why the snapshot is cached for [ANKI_STATS_TTL_MS]: a page entered and left
- * repeatedly costs nothing, and five minutes of staleness is cheap next to 88 searches a minute. A
+ * repeatedly costs nothing, and five minutes of staleness is cheap next to 88 searches a minute.
+ * Weeks older than the snapshot's are read only when the reader pages back to them. A
  * refresh that fails keeps the last snapshot and reports the failure beside it, so the page never
  * blanks out what it already had.
  */
@@ -48,7 +49,7 @@ import * as Anki from "../../native/GatenAnki";
  */
 export const ANKI_STATS_TTL_MS = 5 * 60 * 1000;
 
-/** How many days of activity the heatmap reads, today included: twelve weeks. */
+/** How many days of activity one page of the heatmap reads: twelve weeks. */
 export const ANKI_ACTIVITY_DAYS = 84;
 
 /** How many searches the bridge accepts in one call. The read has to be chunked on this number. */
@@ -116,17 +117,17 @@ export function ankiStatsQueries(): string[] {
 }
 
 /**
- * The day searches the activity window needs, in the order the bridge answers them: daysAgo 0
- * (AnkiDroid's current study day) first, the oldest day last.
+ * The day searches one twelve-week window needs, in the order the bridge answers them: daysAgo
+ * [from] first (0 is AnkiDroid's current study day), the oldest day last.
  *
  * `prop:rated=0` is AnkiDroid's current study day and `-1`, `-2` … the days before it — the manual's
  * own exact-day construct, since `rated:n -rated:(n-1)` is documented as unreliable. Each one counts
  * distinct cards with a review inside that day, so the window is a set of cards per day rather than
  * a number of answer events.
  */
-export function ankiActivityQueries(): string[] {
+export function ankiActivityQueries(from = 0): string[] {
   const queries: string[] = [];
-  for (let daysAgo = 0; daysAgo < ANKI_ACTIVITY_DAYS; daysAgo += 1) {
+  for (let daysAgo = from; daysAgo < from + ANKI_ACTIVITY_DAYS; daysAgo += 1) {
     queries.push(`prop:rated=${daysAgo === 0 ? 0 : -daysAgo}`);
   }
   return queries;
@@ -146,11 +147,23 @@ function failureOf(error: unknown): AnkiStatsFailure {
 }
 
 /**
- * One read of everything, from the bridge alone: the four card states in one call, then the day
- * searches in whole chunks of [ANKI_QUERIES_PER_CALL] — the bridge rejects a longer list outright.
- * The answers are positional, so a day the provider would not answer keeps its null in place instead
- * of sliding the rest of the window along.
+ * Twelve weeks of activity starting [from] days ago, in whole chunks of [ANKI_QUERIES_PER_CALL] — the
+ * bridge rejects a longer list outright. The answers are positional, so a day the provider would not
+ * answer keeps its null in place instead of sliding the rest of the window along.
  */
+async function readActivity(from: number): Promise<AnkiActivityDay[]> {
+  const searches = ankiActivityQueries(from);
+  const activity: AnkiActivityDay[] = [];
+  for (let start = 0; start < searches.length; start += ANKI_QUERIES_PER_CALL) {
+    const answers = await Anki.counts(searches.slice(start, start + ANKI_QUERIES_PER_CALL));
+    answers.forEach((cards, offset) => {
+      activity.push({daysAgo: from + start + offset, cards: cards ?? null});
+    });
+  }
+  return activity;
+}
+
+/** One read of everything, from the bridge alone: the four card states, then the latest twelve weeks. */
 async function readSnapshot(): Promise<AnkiStatsSnapshot> {
   const status = await Anki.status();
   if (status !== "ready") {
@@ -159,14 +172,7 @@ async function readSnapshot(): Promise<AnkiStatsSnapshot> {
   const counts = await Anki.counts(ankiStatsQueries());
   const at = (index: number): number | null => counts[index] ?? null;
 
-  const searches = ankiActivityQueries();
-  const activity: AnkiActivityDay[] = [];
-  for (let start = 0; start < searches.length; start += ANKI_QUERIES_PER_CALL) {
-    const answers = await Anki.counts(searches.slice(start, start + ANKI_QUERIES_PER_CALL));
-    answers.forEach((cards, offset) => {
-      activity.push({daysAgo: start + offset, cards: cards ?? null});
-    });
-  }
+  const activity = await readActivity(0);
 
   return {
     collection: {new: at(0), learning: at(1), young: at(2), mature: at(3)},
@@ -276,4 +282,43 @@ export function useAnkiStats(enabled = true): AnkiStatsState {
     data,
     refresh,
   };
+}
+
+/**
+ * The days before [snapshot]'s own twelve weeks, for a heatmap turned [page] pages back. Null while a
+ * page is still being read. Each page is read once per snapshot, because `daysAgo` counts from the
+ * study day the snapshot was read on. A page that cannot be read becomes unknown days, not zeros.
+ */
+export function useAnkiOlderActivity(
+  page: number,
+  snapshot: AnkiStatsSnapshot | null
+): AnkiActivityDay[] | null {
+  const [older, setOlder] = useState<{updatedAt: number; days: AnkiActivityDay[]} | null>(null);
+  const updatedAt = snapshot?.updatedAt ?? null;
+  const days = older != null && older.updatedAt === updatedAt ? older.days : [];
+  const missing = updatedAt != null && days.length < page * ANKI_ACTIVITY_DAYS;
+  const from = ANKI_ACTIVITY_DAYS + days.length;
+
+  useEffect(() => {
+    if (!missing || updatedAt == null) {
+      return;
+    }
+    let cancelled = false;
+    readActivity(from)
+      .catch(() =>
+        Array.from({length: ANKI_ACTIVITY_DAYS}, (_, offset) => ({daysAgo: from + offset, cards: null}))
+      )
+      .then((read) => {
+        if (cancelled) return;
+        setOlder((current) => ({
+          updatedAt,
+          days: [...(current?.updatedAt === updatedAt ? current.days : []), ...read],
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [missing, from, updatedAt]);
+
+  return missing ? null : days;
 }

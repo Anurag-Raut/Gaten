@@ -69,6 +69,9 @@ const NOT_STARTED_KEY = "stage0";
 /** How many weeks of activity the grid draws, and so how many columns it has. */
 const HEATMAP_WEEKS = 12;
 
+/** How many grids the reader can page through, the current one included: sixty weeks, a full year. */
+export const HEATMAP_PAGES = 5;
+
 /** Days in one column, Monday first: a column is one local calendar week. */
 const HEATMAP_ROWS = 7;
 
@@ -264,6 +267,8 @@ export interface HeatmapGrid {
   partial: boolean;
   /** What the cells count. */
   unit: ActivityUnit;
+  /** The dates the grid covers ("5 Oct – 27 Dec 2026"). */
+  range: string;
 }
 
 /** One day with somewhere to sit in the grid, before it is painted into a cell. */
@@ -280,8 +285,8 @@ interface PlacedDay {
  *
  * The columns are local calendar weeks, Monday first, and the last column is the week `now` falls in,
  * so today sits at its own weekday in the right-hand column and the days after it in that week are
- * empty slots rather than cells. The window's own edge works the same way: a day older than the first
- * column's Monday has no slot to sit in and is dropped, and because the figures and the chart have to
+ * empty slots rather than cells. Each [page] steps the whole grid twelve weeks further back. The
+ * window's own edge works the same way: a day older than the first column's Monday has no slot to sit in and is dropped, and because the figures and the chart have to
  * be the same set of days — a reader adding up the cells must reach the number printed above them —
  * `activeDays`, `cards` and `partial` are all counted over the days that were placed, never over the
  * whole read window. A few days of read beyond the grid cost nothing and keep the arithmetic simple.
@@ -294,9 +299,13 @@ interface PlacedDay {
 export function heatmap(
   activity: AnkiActivityDay[],
   now: number,
-  unit: ActivityUnit = "cards"
+  unit: ActivityUnit = "cards",
+  page = 0
 ): HeatmapGrid {
   const thisMonday = mondayOf(now);
+  const lastWeek = page * HEATMAP_WEEKS;
+  const first = dayBefore(thisMonday, (lastWeek + HEATMAP_WEEKS - 1) * HEATMAP_ROWS);
+  const last = page === 0 ? new Date(now) : dayBefore(thisMonday, (lastWeek - 1) * HEATMAP_ROWS + 1);
   const placed: PlacedDay[] = [];
 
   for (const day of activity) {
@@ -306,7 +315,7 @@ export function heatmap(
     const weeksBack = Math.round(
       (thisMonday - mondayOf(at.getTime())) / (HEATMAP_ROWS * DAY_MS)
     );
-    const column = HEATMAP_WEEKS - 1 - weeksBack;
+    const column = HEATMAP_WEEKS - 1 - (weeksBack - lastWeek);
     if (column < 0 || column >= HEATMAP_WEEKS) {
       continue;
     }
@@ -339,6 +348,9 @@ export function heatmap(
       answered.length === 0 ? null : answered.reduce((total, day) => total + day.cards, 0),
     partial: placed.some((day) => day.cards == null),
     unit,
+    range: `${first.getDate()} ${MONTH_LABELS[first.getMonth()]}${
+      first.getFullYear() === last.getFullYear() ? "" : ` ${first.getFullYear()}`
+    } – ${last.getDate()} ${MONTH_LABELS[last.getMonth()]} ${last.getFullYear()}`,
   };
 }
 

@@ -46,6 +46,7 @@ import {
   BarRow,
   CountLegend,
   Heatmap,
+  HeatmapPager,
   InlineUnavailable,
   Metric,
   MetricPair,
@@ -80,6 +81,7 @@ import {
   forecastTotalLabel,
   formatCount,
   heatmap,
+  HEATMAP_PAGES,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
@@ -88,6 +90,7 @@ import {
 } from "./model";
 import {
   ANKI_ACTIVITY_DAYS,
+  useAnkiOlderActivity,
   useAnkiStats,
   type AnkiStatsFailure,
   type AnkiStatsSnapshot,
@@ -461,6 +464,8 @@ export function AnalyticsScreen({
   // The heatmap's open day, by the day's own offset, so a refresh that redraws the same day keeps
   // the detail open on the fresh count and a day that disappears closes it on its own.
   const [selectedDayAgo, setSelectedDayAgo] = useState<number | null>(null);
+  // How many twelve-week pages back the heatmap is turned; 0 ends today.
+  const [activityPage, setActivityPage] = useState(0);
   // Which source the study-activity grid draws, once the reader has chosen; until then the grid
   // follows whichever source has numbers (Anki first). The two are never summed.
   const [activityChoice, setActivityChoice] = useState<"anki" | "wanikani" | null>(null);
@@ -533,13 +538,20 @@ export function AnalyticsScreen({
     wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
       ? "wanikani"
       : "anki";
+  const olderAnki = useAnkiOlderActivity(activitySource === "anki" ? activityPage : 0, ankiData);
   const grid =
     activitySource === "wanikani"
       ? waniKaniActivity == null
         ? null
-        : heatmap(waniKaniDays(waniKaniActivity, now, ANKI_ACTIVITY_DAYS), now, "subjects")
+        : heatmap(
+            waniKaniDays(waniKaniActivity, now, ANKI_ACTIVITY_DAYS * (activityPage + 1)),
+            now,
+            "subjects",
+            activityPage
+          )
       : ankiData != null
-        ? heatmap(ankiData.activity, now)
+        ? // A page still being read draws no days at all, so its figures are dashes and not part-sums.
+          heatmap(olderAnki == null ? [] : [...ankiData.activity, ...olderAnki], now, "cards", activityPage)
         : null;
 
   // --- Anki -----------------------------------------------------------------
@@ -862,11 +874,23 @@ export function AnalyticsScreen({
                 }}
                 entrance={activitySource === "wanikani" ? wkEntrance : ankiEntrance}
               />
-              <Heatmap
-                columns={grid.columns}
-                selectedDayAgo={selectedDayAgo}
-                onSelectDay={toggleDay}
-              />
+              <HeatmapPager
+                range={grid.range}
+                page={activityPage}
+                pages={HEATMAP_PAGES}
+                busy={activitySource === "anki" && olderAnki == null}
+                onPage={(page) => {
+                  setActivityPage(page);
+                  setSelectedDayAgo(null);
+                }}
+              >
+                <Heatmap
+                  columns={grid.columns}
+                  range={grid.range}
+                  selectedDayAgo={selectedDayAgo}
+                  onSelectDay={toggleDay}
+                />
+              </HeatmapPager>
               {grid.partial && (
                 <Note>
                   {activitySource === "wanikani" ? "Older days may be incomplete." : "Some days unknown."}
