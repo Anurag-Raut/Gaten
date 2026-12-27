@@ -1,4 +1,4 @@
-/* Gaten website — shared behaviour: theme toggle, circle-to-look-up, demo player. */
+/* Gaten website — shared behaviour: theme toggle, circle-to-look-up, workflow clips. */
 (function () {
   "use strict";
 
@@ -58,33 +58,15 @@
 
   // word: [reading, part of speech, meaning, note]
   var WORDS = {
-    "なるほど": ["なるほど", "Adverb, interjection", "I see; indeed", ""],
-    "合点": ["がてん", "Noun, suru verb", "understanding, consent", "合点がいく: to make sense, to click"],
-    "いく": ["いく", "Godan verb", "to go", "いった is the past form. 合点がいく: to make sense"],
     "待つ": ["まつ", "Godan verb", "to wait", "待って is the te-form, used here as “wait!”"],
     "まだ": ["まだ", "Adverb", "still; not yet", ""],
     "終わる": ["おわる", "Godan verb", "to end, to finish", "終わってない: is not over"],
     "ドキッ": ["どきっ", "Adverb, sound effect", "with a start", "A heart that skips a beat"],
     "夕焼け": ["ゆうやけ", "Noun", "sunset glow", ""],
-    "帰り道": ["かえりみち", "Noun", "the way home", ""],
-    "宿屋": ["やどや", "Noun", "inn", ""],
-    "主人": ["しゅじん", "Noun", "master; owner", "宿屋の主人: innkeeper"],
-    "先": ["さき", "Noun", "ahead; beyond", ""],
-    "洞窟": ["どうくつ", "Noun", "cave, cavern", ""],
-    "古い": ["ふるい", "I-adjective", "old", ""],
-    "剣": ["けん", "Noun", "sword", ""],
-    "眠る": ["ねむる", "Godan verb", "to sleep; to lie buried", "眠っている: lies sleeping"],
-    "窓": ["まど", "Noun", "window", ""],
-    "景色": ["けしき", "Noun", "scenery, view", ""],
-    "とても": ["とても", "Adverb", "very", ""],
-    "綺麗": ["きれい", "Na-adjective", "pretty, beautiful", ""]
+    "帰り道": ["かえりみち", "Noun", "the way home", ""]
   };
-  var COUNTS = ["No words", "One word", "Two words", "Three words", "Four words", "Five words", "Six words", "Seven words", "Eight words", "Nine words", "Ten words"];
   var SVG_NS = "http://www.w3.org/2000/svg";
-  var found = []; // words looked up on this page, in order
   var added = new Set();
-  var deckList = document.querySelector("[data-deck-list]");
-  var deckCount = document.querySelector("[data-deck-count]");
 
   function el(tag, className, text, lang) {
     var node = document.createElement(tag);
@@ -121,15 +103,6 @@
     if (entry[3]) sheet.append(el("p", "note", entry[3]));
     sheet.append(addButton(word));
     slot.replaceChildren(sheet);
-  }
-
-  function remember(word) {
-    if (!deckList || found.includes(word)) return;
-    found.push(word);
-    var row = el("li");
-    row.append(el("b", "", word, "ja"), el("span", "", WORDS[word][0], "ja"), el("span", "", WORDS[word][2]), addButton(word));
-    deckList.append(row);
-    deckCount.textContent = COUNTS[found.length] || found.length + " words";
   }
 
   document.addEventListener("click", function (event) {
@@ -177,7 +150,7 @@
 
   /*
    * Wires one circling surface: a mouse or pen draws a freehand loop, a tap or Enter draws one for
-   * you. Either way the word inside is looked up into the section's sheet and joins the word list.
+   * you. Either way the word inside is looked up into the section's sheet.
    * Touch only taps, so a finger can still scroll the page.
    */
   function setUpInk(ink) {
@@ -221,14 +194,11 @@
       active = node;
       words.forEach(function (word) { word.setAttribute("aria-pressed", String(word === node)); });
       if (slot) fillSheet(slot, node.dataset.w, animate);
-      remember(node.dataset.w);
     }
 
     function choose(node) {
       lookUp(node, true);
       drawAround(node, true);
-      ink.classList.add("tried");
-      page.dispatchEvent(new CustomEvent("lookup"));
     }
 
     words.forEach(function (word) {
@@ -284,8 +254,6 @@
       });
       if (best) {
         lookUp(best, true);
-        ink.classList.add("tried");
-        page.dispatchEvent(new CustomEvent("lookup"));
         return;
       }
       svg.setAttribute("class", "loop miss");
@@ -319,54 +287,63 @@
 
   document.querySelectorAll("[data-ink]").forEach(setUpInk);
 
-  // The train is the video: a lookup pauses it, as the app does.
-  var train = document.querySelector("[data-train]");
-  if (train) {
-    var resume = train.querySelector("[data-resume]");
-    train.addEventListener("lookup", function () {
-      train.classList.add("paused");
-      resume.hidden = false;
-    });
-    resume.addEventListener("click", function () {
-      train.classList.remove("paused");
-      resume.hidden = true;
-    });
-  }
+  /* Workflow clips --------------------------------------------------------- */
 
-  /* Click-to-play demo ---------------------------------------------------- */
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var demo = document.querySelector("[data-demo]");
-  if (demo) {
-    var playButton = demo.querySelector("[data-demo-play]");
-    var stopButton = demo.querySelector("[data-demo-stop]");
-    var stage = demo.querySelector("[data-demo-stage]");
-    var animatedImage = null;
+  /*
+   * Wires one workflow: its clip plays while it is on screen, the step being shown is highlighted,
+   * and choosing a step jumps the clip to it. A clip the visitor paused stays paused.
+   */
+  function setUpFlow(flow) {
+    var video = flow.querySelector("video");
+    var toggle = flow.querySelector("[data-toggle]");
+    var steps = Array.from(flow.querySelectorAll("[data-t]"));
+    var link = document.querySelector('.flow-nav a[href="#' + flow.id + '"]');
+    var stopped = calm;
 
-    function stopDemo() {
-      if (animatedImage && animatedImage.parentNode) {
-        animatedImage.parentNode.removeChild(animatedImage);
-      }
-      animatedImage = null;
-      if (playButton) playButton.hidden = false;
-      if (stopButton) stopButton.hidden = true;
+    function play() {
+      video.play().catch(function () { /* Autoplay is blocked: the Play button still works. */ });
     }
 
-    if (playButton && stage) {
-      playButton.addEventListener("click", function () {
-        if (animatedImage) return;
-        animatedImage = document.createElement("img");
-        animatedImage.src = demo.dataset.src || "./assets/demo.webp";
-        animatedImage.alt = "Gaten screen lookup demo";
-        animatedImage.className = "demo-media";
-        animatedImage.setAttribute("data-demo-media", "");
-        stage.appendChild(animatedImage);
-        playButton.hidden = true;
-        if (stopButton) stopButton.hidden = false;
+    function markStep() {
+      var now = steps.filter(function (step) { return video.currentTime >= Number(step.dataset.t); }).pop();
+      steps.forEach(function (step) {
+        if (step === now) step.setAttribute("aria-current", "step");
+        else step.removeAttribute("aria-current");
       });
     }
 
-    if (stopButton) {
-      stopButton.addEventListener("click", stopDemo);
-    }
+    video.controls = false;
+    video.muted = true;
+    toggle.hidden = false;
+    video.addEventListener("timeupdate", markStep);
+    video.addEventListener("play", function () { toggle.textContent = "Pause"; });
+    video.addEventListener("pause", function () { toggle.textContent = "Play"; });
+    toggle.addEventListener("click", function () {
+      stopped = !video.paused;
+      if (stopped) video.pause();
+      else play();
+    });
+    steps.forEach(function (step) {
+      step.addEventListener("click", function () {
+        stopped = false;
+        video.currentTime = Number(step.dataset.t) + 0.05;
+        play();
+      });
+    });
+
+    new IntersectionObserver(function (entries) {
+      if (!entries[0].isIntersecting) video.pause();
+      else if (!stopped) play();
+    }, { threshold: 0.5 }).observe(video);
+
+    // The workflow crossing the middle of the window is the current one in the pinned bar.
+    new IntersectionObserver(function (entries) {
+      if (entries[0].isIntersecting) link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }, { rootMargin: "-50% 0px -50% 0px" }).observe(flow);
   }
+
+  document.querySelectorAll("[data-flow]").forEach(setUpFlow);
 })();
