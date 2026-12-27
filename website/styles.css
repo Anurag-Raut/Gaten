@@ -682,6 +682,13 @@ button {
   --key: var(--on-primary);
   --container: 1240px;
   --space: clamp(72px, 10vw, 136px);
+  --stage: #E9E8FA; /* the clips are rendered on this same colour */
+}
+
+:root[data-theme="dark"] { --stage: #1E1C3D; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --stage: #1E1C3D; }
 }
 
 ::selection {
@@ -830,7 +837,7 @@ main p {
 
 .home .site-header { position: static; }
 
-.hero { padding: clamp(20px, 3vh, 48px) 0 clamp(24px, 4vh, 56px); overflow: clip; }
+.hero { position: relative; padding: clamp(20px, 3vh, 48px) 0 clamp(24px, 4vh, 56px); overflow: clip; }
 
 .hero-grid {
   display: grid;
@@ -839,8 +846,12 @@ main p {
   gap: clamp(32px, 7vw, 112px);
 }
 
+/* The stage behind the phone runs to the edge of the window. */
+.hero::before { content: ""; position: absolute; inset: 0 0 0 auto; width: 43%; background: var(--stage); }
+.hero-grid { position: relative; }
+
 .hero-copy h1 {
-  max-width: 11em;
+  max-width: 9.2em;
   font-size: clamp(2.5rem, 5.2vw, 4.5rem);
   font-weight: 700;
   line-height: 1.05;
@@ -852,7 +863,7 @@ main p {
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 .hero-meta { margin-top: 16px; color: var(--muted); font-size: 14px; }
 
-.demo { width: 330px; margin-right: clamp(0px, 4vw, 64px); }
+.demo { width: 330px; margin-right: max(-120px, 21.5vw - 165px - 40px - max(0px, 50vw - 620px)); }
 .hint { margin-bottom: 14px; color: var(--primary); font-size: 18px; text-align: center; }
 .hint-touch, .no-js .hint { display: none; }
 
@@ -970,7 +981,7 @@ main p {
 .flow-lead { max-width: 32em; margin-top: 14px; color: var(--muted); font-size: 18px; }
 
 .flow-clip { position: relative; grid-column: 2; grid-row: 1 / span 2; align-self: center; }
-.flow-clip video { width: 100%; height: auto; aspect-ratio: 720 / 700; border-radius: var(--radius-card); background: #F3F2FB; }
+.flow-clip video { width: 100%; height: auto; aspect-ratio: 1; border-radius: 28px; background: #E9E8FA; }
 
 .flow-toggle {
   position: absolute;
@@ -1018,6 +1029,7 @@ main p {
   color: var(--muted);
   font-size: 15px;
   font-weight: 600;
+  line-height: 1;
 }
 
 .flow li b { font-size: 18px; line-height: 1.4; }
@@ -1150,13 +1162,27 @@ main p {
 
 .faq { padding: var(--space) 0; scroll-margin-top: 40px; }
 
-.close { padding: 0 0 var(--space); }
+.close { padding: clamp(64px, 8vw, 104px) 0; background: #4338CA; }
+.close .container { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px 48px; }
+.close h2 { color: #FFFFFF; }
+.close .hero-actions { margin: 0; }
+.close .btn { border-color: #FFFFFF; background: #FFFFFF; color: #3730A3; }
+.close .btn:hover { border-color: #E0E7FF; background: #E0E7FF; }
+.close .btn-secondary { border-color: rgb(255 255 255 / 0.5); background: none; color: #FFFFFF; }
+.close .btn-secondary:hover { border-color: #FFFFFF; background: rgb(255 255 255 / 0.12); color: #FFFFFF; }
+.close :focus-visible { outline-color: #FFFFFF; }
 
 /* Smaller screens */
 
 @media (max-width: 960px) {
   .site-nav { display: none; }
   .container { padding-left: 24px; padding-right: 24px; }
+  .hero-grid { grid-template-columns: minmax(0, 1fr); }
+  .hero { padding-bottom: 0; }
+  .hero::before { display: none; }
+  .demo { position: relative; isolation: isolate; padding: 28px 0 36px; }
+  .demo::before { content: ""; position: absolute; inset: 0 -50vw; z-index: -1; background: var(--stage); }
+  .demo { width: min(330px, 100%); margin: 0 auto; }
   .privacy-grid, .faq-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -1164,9 +1190,8 @@ main p {
   .container { padding-left: 18px; padding-right: 18px; }
   .theme-toggle { width: 40px; padding: 0; justify-content: center; }
   .theme-toggle .theme-toggle-label { display: none; }
-  .hero-grid, .flow, .also-grid { grid-template-columns: minmax(0, 1fr); }
+  .flow, .also-grid { grid-template-columns: minmax(0, 1fr); }
   .hero-lead { font-size: 18px; }
-  .demo { width: min(330px, 100%); margin: 0 auto; }
   .flow-nav .container { gap: 0 12px; }
   .flow-nav a { padding: 12px 0 10px; text-align: center; }
   .flow-nav b { font-size: 17px; }
@@ -1183,6 +1208,7 @@ main p {
 }
 
 @media (max-width: 479px) {
+  .hero-actions { width: 100%; }
   .hero-actions .btn { width: 100%; }
   .footer-top { flex-direction: column; align-items: flex-start; }
 }
