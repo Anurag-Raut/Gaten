@@ -2,6 +2,11 @@
 
 If the user asks to create, publish, monitor, or retry an internal testing release, follow [.github/DEPLOYMENT.md](.github/DEPLOYMENT.md). Use its agent CLI procedure.
 
+- Before every internal testing build, increment the release number and merge that change into `dev`. Never publish two builds with the same release number.
+- For every release, merge `dev` into `main`. Title the pull request `Release X.Y.Z` and list the changes in its body.
+- Title the GitHub release `Gaten X.Y.Z`. Start the notes with the list of changes. Do not use a date or an `internal-...` tag as the title.
+- Keep the Releases page for app builds and OCR model weights. Do not create releases for pull request evidence.
+
 # Temporary development artifacts
 
 Keep pull request descriptions, implementation plans, scratch notes, logs, and visual evidence outside the repository. Store them in a task-specific folder under `/tmp`. Put descriptions and verification details in the pull request body. Upload visual evidence as pull request attachments. Do not commit temporary artifacts unless the user explicitly asks. This rule does not apply to app assets or maintained documentation.
