@@ -23,6 +23,16 @@ export interface ReleaseNote {
 
 /** Newest first is only a reading aid; lookup is by exact version name. */
 export const RELEASE_NOTES: Readonly<Record<string, ReleaseNote>> = {
+  "0.6.3": {
+    highlights: [
+      "Page back through a year of study activity in Analytics with the left and right buttons.",
+      "The heatmap and the daily streak count WaniKani study done outside Gaten.",
+      "Kanji and word pages show the WaniKani mnemonic for each reading, including kun'yomi.",
+      "Tap a kanji under Kanji composition to open it.",
+      "WaniKani lessons mix radicals, kanji and vocabulary.",
+      "The Home streak updates as soon as you finish an Anki review.",
+    ],
+  },
   "0.6.2": {
     highlights: [
       "Live captions can now use Gemini with your own API key.",
