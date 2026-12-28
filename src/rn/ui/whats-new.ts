@@ -23,6 +23,11 @@ export interface ReleaseNote {
 
 /** Newest first is only a reading aid; lookup is by exact version name. */
 export const RELEASE_NOTES: Readonly<Record<string, ReleaseNote>> = {
+  "0.6.4": {
+    highlights: [
+      "Today's progress on the WaniKani page counts reviews and lessons done outside Gaten.",
+    ],
+  },
   "0.6.3": {
     highlights: [
       "Page back through a year of study activity in Analytics with the left and right buttons.",

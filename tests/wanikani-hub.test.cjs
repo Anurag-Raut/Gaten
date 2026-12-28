@@ -20,7 +20,7 @@ function loadTypeScript(relativePath, mockedRequire = () => ({})) {
   return module.exports;
 }
 
-const {deriveWaniKaniHub, hubLevelLabel} = loadTypeScript('src/rn/ui/review/wanikani-hub-model.ts', (name) =>
+const {deriveWaniKaniHub, hubLevelLabel, todayProgress} = loadTypeScript('src/rn/ui/review/wanikani-hub-model.ts', (name) =>
   name === './review-store' ? {LESSON_BATCH_SIZE: 5} : {},
 );
 const now = 1_800_000_000_000;
@@ -824,6 +824,51 @@ test('finishing a review reads the hub counts only after the outbox has sent its
   assert.equal(statsReads, 2);
   assert.equal(store.getState().step.summary.dueNow, 31);
   assert.equal(store.getState().step.summary.lessonsNow, 4);
+});
+
+test("today's progress is the whole account's, and never fewer than this device counted", () => {
+  const device = {dailyLimit: 15, learnedToday: 2, reviewedToday: 5, activityDate: '2026-12-28', activityFailure: null};
+  const account = {date: '2026-12-28', reviewed: 69, lessons: 20, synced: true};
+  const progress = (patch) => {
+    const {loading, reviewed, learned, note} = todayProgress(hub(patch), '2026-12-28');
+    return [loading, reviewed, learned, note];
+  };
+  assert.deepEqual(progress({learningPreferences: device}), [true, null, null, null]);
+  assert.deepEqual(progress({learningPreferences: device, todayStudy: account}), [false, 69, 20, null]);
+  assert.deepEqual(
+    progress({learningPreferences: device, todayStudy: {...account, reviewed: 1, lessons: 0, synced: false}}),
+    [false, 5, 2, 'May miss study done outside Gaten.'],
+  );
+  // Yesterday's counts, from either source, are not today's.
+  assert.deepEqual(
+    progress({
+      learningPreferences: {...device, activityDate: '2026-12-27'},
+      todayStudy: {...account, date: '2026-12-27'},
+    }),
+    [false, null, null, 'Not available for today.'],
+  );
+});
+
+test("the hub reads today's study after the stats, and asks WaniKani only when that read worked", async () => {
+  const calls = [];
+  let answer = {...availableStats(), stale: false};
+  const store = mockStore({
+    isConfigured: async () => true,
+    refreshStats: async () => { calls.push('stats'); return answer; },
+    todayStudy: async (sync) => {
+      calls.push(`today:${sync}`);
+      return {date: '2026-12-28', reviewed: 69, lessons: 20, synced: sync};
+    },
+  });
+  store.openWaniKani();
+  await until(() => store.getState().step.todayStudy != null, "today's study");
+  assert.deepEqual(calls, ['stats', 'today:true']);
+  assert.equal(store.getState().step.todayStudy.reviewed, 69);
+
+  answer = {...answer, stale: true, failure: 'OFFLINE'};
+  store.retryWaniKaniSync();
+  await until(() => calls.length === 4, 'the second read');
+  assert.deepEqual(calls.slice(2), ['stats', 'today:false']);
 });
 
 test('an outbox drain from outside the hub refresh re-reads both rows and the daily budget', async () => {

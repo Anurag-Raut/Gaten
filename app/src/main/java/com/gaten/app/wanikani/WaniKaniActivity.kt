@@ -21,6 +21,17 @@ data class WaniKaniActivitySummary(
     val knownFrom: String?
 )
 
+/** What the account did on [date], the local calendar day (`YYYY-MM-DD`), wherever it was done. */
+data class WaniKaniTodayStudy(
+    val date: String,
+    /** Distinct subjects reviewed, with the answers still waiting on this device to be sent. */
+    val reviewed: Int,
+    /** Lessons started. */
+    val lessons: Int,
+    /** Whether the assignments were just read from WaniKani; false when only the device's copy answered. */
+    val synced: Boolean
+)
+
 /** One subject the account did a lesson or a review of at [at], epoch milliseconds. */
 internal data class StudyEvent(val subjectId: Int, val at: Long)
 
@@ -30,8 +41,8 @@ internal data class StudyEvents(val since: Long, val events: Set<StudyEvent>)
 /**
  * The review times seen in `GET /review_statistics`, kept because WaniKani does not keep them.
  *
- * WaniKani stores no review log. A statistic only carries its subject's first review (`created_at`)
- * and latest one (`data_updated_at`), and the latest moves on with the next review. Remembering each
+ * WaniKani stores no review log. A statistic only carries when its subject was started (`created_at`)
+ * and last reviewed (`data_updated_at`), and the latest moves on with the next review. Remembering each
  * one as it is seen stops a past day from emptying when its subjects are reviewed again.
  */
 internal class WaniKaniActivityStore(private val file: File) {
@@ -94,6 +105,33 @@ internal fun studyActivity(
         .toSortedMap()
         .map { (day, subjects) -> day to subjects.distinct().size }
     return WaniKaniActivitySummary(perDay, seen?.let { dayOf(it.since) })
+}
+
+/**
+ * Today's reviews and lessons apart, from the same on-device records as [studyActivity] plus the
+ * [pending] answers WaniKani has not been sent yet. A subject reviewed twice counts once.
+ */
+internal fun todayStudy(
+    ledger: List<LedgerEntry>,
+    pending: List<PendingReview>,
+    seen: StudyEvents?,
+    assignments: Collection<StoredAssignment>,
+    zone: ZoneId,
+    now: Long,
+    synced: Boolean
+): WaniKaniTodayStudy {
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val reviewed = HashSet<Int>()
+    ledger.filter { it.createdAt >= start }.mapTo(reviewed) { it.subjectId }
+    pending.filter { it.completedAt >= start }.mapTo(reviewed) { it.subjectId }
+    seen?.events.orEmpty().filter { it.at >= start }.mapTo(reviewed) { it.subjectId }
+    return WaniKaniTodayStudy(
+        date = today.toString(),
+        reviewed = reviewed.size,
+        lessons = assignments.count { !it.hidden && it.startedAt >= start },
+        synced = synced
+    )
 }
 
 /** Where one account's store lives: with its assignment copy, in the cache `disconnect` deletes. */

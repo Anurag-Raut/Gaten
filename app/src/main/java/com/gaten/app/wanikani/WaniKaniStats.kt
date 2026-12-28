@@ -456,8 +456,9 @@ internal class WaniKaniStats(
 
     /** Keeps the review times [rows] carry, and says whether it could; see [WaniKaniActivityStore]. */
     private fun saveActivity(token: String, rows: List<StatisticRow>): Boolean {
-        val seen = rows.filterIsInstance<StatisticRow.Kept>().flatMap { row ->
-            listOfNotNull(row.firstReviewAt, row.lastReviewAt).map { StudyEvent(row.statistic.subjectId, it) }
+        // A lesson creates its statistic with no answers in it: that is not a review.
+        val seen = rows.filterIsInstance<StatisticRow.Kept>().filter { it.statistic.attempts > 0 }.flatMap { row ->
+            listOfNotNull(row.createdAt, row.lastReviewAt).map { StudyEvent(row.statistic.subjectId, it) }
         }
         return activityStore(token).add(seen, now())
     }

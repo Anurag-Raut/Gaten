@@ -633,8 +633,9 @@ hairlines, no card or tint. Each block has its own help target (`About today's f
   deck, with repeated ratings counted once — beside **`Ready now`** — the cards due now in the study
   decks the reader selected. The two figures have different scopes and never form a completion
   percentage. A `New / Learn. / Review` ready distribution sits under them.
-- **WaniKani** states **`Items reviewed`** and **`Lessons learned`**, both device-local and bounded by
-  local midnight. The two captions carry accent swatches at intensity 1 and 0.42, and they key **one
+- **WaniKani** states **`Items reviewed`** and **`Lessons learned`** for the whole account, in Gaten or
+  anywhere else, bounded by local midnight. When WaniKani could not be asked, the device's own counts
+  stand with a note that they may miss study done outside Gaten. The two captions carry accent swatches at intensity 1 and 0.42, and they key **one
   segmented bar** that breaks the day's completed work into reviews and lessons. That bar states no
   count and is not a completion percentage: a zero day draws its neutral track, and a figure that could
   not be read draws no bar at all and says why.

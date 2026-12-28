@@ -352,6 +352,18 @@ export interface WaniKaniActivity {
   knownFrom: string | null;
 }
 
+/** What the account did today, in Gaten, on wanikani.com or in another app. */
+export interface WaniKaniTodayStudy {
+  /** The local calendar day the counts belong to, `YYYY-MM-DD`. */
+  date: string;
+  /** Distinct subjects reviewed, including answers still waiting on this device to be sent. */
+  reviewed: number;
+  /** Lessons started. */
+  lessons: number;
+  /** False when WaniKani did not answer, so study done outside Gaten may be missing. */
+  synced: boolean;
+}
+
 /** One sentence a vocabulary lesson is taught with: the Japanese, and its English. */
 export interface WaniKaniContextSentence {
   japanese: string;
@@ -610,6 +622,7 @@ interface GatenWaniKaniNative {
     statuses: WaniKaniSubjectStatus[];
   }>;
   studyActivity(): Promise<WaniKaniActivity>;
+  todayStudy(sync: boolean): Promise<WaniKaniTodayStudy | null>;
 }
 
 const GatenWaniKani = NativeModules.GatenWaniKani as GatenWaniKaniNative;
@@ -872,4 +885,12 @@ export function subjectStatuses(
 /** Subjects studied per local day, from the device's own copies: no request is made. */
 export function studyActivity(): Promise<WaniKaniActivity> {
   return GatenWaniKani.studyActivity();
+}
+
+/**
+ * Today's reviews and lessons for the account, or null with no token. `sync` reads the changed
+ * assignments from WaniKani first. The review times come from the stats read, so make that one first.
+ */
+export function todayStudy(sync: boolean): Promise<WaniKaniTodayStudy | null> {
+  return GatenWaniKani.todayStudy(sync);
 }

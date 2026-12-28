@@ -73,6 +73,7 @@ import type {
   WaniKaniFailure,
   WaniKaniLessonItem,
   WaniKaniLearningPreferences,
+  WaniKaniTodayStudy,
   WaniKaniLessonOverview,
   WaniKaniSavedLesson,
   WaniKaniReviewItem,
@@ -283,6 +284,8 @@ export interface WaniKaniHubState {
   lessonOverview?: WaniKaniLessonOverview | null;
   learningPreferences?: WaniKaniLearningPreferences | null;
   learningPreferencesFailed?: boolean;
+  /** The account's own reviews and lessons today, wherever they were done; null until first read. */
+  todayStudy?: WaniKaniTodayStudy | null;
   sessionFinished?: boolean;
   /** Finished answers kept on the device and not yet at WaniKani, and any WaniKani refused. */
   outbox?: WaniKaniOutboxState | null;
@@ -1278,6 +1281,28 @@ class ReviewStore {
     if (this.state.step.kind === "wkHome") this.set({step: this.hubStep()});
   }
 
+  /**
+   * Reads the account's own reviews and lessons today. It follows the stats read, which brings the
+   * review times to the device; when that one failed, no further request is made and the device's
+   * copies answer alone, marked as not synced. A read that fails still settles the figures.
+   */
+  private async readTodayStudy(request: number): Promise<void> {
+    const {status, stale, failure, snapshot} = getWaniKaniStats();
+    const fresh = status === "ready" && !stale && failure == null;
+    let today: WaniKaniTodayStudy | null = null;
+    try {
+      today = await WaniKani.todayStudy(fresh);
+    } catch {
+      today = null;
+    }
+    if (request !== this.hubRequest || this.state.step.kind !== "wkHome") return;
+    // The review times come with the recall section, which can be missing from a stats read that worked.
+    const synced = today != null && today.synced && snapshot?.recall != null;
+    this.set({step: this.hubStep({
+      todayStudy: {date: "", reviewed: 0, lessons: 0, ...today, synced},
+    })});
+  }
+
   /** A deck removed in Settings must not resume through an old session retained by the store. */
   studyDeckSelectionChanged(ids: number[] | null) {
     if (ids != null && this.state.deck != null && !ids.includes(this.state.deck.id)) {
@@ -1395,6 +1420,7 @@ class ReviewStore {
       lessonOverview: this.lessonOverview,
       learningPreferences: step?.learningPreferences ?? null,
       learningPreferencesFailed: step?.learningPreferencesFailed ?? false,
+      todayStudy: step?.todayStudy ?? null,
       sessionFinished: step?.sessionFinished ?? false,
       outbox: this.outbox,
       pendingAction: this.pendingAction,
@@ -1489,6 +1515,7 @@ class ReviewStore {
       learningPreferences: learning.preferences,
       learningPreferencesFailed: learning.failed,
     })});
+    void this.readTodayStudy(request);
     // The budget read above gave a reset another window: take the store as it stands now, not as it
     // stood when the read finished, so an account forgotten mid-flight is not shown as current.
     const stats = getWaniKaniStats();

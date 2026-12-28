@@ -993,6 +993,34 @@ class GatenWaniKaniModule(
     }
 
     /**
+     * The account's reviews and lessons today, wherever they were done: `{ date: "YYYY-MM-DD",
+     * reviewed, lessons, synced }`, or null with no token. `sync` reads the changed assignments from
+     * WaniKani first; `synced` is false when that read was not made or failed.
+     */
+    @ReactMethod
+    fun todayStudy(sync: Boolean, promise: Promise) {
+        scope.launch {
+            try {
+                val today = WaniKaniRepository.todayStudy(reactApplicationContext, sync)
+                promise.resolve(
+                    today?.let {
+                        Arguments.createMap().apply {
+                            putString("date", it.date)
+                            putInt("reviewed", it.reviewed)
+                            putInt("lessons", it.lessons)
+                            putBoolean("synced", it.synced)
+                        }
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                promise.reject(CODE_REPOSITORY, e.message ?: "WaniKani failed", e)
+            }
+        }
+    }
+
+    /**
      * The lesson queue: the subjects waiting to be learned, for the lesson screen to teach and quiz
      * one after another. Same shape and same states as [reviewQueue], against the lessons filter.
      */

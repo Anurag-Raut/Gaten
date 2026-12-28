@@ -41,18 +41,11 @@ import {
   type DistributionPart,
 } from "../analytics/ink";
 import type {WaniKaniHubState} from "./review-store";
-import type {WaniKaniLearningPreferences} from "../../native/GatenWaniKani";
-import {deriveWaniKaniHub, hubLevelLabel, type HubModuleModel} from "./wanikani-hub-model";
+import {deriveWaniKaniHub, hubLevelLabel, todayProgress, type HubModuleModel} from "./wanikani-hub-model";
 import {BusySpinner, SectionCaption, StudyRow, SuccessCheck} from "./review-ui";
 import {ProviderSetupHelp} from "./provider-setup-help";
 
-/**
- * Today's activity fields are optional in the bridge type: an older native side (or a test bridge)
- * may not carry them at all, in which case nothing is claimed about today. `activityDate` stamps the
- * local calendar day the counts belong to, as `YYYY-MM-DD`.
- */
-
-/** The device's local calendar day, in the same `YYYY-MM-DD` form the activity stamp uses. */
+/** The device's local calendar day, in the same `YYYY-MM-DD` form the native counts are stamped with. */
 function localDayKey(now: Date): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
@@ -226,24 +219,8 @@ export function WaniKaniHome({
     });
   }
 
-  // Today's two device-local figures. Each is shown only when the read that produced it succeeded
-  // and is stamped with today's own date; anything else is a dash with the reason beside it.
-  const prefs: WaniKaniLearningPreferences | null = hub.learningPreferences ?? null;
-  const prefsFailed = hub.learningPreferencesFailed === true;
-  const storageFailed = prefs?.activityFailure === "STORAGE";
-  const datedToday = prefs?.activityDate === localDayKey(new Date());
-  const reviewed =
-    prefs != null && !prefsFailed && datedToday && !storageFailed && typeof prefs.reviewedToday === "number"
-      ? prefs.reviewedToday
-      : null;
-  const learned =
-    prefs != null && !prefsFailed && datedToday && !storageFailed ? prefs.learnedToday : null;
-  const hintFor = (known: boolean): string | null => {
-    if (prefs == null) return prefsFailed ? "Couldn't read your settings." : "Checking";
-    if (storageFailed) return "Couldn't read today's activity.";
-    if (!datedToday) return "Not available for today.";
-    return known ? null : "Not tracked yet on this device.";
-  };
+  // Today's two figures for the whole account. A figure nobody could read is a dash with its reason.
+  const {loading: todayLoading, reviewed, learned, note: todayNote} = todayProgress(hub, localDayKey(new Date()));
   // Both today counts at once, so the bar below has one honest denominator: the day's completed
   // activity. Either figure unknown means no bar — the metric pair already says why.
   const today =
@@ -272,9 +249,6 @@ export function WaniKaniHome({
   // The analytics page's one-shot entrance: the figures sweep in once, when the first of them is
   // actually known, and never replay on a refresh.
   const entrance = useAnalyticsEntrance(reviewed != null || learned != null);
-  // Nothing about today has been read yet (and no read has failed): the block is a placeholder, not
-  // a pair of dashes. Once a read lands — or fails — the real figures and their reasons take over.
-  const todayLoading = prefs == null && !prefsFailed;
   const pressFor = (model: HubModuleModel) => {
     switch (model.tap) {
       case "reviews":
@@ -440,14 +414,14 @@ export function WaniKaniHome({
                 count: reviewed == null ? null : {value: reviewed},
                 caption: "Items reviewed",
                 swatch: {color: colors.accent, opacity: TODAY_INTENSITY[0]},
-                note: hintFor(reviewed != null),
+                note: todayNote,
               }}
               right={{
                 value: learned == null ? "—" : String(learned),
                 count: learned == null ? null : {value: learned},
                 caption: "Lessons learned",
                 swatch: {color: colors.accent, opacity: TODAY_INTENSITY[1]},
-                note: hintFor(learned != null),
+                note: todayNote,
               }}
               entrance={entrance}
             />
@@ -509,12 +483,12 @@ export function WaniKaniHome({
           }
         >
           <Text style={[styles.dialogParagraph, {color: colors.onSurfaceVariant}]}>
-            Counts include distinct items reviewed and lessons learned in Gaten on this device today.
-            Repeated reviews of an item count once.
+            Counts include every item reviewed and lesson learned on your WaniKani account today: in
+            Gaten, on wanikani.com or in another app. Repeated reviews of an item count once.
           </Text>
           <Text style={[styles.dialogParagraph, {color: colors.onSurfaceVariant}]}>
-            Today resets at local midnight. Review tracking starts with this version; activity from
-            WaniKani or other devices is not included.
+            Today resets at local midnight. Your daily lesson goal counts only lessons learned in Gaten
+            on this device.
           </Text>
         </DialogShell>
       )}
