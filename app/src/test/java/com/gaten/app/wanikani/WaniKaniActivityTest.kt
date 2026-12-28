@@ -62,6 +62,31 @@ class WaniKaniActivityTest {
     }
 
     @Test
+    fun `today keeps reviews and lessons apart, counts each subject once and starts at local midnight`() {
+        fun pending(subjectId: Int, at: String) = PendingReview(subjectId, subjectId, 0, 0, at(at), 0)
+        fun today(zone: String) = todayStudy(
+            ledger = listOf(review(1, "2026-12-20T09:00:00Z"), review(5, "2026-12-19T23:00:00Z")),
+            pending = listOf(pending(2, "2026-12-20T11:00:00Z")),
+            seen = StudyEvents(
+                since = at("2026-12-18T08:00:00Z"),
+                events = setOf(StudyEvent(1, at("2026-12-20T09:00:01Z")), StudyEvent(3, at("2026-12-20T10:00:00Z")))
+            ),
+            assignments = listOf(
+                assignment(6, started = "2026-12-20T08:00:00Z"),
+                assignment(7, started = "2026-12-19T23:30:00Z"),
+                assignment(8, started = "2026-12-20T08:00:00Z", hidden = true)
+            ),
+            zone = ZoneId.of(zone),
+            now = now,
+            synced = true
+        )
+
+        assertEquals(WaniKaniTodayStudy("2026-12-20", reviewed = 3, lessons = 1, synced = true), today("UTC"))
+        // In Tokyo 23:00 and 23:30 UTC on the 19th are already the 20th.
+        assertEquals(WaniKaniTodayStudy("2026-12-20", reviewed = 4, lessons = 2, synced = true), today("Asia/Tokyo"))
+    }
+
+    @Test
     fun `days are local calendar days, and nothing seen yet knows no empty day`() {
         // 23:30 UTC on the 1st is already the 2nd in Tokyo.
         val ledger = listOf(review(1, "2026-12-01T09:00:00Z"), review(2, "2026-12-01T23:30:00Z"))

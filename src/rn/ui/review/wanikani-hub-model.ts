@@ -36,6 +36,39 @@ export interface HubModuleModel {
   notice: string | null;
 }
 
+/** Today's two figures as the hub states them; a figure nobody could read is null, never a zero. */
+export interface TodayProgress {
+  loading: boolean;
+  reviewed: number | null;
+  learned: number | null;
+  /** Why a figure is missing or may be too low, or null. */
+  note: string | null;
+}
+
+/**
+ * Today's reviews and lessons: the account's own, wherever they were done, and never fewer than this
+ * device counted itself, which still knows its work when WaniKani could not be asked. [today] is the
+ * local day, `YYYY-MM-DD`; counts stamped with another day are not today's and are left out.
+ */
+export function todayProgress(hub: WaniKaniHubState, today: string): TodayProgress {
+  if (hub.todayStudy == null) return {loading: true, reviewed: null, learned: null, note: null};
+  const account = hub.todayStudy.date === today ? hub.todayStudy : null;
+  const prefs = hub.learningPreferences;
+  const device =
+    prefs != null && !hub.learningPreferencesFailed && prefs.activityDate === today && prefs.activityFailure == null
+      ? prefs
+      : null;
+  if (account == null && device == null) {
+    return {loading: false, reviewed: null, learned: null, note: "Not available for today."};
+  }
+  return {
+    loading: false,
+    reviewed: Math.max(account?.reviewed ?? 0, device?.reviewedToday ?? 0),
+    learned: Math.max(account?.lessons ?? 0, device?.learnedToday ?? 0),
+    note: account?.synced ? null : "May miss study done outside Gaten.",
+  };
+}
+
 /** The caveat a snapshot cached while offline is stated with. */
 const OFFLINE_NOTE = "Offline · displaying last known values.";
 

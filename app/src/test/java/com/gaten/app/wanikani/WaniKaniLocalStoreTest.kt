@@ -431,6 +431,22 @@ class WaniKaniLocalStoreTest {
     }
 
     @Test
+    fun `today reads the assignments again only when asked, and says when WaniKani did not answer`() = runBlocking {
+        val api = LocalApi()
+        api.assignments = { page(next = null, assignment(1, 11)) }
+        val client = client(api)
+
+        assertFalse(client.todayStudy(sync = false)!!.synced)
+        assertEquals(0, api.requests.size)
+
+        assertTrue(client.todayStudy(sync = true)!!.synced)
+
+        api.assignments = { "not a collection" }
+        assertFalse(client.todayStudy(sync = true)!!.synced)
+        assertNull(client(api, Credentials(null)).todayStudy(sync = true))
+    }
+
+    @Test
     fun `disconnecting deletes the copy, the outbox and the ledger`() = runBlocking {
         val api = LocalApi()
         api.subjects = { ids -> subjectsFor(ids) }

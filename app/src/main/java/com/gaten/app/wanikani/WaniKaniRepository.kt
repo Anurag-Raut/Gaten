@@ -167,6 +167,9 @@ object WaniKaniRepository {
     /** Subjects studied per local day, in Gaten or anywhere else; no request is made. */
     fun studyActivity(context: Context): WaniKaniActivitySummary? = client(context).studyActivity()
 
+    /** Today's reviews and lessons, in Gaten or anywhere else; see [WaniKaniClient.todayStudy]. */
+    suspend fun todayStudy(context: Context, sync: Boolean): WaniKaniTodayStudy? = client(context).todayStudy(sync)
+
     /** A client over the app's own directories, cheap enough to build per call. */
     private fun client(context: Context): WaniKaniClient {
         val app = context.applicationContext
