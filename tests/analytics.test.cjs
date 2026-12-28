@@ -256,6 +256,23 @@ test('heatmap puts today in the last column at the weekday of now', () => {
   assert.equal(grid.columns[10][6].daysAgo, 4);
 });
 
+test('heatmap pages meet without a gap or a repeat, and each names its own dates', () => {
+  const now = new Date(2026, 11, 27, 12).getTime(); // a Sunday
+  const wednesday = new Date(2026, 11, 23, 12).getTime();
+  for (const at of [now, wednesday]) {
+    const pages = Array.from({length: model.HEATMAP_PAGES}, (_, page) =>
+      // The screen hands page n the first 84 * (n + 1) days, so that much must fill the page.
+      model.heatmap(window(84 * (page + 1), () => 1), at, 'cards', page));
+    const days = pages.flatMap((page) => page.columns.flat().filter(Boolean).map((cell) => cell.daysAgo));
+    assert.deepEqual([...days].sort((a, b) => a - b), days.map((_, index) => index));
+    for (const page of pages.slice(1)) assert.equal(page.cards, 84);
+  }
+  const range = (page) => model.heatmap([], now, 'cards', page).range;
+  assert.equal(range(0), '5 Oct – 27 Dec 2026');
+  assert.equal(range(1), '13 Jul – 4 Oct 2026');
+  assert.equal(range(4), '3 Nov 2025 – 25 Jan 2026');
+});
+
 test('heatmap speaks a confirmed zero differently from a day it could not read', () => {
   const now = noon(2026, 1, 5);
   const today = (cards) => model.heatmap([{daysAgo: 0, cards}], now).columns[11][0];
@@ -536,16 +553,16 @@ test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural
   assert.equal(model.activeDaysCaption(2), 'active days');
   assert.equal(model.activeDaysCaption(null), 'active days');
 
-  assert.equal(model.activityCountCaption('reviews', 0), 'reviews');
-  assert.equal(model.activityCountCaption('reviews', 1), 'review');
-  assert.equal(model.activityCountCaption('reviews', 2), 'reviews');
+  assert.equal(model.activityCountCaption('subjects', 0), 'subjects');
+  assert.equal(model.activityCountCaption('subjects', 1), 'subject');
+  assert.equal(model.activityCountCaption('subjects', 2), 'subjects');
   assert.equal(model.activityCountCaption('cards', 1), 'card');
   assert.equal(model.activityCountCaption('cards', 2), 'cards');
 
-  const single = model.heatmap([{daysAgo: 0, cards: 1}], NOW, 'reviews');
+  const single = model.heatmap([{daysAgo: 0, cards: 1}], NOW, 'subjects');
   assert.equal(single.activeDays, 1);
   assert.equal(single.cards, 1);
-  assert.match(single.columns.flat().find(Boolean).spoken, /, 1 review$/);
+  assert.match(single.columns.flat().find(Boolean).spoken, /, 1 subject$/);
 
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
   assert.match(screen, /entrance=\{activitySource === "wanikani" \? wkEntrance : ankiEntrance\}/);
@@ -563,7 +580,7 @@ test('the forecast and study-activity captions stay short', () => {
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
   assert.match(screen, /"Outlined hours not read yet\."/);
   assert.match(screen, /"From an earlier read\."/);
-  assert.match(screen, /<Note>Only reviews done in Gaten\.<\/Note>/);
+  assert.match(screen, /"Older days may be incomplete\."/);
   assert.match(screen, /"12 weeks · WaniKani"/);
   assert.doesNotMatch(screen, /Busiest|Nothing is due in the next/);
 });

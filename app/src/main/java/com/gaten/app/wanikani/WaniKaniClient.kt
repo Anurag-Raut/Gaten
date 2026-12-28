@@ -783,16 +783,16 @@ internal class WaniKaniClient(
         LookupProgressResolver.forget()
     }
 
-    /** The ledger of accepted reviews, with reviews per local day; null when no token is configured. */
-    fun reviewLedger(zone: ZoneId = ZoneId.systemDefault()): WaniKaniLedgerSummary? {
+    /** Subjects studied per local day, from the device's own copies; null when no token is configured. */
+    fun studyActivity(zone: ZoneId = ZoneId.systemDefault()): WaniKaniActivitySummary? {
         val token = credentials.read() ?: return null
-        val ledger = WaniKaniLedger(File(stateAccountDir(token), LEDGER))
-        val snapshot = ledger.read()
-        return WaniKaniLedgerSummary(
-            total = snapshot.entries.size,
-            perDay = ledger.perDay(zone),
-            truncatedThrough = snapshot.truncatedThrough,
-            dropped = snapshot.dropped
+        val assignments = File(WaniKaniFiles.accountDir(store.root, token), ASSIGNMENTS)
+        return studyActivity(
+            ledger = WaniKaniLedger(File(stateAccountDir(token), LEDGER)).read().entries,
+            seen = WaniKaniActivityStore(studyActivityFile(store.root, token)).read(),
+            assignments = WaniKaniAssignmentStore(assignments).read()?.assignments?.values.orEmpty(),
+            zone = zone,
+            now = now()
         )
     }
 

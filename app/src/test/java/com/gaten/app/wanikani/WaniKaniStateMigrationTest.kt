@@ -102,10 +102,7 @@ class WaniKaniStateMigrationTest {
             now = { NOW }
         )
 
-        val ledgerSummary = client.reviewLedger(ZoneId.of("UTC"))
-        assertNotNull(ledgerSummary)
-        assertEquals(1, ledgerSummary!!.total)
-        assertEquals(2L, ledgerSummary.dropped)
+        assertEquals(1, client.studyActivity(ZoneId.of("UTC"))!!.perDay.single().second)
         assertTrue(File(stateAccount, "ledger.jsonl").isFile)
         assertTrue(File(stateAccount, "ledger.jsonl.meta").isFile)
         assertTrue(File(stateAccount, "lesson-resume.json").isFile)

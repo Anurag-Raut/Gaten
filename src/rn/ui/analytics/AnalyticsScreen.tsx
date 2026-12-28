@@ -46,6 +46,7 @@ import {
   BarRow,
   CountLegend,
   Heatmap,
+  HeatmapPager,
   InlineUnavailable,
   Metric,
   MetricPair,
@@ -58,7 +59,7 @@ import {
   type SourceTone,
 } from "./ink";
 import {ForecastChart} from "./wanikani-charts";
-import {useWaniKaniLedger} from "./useWaniKaniLedger";
+import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
   AccuracyArt,
   AnkiConnectionArt,
@@ -80,14 +81,16 @@ import {
   forecastTotalLabel,
   formatCount,
   heatmap,
-  ledgerActivity,
+  HEATMAP_PAGES,
   levelDurations,
   overallAccuracy,
   subjectAccuracies,
+  waniKaniDays,
   type HeatmapCell,
 } from "./model";
 import {
   ANKI_ACTIVITY_DAYS,
+  useAnkiOlderActivity,
   useAnkiStats,
   type AnkiStatsFailure,
   type AnkiStatsSnapshot,
@@ -461,6 +464,8 @@ export function AnalyticsScreen({
   // The heatmap's open day, by the day's own offset, so a refresh that redraws the same day keeps
   // the detail open on the fresh count and a day that disappears closes it on its own.
   const [selectedDayAgo, setSelectedDayAgo] = useState<number | null>(null);
+  // How many twelve-week pages back the heatmap is turned; 0 ends today.
+  const [activityPage, setActivityPage] = useState(0);
   // Which source the study-activity grid draws, once the reader has chosen; until then the grid
   // follows whichever source has numbers (Anki first). The two are never summed.
   const [activityChoice, setActivityChoice] = useState<"anki" | "wanikani" | null>(null);
@@ -528,21 +533,25 @@ export function AnalyticsScreen({
   }
 
   // --- Study activity -------------------------------------------------------
-  // WaniKani's side is the ledger of reviews Gaten itself sent, so it is only read once the account
-  // has answered, and it names Gaten wherever it is shown.
-  const ledger = useWaniKaniLedger(wkData != null, focused);
+  const waniKaniActivity = useWaniKaniActivity(wkData != null, focused, wkData?.fetchedAt ?? null);
   const activitySource: "anki" | "wanikani" =
     wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
       ? "wanikani"
       : "anki";
-  const ledgerWindow = ledgerActivity(ledger, now, ANKI_ACTIVITY_DAYS);
+  const olderAnki = useAnkiOlderActivity(activitySource === "anki" ? activityPage : 0, ankiData);
   const grid =
     activitySource === "wanikani"
-      ? ledger == null
+      ? waniKaniActivity == null
         ? null
-        : heatmap(ledgerWindow.activity, now, "reviews")
+        : heatmap(
+            waniKaniDays(waniKaniActivity, now, ANKI_ACTIVITY_DAYS * (activityPage + 1)),
+            now,
+            "subjects",
+            activityPage
+          )
       : ankiData != null
-        ? heatmap(ankiData.activity, now)
+        ? // A page still being read draws no days at all, so its figures are dashes and not part-sums.
+          heatmap(olderAnki == null ? [] : [...ankiData.activity, ...olderAnki], now, "cards", activityPage)
         : null;
 
   // --- Anki -----------------------------------------------------------------
@@ -865,13 +874,28 @@ export function AnalyticsScreen({
                 }}
                 entrance={activitySource === "wanikani" ? wkEntrance : ankiEntrance}
               />
-              <Heatmap
-                columns={grid.columns}
-                selectedDayAgo={selectedDayAgo}
-                onSelectDay={toggleDay}
-              />
-              {activitySource === "wanikani" && <Note>Only reviews done in Gaten.</Note>}
-              {grid.partial && <Note>Some days unknown.</Note>}
+              <HeatmapPager
+                range={grid.range}
+                page={activityPage}
+                pages={HEATMAP_PAGES}
+                busy={activitySource === "anki" && olderAnki == null}
+                onPage={(page) => {
+                  setActivityPage(page);
+                  setSelectedDayAgo(null);
+                }}
+              >
+                <Heatmap
+                  columns={grid.columns}
+                  range={grid.range}
+                  selectedDayAgo={selectedDayAgo}
+                  onSelectDay={toggleDay}
+                />
+              </HeatmapPager>
+              {grid.partial && (
+                <Note>
+                  {activitySource === "wanikani" ? "Older days may be incomplete." : "Some days unknown."}
+                </Note>
+              )}
             </>
           )}
         </AnalyticsSection>

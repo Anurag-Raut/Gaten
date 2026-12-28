@@ -42,6 +42,8 @@ import {useIsFocused} from "@react-navigation/native";
 import Animated, {
   Easing,
   FadeIn,
+  FadeInLeft,
+  FadeInRight,
   FadeOut,
   interpolateColor,
   useAnimatedProps,
@@ -54,6 +56,7 @@ import Animated, {
 import {PressableScale} from "../PressableScale";
 import {useTheme, type ThemeColors} from "../theme";
 import {APP_FONT, PRESS_EASING_REANIMATED, spacing, typeScale} from "../tokens";
+import {InkIcon} from "../InkIcon";
 import {BusySpinner} from "../review/review-ui";
 import {formatCount, type HeatmapCell} from "./model";
 import type {Artwork} from "./illustrations";
@@ -961,7 +964,7 @@ function heatmapCellFill(level: HeatmapCell["level"], colors: ThemeColors): View
  * Empty slots are not days: a `null` entry pads the start and the end of the twelve weeks and is left
  * out of every count. A cell that exists with no count is an unknown day and is counted as one.
  */
-function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
+function heatmapSummary(columns: (HeatmapCell | null)[][], range: string): string {
   let studiedDays = 0;
   let cards = 0;
   let unknownDays = 0;
@@ -979,10 +982,10 @@ function heatmapSummary(columns: (HeatmapCell | null)[][]): string {
   const unit = columns.flat().find((cell) => cell != null)?.unit ?? "cards";
   const parts = [
     `${studiedDays} ${studiedDays === 1 ? "day" : "days"} studied`,
-    `${cards} ${unit === "reviews" ? (cards === 1 ? "review" : "reviews") : cards === 1 ? "card" : "cards"}`,
+    `${cards} ${unit === "subjects" ? (cards === 1 ? "subject" : "subjects") : cards === 1 ? "card" : "cards"}`,
   ];
   if (unknownDays > 0) parts.push(`${unknownDays} ${unknownDays === 1 ? "day" : "days"} not read`);
-  return `Study activity, last twelve weeks: ${parts.join(", ")}`;
+  return `Study activity, ${range}: ${parts.join(", ")}`;
 }
 
 /** The concise sentence one tapped day shows under its date, from the facts the read actually has. */
@@ -990,15 +993,86 @@ function dayDetailText(cell: HeatmapCell): string {
   if (cell.cards == null) {
     return "Activity unknown";
   }
-  if (cell.unit === "reviews") {
+  if (cell.unit === "subjects") {
     return cell.cards === 0
-      ? "No reviews"
-      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "review" : "reviews"}`;
+      ? "No subjects studied"
+      : `${formatCount(cell.cards)} ${cell.cards === 1 ? "subject" : "subjects"} studied`;
   }
   if (cell.cards === 0) {
     return "No cards studied";
   }
   return `${formatCount(cell.cards)} ${cell.cards === 1 ? "card" : "cards"} studied`;
+}
+
+/**
+ * The heatmap's left and right buttons with the dates on show between them. Left is twelve weeks
+ * older, right twelve weeks newer, and the grid slides in from the side it was turned to. Buttons and
+ * not a drag, because a sideways drag already moves between the tabs.
+ */
+export function HeatmapPager({
+  range,
+  page,
+  pages,
+  busy,
+  onPage,
+  children,
+}: {
+  range: string;
+  /** Pages back from today; 0 is the current twelve weeks. */
+  page: number;
+  pages: number;
+  /** The page on show is still being read. */
+  busy: boolean;
+  onPage: (page: number) => void;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const {colors} = useTheme();
+  const reducedMotion = useReducedMotion();
+  // The last turn: 1 to older weeks, -1 to newer ones, 0 before any, so the first draw stays still.
+  const turn = useRef(0);
+  const button = (step: 1 | -1) => {
+    const older = step === 1;
+    const disabled = older ? page >= pages - 1 : page === 0;
+    return (
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={older ? "Older weeks" : "Newer weeks"}
+        accessibilityState={{disabled}}
+        disabled={disabled}
+        onPress={() => {
+          turn.current = step;
+          onPage(page + step);
+        }}
+        style={[styles.heatmapTurn, older ? styles.heatmapTurnOlder : styles.heatmapTurnNewer]}
+      >
+        <View style={older && styles.heatmapTurnFlipped}>
+          <InkIcon name="chevron" size={18} color={disabled ? colors.outlineVariant : colors.accent} />
+        </View>
+      </PressableScale>
+    );
+  };
+  const entering =
+    reducedMotion || turn.current === 0
+      ? undefined
+      : (turn.current === 1 ? FadeInLeft : FadeInRight).duration(DISTRIBUTION_SELECT_MS);
+
+  return (
+    <View>
+      <View style={styles.heatmapPager}>
+        {button(1)}
+        <View style={styles.heatmapRange}>
+          <Text style={[typeScale.labelMedium, styles.heatmapRangeText, {color: colors.onSurfaceVariant}]}>
+            {range}
+          </Text>
+          {busy && <BusySpinner size={14} />}
+        </View>
+        {button(-1)}
+      </View>
+      <Animated.View key={`${page}-${busy}`} entering={entering}>
+        {children}
+      </Animated.View>
+    </View>
+  );
 }
 
 /**
@@ -1011,7 +1085,7 @@ function dayDetailText(cell: HeatmapCell): string {
  * word in it or not: the axis has to read as a calendar without seven labels crowding the edge, and
  * the unlabelled rows must not shift the cells sideways. The cells take their width from the space
  * left over — twelve of them plus their gutters fill the section at any width from 320 dp up, so the
- * grid never scrolls — while their height stays fixed, which is what keeps a cell a wide capsule.
+ * grid never scrolls by hand ([HeatmapPager] turns it) — while their height stays fixed, which is what keeps a cell a wide capsule.
  *
  * Every drawn day is its own button: the summary the grid builds for itself is still announced once,
  * visually hidden, but a reader can land on one day and hear "Mon 5 Jan, 12 cards" before its selected
@@ -1022,10 +1096,13 @@ function dayDetailText(cell: HeatmapCell): string {
  */
 export function Heatmap({
   columns,
+  range,
   selectedDayAgo,
   onSelectDay,
 }: {
   columns: (HeatmapCell | null)[][];
+  /** The dates the grid covers, for its spoken summary. */
+  range: string;
   selectedDayAgo: number | null;
   onSelectDay: (cell: HeatmapCell) => void;
 }): React.JSX.Element {
@@ -1132,7 +1209,7 @@ export function Heatmap({
 
   return (
     <View style={styles.heatmapBlock}>
-      <Text accessible style={styles.visuallyHidden} accessibilityLabel={heatmapSummary(columns)} />
+      <Text accessible style={styles.visuallyHidden} accessibilityLabel={heatmapSummary(columns, range)} />
       <View
         style={styles.heatmapGrid}
         onLayout={(event) =>
@@ -1794,6 +1871,20 @@ const styles = StyleSheet.create({
   // Twelve columns of seven rows. The gaps are the size of the hole between two cells, and the rows
   // share the grid's width because the cells flex — that is what keeps the grid inside a 320 dp
   // section without a scroll or a second layout for narrow screens.
+  heatmapPager: {flexDirection: "row", alignItems: "center", marginBottom: spacing.xs},
+  // The chevrons sit on the section's own edges while the button around each keeps a 44 dp target.
+  heatmapTurn: {width: 44, height: 44, justifyContent: "center"},
+  heatmapTurnOlder: {alignItems: "flex-start"},
+  heatmapTurnNewer: {alignItems: "flex-end"},
+  heatmapTurnFlipped: {transform: [{rotate: "180deg"}]},
+  heatmapRange: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.s,
+  },
+  heatmapRangeText: {flexShrink: 1, textAlign: "center"},
   heatmapBlock: {position: "relative"},
   heatmapGrid: {flexDirection: "column", rowGap: HEATMAP_ROW_GAP},
   heatmapRow: {

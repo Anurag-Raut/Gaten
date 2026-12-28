@@ -36,7 +36,7 @@ import {
   withoutFrequent,
   type FrequentRowEnter,
 } from "../search/frequentLookups";
-import {useWaniKaniLedger} from "../analytics/useWaniKaniLedger";
+import {useWaniKaniActivity} from "../analytics/useWaniKaniActivity";
 import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
 
 export type {HomeStreakState, HomeWeekday} from "./streak";
@@ -605,8 +605,8 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   const waniKaniStatsConnected = waniKaniStats.status === "ready" || waniKaniStats.status === "refreshing";
   const waniKaniStatsPending = waniKaniStats.status === "loading" || waniKaniStats.status === "failed";
   const [waniKaniPendingConfigured, setWaniKaniPendingConfigured] = useState(false);
-  // The WaniKani ledger is a local file, so it can still be drawn while the network stats read is
-  // loading or failed. No token produces an empty ledger from native, so ask whether a token exists.
+  // The WaniKani activity is local files, so it can still be drawn while the network stats read is
+  // loading or failed. No token produces an empty activity from native, so ask whether a token exists.
   useEffect(() => {
     if (!waniKaniStatsPending) {
       setWaniKaniPendingConfigured(false);
@@ -627,7 +627,11 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
   }, [waniKaniStats.status, waniKaniStatsPending]);
   const waniKaniConnected =
     waniKaniStatsConnected || (waniKaniStatsPending && waniKaniPendingConfigured);
-  const ledger = useWaniKaniLedger(waniKaniConnected, focused);
+  const waniKaniActivity = useWaniKaniActivity(
+    waniKaniConnected,
+    focused,
+    waniKaniStats.snapshot?.fetchedAt ?? null
+  );
   const anki = ankiCard(decks, daily?.[0] ?? null);
   const ankiUnavailable =
     decks.status === "unavailable" &&
@@ -638,7 +642,7 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
     dailyError,
     waniKaniConnected,
     waniKaniLoading: waniKaniStats.status === "loading",
-    ledger,
+    waniKaniActivity,
   });
 
   let waniKani: HomeWaniKaniState;
