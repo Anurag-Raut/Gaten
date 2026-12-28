@@ -1030,6 +1030,17 @@ class WaniKaniStatsTest {
     }
 
     @Test
+    fun `a lesson that was not reviewed yet is not kept as a review`() = runBlocking {
+        val api = StatsApi()
+        api.reviewRecords = listOf(reviewStatistic(10, 0, 0, 0, 0, percentage = 100))
+        stats(api).read()
+        assertEquals(
+            emptySet<StudyEvent>(),
+            WaniKaniActivityStore(studyActivityFile(dir, TOKEN)).read()!!.events
+        )
+    }
+
+    @Test
     fun `a copy from before the activity was kept is read in full once to fill it`() = runBlocking {
         val api = StatsApi()
         val client = stats(api)

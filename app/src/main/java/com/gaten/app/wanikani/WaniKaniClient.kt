@@ -796,6 +796,27 @@ internal class WaniKaniClient(
         )
     }
 
+    /**
+     * Today's reviews and lessons for the account, wherever they were done; null when no token is
+     * configured. With [sync] the assignment copy takes one delta read first, so a lesson done outside
+     * Gaten counts; a read that fails leaves the copy to answer, with `synced` false. The review times
+     * come from the stats read, so a caller makes that one first.
+     */
+    suspend fun todayStudy(sync: Boolean, zone: ZoneId = ZoneId.systemDefault()): WaniKaniTodayStudy? {
+        val read = if (sync) serialized { syncAssignmentsForLookup(0) } else null
+        val token = credentials.read() ?: return null
+        val assignments = File(WaniKaniFiles.accountDir(store.root, token), ASSIGNMENTS)
+        return todayStudy(
+            ledger = WaniKaniLedger(File(stateAccountDir(token), LEDGER)).read().entries,
+            pending = outbox(token).read().pending,
+            seen = WaniKaniActivityStore(studyActivityFile(store.root, token)).read(),
+            assignments = WaniKaniAssignmentStore(assignments).read()?.assignments?.values.orEmpty(),
+            zone = zone,
+            now = now(),
+            synced = (read as? LookupAssignments.Ready)?.outcome == WaniKaniLookupSync.Outcome.SYNCED
+        )
+    }
+
     private fun outbox(token: String) = WaniKaniOutbox(File(stateAccountDir(token), OUTBOX))
 
     /**

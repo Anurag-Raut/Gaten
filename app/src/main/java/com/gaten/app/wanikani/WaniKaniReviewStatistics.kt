@@ -41,8 +41,8 @@ internal data class ReviewStatistic(
 
 /** One record of a `review_statistics` page, read: a statistic to keep, or one that is now hidden. */
 internal sealed interface StatisticRow {
-    /** [firstReviewAt] and [lastReviewAt] are epoch milliseconds, or null when the record has none. */
-    class Kept(val statistic: ReviewStatistic, val firstReviewAt: Long?, val lastReviewAt: Long?) : StatisticRow
+    /** [createdAt] and [lastReviewAt] are epoch milliseconds, or null when the record has none. */
+    class Kept(val statistic: ReviewStatistic, val createdAt: Long?, val lastReviewAt: Long?) : StatisticRow
     class Hidden(val id: Int) : StatisticRow
 }
 
@@ -76,8 +76,8 @@ internal fun readReviewStatistic(resource: JSONObject): StatisticRow? {
             meaningIncorrect = counts[3],
             percentage = data.optInt("percentage_correct", ReviewStatistic.UNKNOWN_PERCENTAGE)
         ),
-        // WaniKani creates a statistic at the subject's first review and updates it at each later one.
-        firstReviewAt = parseInstant(data.optString("created_at")),
+        // WaniKani creates a statistic when the subject's lesson is done and updates it at each review.
+        createdAt = parseInstant(data.optString("created_at")),
         lastReviewAt = parseInstant(resource.optString("data_updated_at"))
     )
 }
