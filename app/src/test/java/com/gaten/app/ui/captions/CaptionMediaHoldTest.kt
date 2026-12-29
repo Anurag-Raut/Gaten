@@ -16,6 +16,7 @@ class CaptionMediaHoldTest {
     private val hold = CaptionMediaHold(
         pause = { calls += "pause" },
         resume = { calls += "resume" },
+        resumeLatest = { calls += "resumeLatest" },
         discard = { calls += "discard" }
     )
 
@@ -41,12 +42,12 @@ class CaptionMediaHoldTest {
     }
 
     @Test
-    fun lookupWhileCaptionsPausedKeepsMediaPausedOnClose() {
+    fun lookupWhileCaptionsPausedResumesOnlyWhatTheLookupPaused() {
         hold.acquire(CaptionMediaHold.Owner.SESSION)
         hold.acquire(CaptionMediaHold.Owner.LOOKUP)
         hold.release(CaptionMediaHold.Owner.LOOKUP)
         assertTrue(hold.isHeld)
-        assertFalse("resume" in calls)
+        assertEquals(listOf("pause", "pause", "resumeLatest"), calls)
     }
 
     @Test

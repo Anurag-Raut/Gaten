@@ -319,6 +319,7 @@ class MediaPauserTest {
         val hold = CaptionMediaHold(
             pause = { fixture.pauser.pause() },
             resume = { fixture.pauser.resume() },
+            resumeLatest = { fixture.pauser.resumeLatest() },
             discard = { fixture.pauser.discard() }
         )
 
@@ -331,8 +332,31 @@ class MediaPauserTest {
         fixture.runPending()
         assertEquals(2, youtube.pauseCalls)
 
+        // Closing the lookup plays the restarted video again; captions resuming later must not.
         hold.release(CaptionMediaHold.Owner.LOOKUP)
+        fixture.runPending()
+        assertEquals(1, youtube.playCalls)
         hold.release(CaptionMediaHold.Owner.SESSION)
+        fixture.runPending()
+        assertEquals(1, youtube.playCalls)
+    }
+
+    @Test
+    fun aLookupOverMediaTheCaptionPauseStoppedLeavesItPausedUntilCaptionsResume() {
+        val youtube = FakeSession("com.google.android.youtube", playing).apply {
+            stateAfterPause = paused
+        }
+        val fixture = Fixture(listOf(youtube))
+
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.pause()
+        fixture.runPending()
+        fixture.pauser.resumeLatest()
+        fixture.runPending()
+        assertEquals(0, youtube.playCalls)
+
+        fixture.pauser.resume()
         fixture.runPending()
         assertEquals(1, youtube.playCalls)
     }
