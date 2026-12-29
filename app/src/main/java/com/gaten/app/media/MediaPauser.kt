@@ -156,8 +156,7 @@ class MediaPauser internal constructor(
     /** Sessions [pause] stopped, with the playing state each was in, so [resume] restores those. */
     private val paused = mutableListOf<Pair<MediaSessionHandle, MediaPlayback>>()
 
-    /** The sessions the most recent [pause] stopped, for [resumeLatest]; each is also in [paused]. */
-    private val latest = mutableListOf<MediaSessionHandle>()
+    private val pausedByLatest = mutableListOf<MediaSessionHandle>()
 
     /** Set when [pause] had no session list and fell back to a media key event. */
     private var pausedByKeyEvent = false
@@ -201,11 +200,8 @@ class MediaPauser internal constructor(
         executor.execute { resumeNow(token) }
     }
 
-    /**
-     * Plays back only the sessions the most recent [pause] stopped and keeps the earlier record for
-     * [resume]. A media-key pause is not played back: without a session, media the user restarted
-     * cannot be told apart from media the earlier pause stopped.
-     */
+    // A media-key pause is not played back here: without a session, media the user restarted cannot
+    // be told apart from media an earlier pause stopped.
     fun resumeLatest() {
         val token = generation.get()
         pendingPause?.cancel(false)
@@ -213,12 +209,12 @@ class MediaPauser internal constructor(
         pendingVerification?.cancel(false)
         pendingVerification = null
         executor.execute {
-            for ((controller, state) in paused.filter { it.first in latest }) {
+            for ((controller, state) in paused.filter { it.first in pausedByLatest }) {
                 if (token != generation.get()) return@execute
                 playBack(controller, state)
             }
-            paused.removeAll { it.first in latest }
-            latest.clear()
+            paused.removeAll { it.first in pausedByLatest }
+            pausedByLatest.clear()
         }
     }
 
@@ -259,7 +255,7 @@ class MediaPauser internal constructor(
         pendingVerification?.cancel(false)
         pendingVerification = null
         paused.clear()
-        latest.clear()
+        pausedByLatest.clear()
         pausedByKeyEvent = false
     }
 
@@ -286,7 +282,7 @@ class MediaPauser internal constructor(
                     " is playing now"
             )
         }
-        latest.clear()
+        pausedByLatest.clear()
         // A newer pause supersedes an older verification's check of the same playback.
         pendingVerification?.cancel(false)
         pendingVerification = null
@@ -348,7 +344,7 @@ class MediaPauser internal constructor(
                 // The state read above — before the pause was dispatched — is what resume restores
                 // by; re-reading after the call would race the player's own state update.
                 if (!abandoned) {
-                    latest += controller
+                    pausedByLatest += controller
                     val recorded = (0 until recordedEarlier).firstOrNull {
                         paused[it].first.packageName == controller.packageName
                     } ?: -1
@@ -513,7 +509,6 @@ class MediaPauser internal constructor(
         }
     }
 
-    /** Plays one recorded session back; a player that throws is logged and left behind. */
     private fun playBack(controller: MediaSessionHandle, state: MediaPlayback) {
         try {
             // The same predicate that let this session be paused decides whether it is played

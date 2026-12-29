@@ -25,7 +25,6 @@ internal class CaptionMediaHold(
 
     private val owners = mutableSetOf<Owner>()
 
-    /** True while the open lookup started over captions that were already paused. */
     private var lookupOverPausedCaptions = false
 
     val isHeld: Boolean get() = owners.isNotEmpty()
