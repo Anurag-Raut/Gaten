@@ -82,6 +82,7 @@ class CaptionWindowController(
     private val mediaHold = CaptionMediaHold(
         pause = { mediaPauser.pause() },
         resume = { mediaPauser.resume() },
+        resumeLatest = { mediaPauser.resumeLatest() },
         discard = { mediaPauser.discard() }
     )
     private val lookupController = CaptionLookupController(

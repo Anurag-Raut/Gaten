@@ -156,6 +156,8 @@ class MediaPauser internal constructor(
     /** Sessions [pause] stopped, with the playing state each was in, so [resume] restores those. */
     private val paused = mutableListOf<Pair<MediaSessionHandle, MediaPlayback>>()
 
+    private val pausedByLatest = mutableListOf<MediaSessionHandle>()
+
     /** Set when [pause] had no session list and fell back to a media key event. */
     private var pausedByKeyEvent = false
 
@@ -198,6 +200,24 @@ class MediaPauser internal constructor(
         executor.execute { resumeNow(token) }
     }
 
+    // A media-key pause is not played back here: without a session, media the user restarted cannot
+    // be told apart from media an earlier pause stopped.
+    fun resumeLatest() {
+        val token = generation.get()
+        pendingPause?.cancel(false)
+        pendingPause = null
+        pendingVerification?.cancel(false)
+        pendingVerification = null
+        executor.execute {
+            for ((controller, state) in paused.filter { it.first in pausedByLatest }) {
+                if (token != generation.get()) return@execute
+                playBack(controller, state)
+            }
+            paused.removeAll { it.first in pausedByLatest }
+            pausedByLatest.clear()
+        }
+    }
+
     /**
      * Gives up the lookup without playing anything back.
      *
@@ -235,6 +255,7 @@ class MediaPauser internal constructor(
         pendingVerification?.cancel(false)
         pendingVerification = null
         paused.clear()
+        pausedByLatest.clear()
         pausedByKeyEvent = false
     }
 
@@ -261,6 +282,7 @@ class MediaPauser internal constructor(
                     " is playing now"
             )
         }
+        pausedByLatest.clear()
         // A newer pause supersedes an older verification's check of the same playback.
         pendingVerification?.cancel(false)
         pendingVerification = null
@@ -322,6 +344,7 @@ class MediaPauser internal constructor(
                 // The state read above — before the pause was dispatched — is what resume restores
                 // by; re-reading after the call would race the player's own state update.
                 if (!abandoned) {
+                    pausedByLatest += controller
                     val recorded = (0 until recordedEarlier).firstOrNull {
                         paused[it].first.packageName == controller.packageName
                     } ?: -1
@@ -477,27 +500,31 @@ class MediaPauser internal constructor(
                     Log.d(TAG, "Media resume abandoned while restoring sessions")
                     return
                 }
-                try {
-                    // The same predicate that let this session be paused decides whether it is played
-                    // back, so the two sides can never disagree: a session the user had paused
-                    // themselves was never in this list, and one we stopped while it was buffering is
-                    // restored the way it was found.
-                    if (isPlaying(state)) {
-                        controller.play()
-                        Log.d(TAG, "Media resume: played back ${controller.packageName}" +
-                            " (was ${stateName(state.state)})")
-                    } else {
-                        Log.d(TAG, "Media resume: leaving ${controller.packageName}" +
-                            " (was ${stateName(state.state)})")
-                    }
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Media resume failed for ${controller.packageName}", e)
-                }
+                playBack(controller, state)
             }
         } finally {
             // Unconditional: a player that throws must never leave the record holding a finished
             // cycle, so the next lookup starts clean.
             forget()
+        }
+    }
+
+    private fun playBack(controller: MediaSessionHandle, state: MediaPlayback) {
+        try {
+            // The same predicate that let this session be paused decides whether it is played
+            // back, so the two sides can never disagree: a session the user had paused
+            // themselves was never recorded, and one we stopped while it was buffering is
+            // restored the way it was found.
+            if (isPlaying(state)) {
+                controller.play()
+                Log.d(TAG, "Media resume: played back ${controller.packageName}" +
+                    " (was ${stateName(state.state)})")
+            } else {
+                Log.d(TAG, "Media resume: leaving ${controller.packageName}" +
+                    " (was ${stateName(state.state)})")
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Media resume failed for ${controller.packageName}", e)
         }
     }
 
