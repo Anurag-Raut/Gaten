@@ -164,46 +164,6 @@ class WaniKaniLessonTest {
     }
 
     @Test
-    fun `starting a lesson sends a PUT to the assignment's start`() = runBlocking {
-        val api = lessonApi()
-        assertEquals(WaniKaniLessonStart.Started, client(api).startLesson(7))
-        assertEquals(listOf("assignments/7/start {}"), api.writes)
-    }
-
-    @Test
-    fun `an assignment id that cannot be sent is refused without a request`() = runBlocking {
-        val api = lessonApi()
-        assertEquals(
-            WaniKaniLessonStart.Unreachable(WaniKaniFailure.MALFORMED),
-            client(api).startLesson(0)
-        )
-        assertEquals(emptyList<String>(), api.writes)
-    }
-
-    @Test
-    fun `a start without a token asks for one, and a refused one is reported`() = runBlocking {
-        assertEquals(
-            WaniKaniLessonStart.NeedsToken,
-            client(lessonApi(), LessonCredentials()).startLesson(7)
-        )
-        assertEquals(
-            WaniKaniLessonStart.AuthRejected,
-            client(lessonApi(unauthorized = true)).startLesson(7)
-        )
-    }
-
-    @Test
-    fun `a start that could not go through reports the failure`() = runBlocking {
-        val api = lessonApi()
-        api.putHandler = { WaniKaniFetch.Failed(WaniKaniFailure.OFFLINE) }
-        assertEquals(
-            WaniKaniLessonStart.Unreachable(WaniKaniFailure.OFFLINE),
-            client(api).startLesson(7)
-        )
-        assertNull(client(lessonApi()).startLesson(7) as? WaniKaniLessonStart.Unreachable)
-    }
-
-    @Test
     fun `a kanji lesson keeps its amalgamation ids and a vocabulary keeps none`() {
         val kanji = decodeLessonSubjectCollection(
             WaniKaniJson.collection(WaniKaniJson.kanji(amalgamationIds = (1..40).toList())),

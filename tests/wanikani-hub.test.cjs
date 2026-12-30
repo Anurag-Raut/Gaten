@@ -1046,7 +1046,7 @@ test('a late lesson start cannot advance a lesson session from a reset account',
       status: 'available',
       items: queueReads++ === 0 ? [lessonItem(31)] : [lessonItem(41), lessonItem(42)],
     }),
-    startLesson: async () => (++startCalls === 1 ? oldStart.promise : {status: 'started'}),
+    queueLessonStart: async () => (++startCalls === 1 ? oldStart.promise : {status: 'queued'}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy, 'first account hub');
@@ -1064,14 +1064,14 @@ test('a late lesson start cannot advance a lesson session from a reset account',
   await until(() => store.getState().step.kind === 'wkLesson' && !store.getState().busy, 'replacement lesson batch');
   store.lessonNext();
   store.lessonNext();
-  assert.equal(store.getState().step.session.quizIndex, 0);
+  const {quizIndex} = store.getState().step.session;
 
-  oldStart.resolve({status: 'started'});
+  oldStart.resolve({status: 'queued'});
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(store.getState().step.kind, 'wkLesson');
   assert.equal(store.getState().step.session.batch[0].assignmentId, 41);
-  assert.equal(store.getState().step.session.quizIndex, 0);
+  assert.equal(store.getState().step.session.quizIndex, quizIndex);
 });
 
 test('successful queue retry clears the earlier queue failure when returning to the hub', async () => {
@@ -1459,7 +1459,7 @@ test('native daily-limit response returns to hub without losing the pending less
     refreshStats: async () => availableStats(),
     getLearningPreferences: async () => ({dailyLimit: 5, learnedToday: 4}),
     lessonsQueue: async () => ({status: 'available', items: [lessonItem(22, 'radical')]}),
-    startLesson: async () => ({status: 'dailyLimitReached', dailyLimit: 5, learnedToday: 5}),
+    queueLessonStart: async () => ({status: 'dailyLimitReached', dailyLimit: 5, learnedToday: 5}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy, 'hub snapshot');
@@ -1777,7 +1777,7 @@ test('a hidden pending lesson settles into its retained batch after re-entering 
     refreshStats: async () => availableStats({lessonsNow: 2}),
     getLearningPreferences: async () => ({dailyLimit: 15, learnedToday: 0}),
     lessonsQueue: async () => ({status: 'available', items: [lessonItem(1), lessonItem(2)]}),
-    startLesson: async () => (++starts === 1 ? started.promise : {status: 'started'}),
+    queueLessonStart: async () => (++starts === 1 ? started.promise : {status: 'queued'}),
   });
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome', 'initial WaniKani hub');
@@ -1794,8 +1794,8 @@ test('a hidden pending lesson settles into its retained batch after re-entering 
   store.openWaniKani();
   await until(() => store.getState().step.kind === 'wkHome', 'hub during lesson write');
   assert.strictEqual(store.getState().step.pausedLesson, pending);
-  started.resolve({status: 'started'});
-  await until(() => store.getState().step.pausedLesson?.quizIndex === 1, 'settled hidden lesson');
+  started.resolve({status: 'queued'});
+  await until(() => store.getState().step.pausedLesson?.queue.length === 1, 'settled hidden lesson');
   assert.notStrictEqual(store.getState().step.pausedLesson, pending);
 });
 

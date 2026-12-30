@@ -257,6 +257,62 @@ class WaniKaniLocalStoreTest {
     }
 
     @Test
+    fun `a finished lesson is kept, not offered again, and sent as a start`() = runBlocking {
+        val api = LocalApi()
+        api.subjects = { ids -> subjectsFor(ids) }
+        api.assignments = { page(next = null, *(1..3).map { assignment(it, 10 + it, lesson = true) }.toTypedArray()) }
+        val client = client(api)
+        assertEquals(listOf(12, 13), lessons(client.lessonsQueue(except = setOf(1))))
+
+        assertEquals(WaniKaniReviewQueued.Queued(1), client.queueLessonStart(1, 11))
+
+        assertEquals(emptyList<String>(), api.puts)
+        assertEquals(listOf(12, 13), lessons(client(api).lessonsQueue()))
+        assertEquals(1, client.lessonOverview(5)!!.gate.apprentice)
+        assertEquals(1, client.todayStudy(sync = false)!!.lessons)
+        assertEquals(0, client.todayStudy(sync = false)!!.reviewed)
+
+        assertEquals(1, client(api).drainReviewOutbox(force = false).sent)
+        assertEquals(listOf("assignments/1/start"), api.puts)
+        assertEquals(emptyList<String>(), api.posts)
+        assertEquals(0, client.reviewOutbox()!!.pending)
+        // The local copy knows before any sync: still one Apprentice item and one lesson today.
+        assertEquals(1, client.lessonOverview(5)!!.gate.apprentice)
+        assertEquals(1, client.todayStudy(sync = false)!!.lessons)
+    }
+
+    @Test
+    fun `a lesson start that failed is kept for later, and one refused for good is dropped`() = runBlocking {
+        val api = LocalApi()
+        val client = client(api)
+        client.queueLessonStart(1, 11)
+
+        for (failure in listOf(WaniKaniFailure.OFFLINE, WaniKaniFailure.RATE_LIMITED, WaniKaniFailure.SERVER)) {
+            api.lessonWrite = WaniKaniFetch.Failed(failure)
+            assertEquals(WaniKaniDrainResult.Outcome.FAILED, client.drainReviewOutbox(force = true).outcome)
+            assertEquals(1, client.reviewOutbox()!!.pending)
+        }
+        api.lessonWrite = WaniKaniFetch.Unauthorized
+        assertEquals(WaniKaniDrainResult.Outcome.AUTH_REJECTED, client.drainReviewOutbox(force = true).outcome)
+        assertTrue(client.reviewOutbox()!!.authRejected)
+
+        // A 422: the subject is not waiting any more, started elsewhere or by a try whose answer was lost.
+        api.lessonWrite = WaniKaniFetch.Failed(WaniKaniFailure.MALFORMED)
+        assertEquals(0, client.drainReviewOutbox(force = true).sent)
+        assertEquals(0, client.reviewOutbox()!!.pending)
+        assertEquals(emptyList<WaniKaniRejectedReview>(), client.reviewOutbox()!!.rejected)
+    }
+
+    @Test
+    fun `a lesson that cannot be kept says why`() = runBlocking {
+        assertEquals(WaniKaniReviewQueued.Failed(WaniKaniFailure.MALFORMED), client(LocalApi()).queueLessonStart(0, 11))
+        assertEquals(WaniKaniReviewQueued.NeedsToken, client(LocalApi(), Credentials()).queueLessonStart(1, 11))
+    }
+
+    private fun lessons(queue: WaniKaniLessonQueue) =
+        (queue as WaniKaniLessonQueue.Available).items.map { it.subjectId }.sorted()
+
+    @Test
     fun `finishing an assignment again replaces its row`() = runBlocking {
         val client = client(LocalApi())
         client.queueReview(7, 70, 1, 0, NOW - HOUR, 0)
@@ -601,6 +657,13 @@ class WaniKaniLocalStoreTest {
         val urlRequests = mutableListOf<String>()
         val subjectRequests = mutableListOf<List<Int>>()
         val posts = mutableListOf<String>()
+        val puts = mutableListOf<String>()
+        var lessonWrite: WaniKaniFetch = WaniKaniFetch.Body("{}")
+
+        override suspend fun put(path: String, body: String, token: String): WaniKaniFetch {
+            puts += path
+            return lessonWrite
+        }
 
         override suspend fun get(path: String, query: List<Pair<String, String>>, token: String): WaniKaniFetch {
             requests += path + query.joinToString("&", "?") { "${it.first}=${it.second}" }

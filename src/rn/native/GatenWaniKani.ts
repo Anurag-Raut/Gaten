@@ -438,10 +438,9 @@ export type WaniKaniLessonQueueResult =
 
 /** What starting one lesson answered. */
 export type WaniKaniLessonStartResult =
-  | { status: "started" }
+  | { status: "queued" }
   | { status: "dailyLimitReached"; dailyLimit: number; learnedToday: number }
   | { status: "needsToken" }
-  | { status: "authRejected" }
   | { status: "failed"; failure: WaniKaniFailure; retryAfterSeconds?: number };
 
 /**
@@ -598,14 +597,14 @@ interface GatenWaniKaniNative {
   stats(): Promise<WaniKaniStatsResult>;
   refreshStats(): Promise<WaniKaniStatsResult>;
   reviewQueue(): Promise<WaniKaniReviewQueueResult>;
-  lessonsQueue(dailyBudget: number): Promise<WaniKaniLessonQueueResult>;
+  lessonsQueue(dailyBudget: number, exceptAssignmentIds: number[]): Promise<WaniKaniLessonQueueResult>;
   readingAnswer(text: string): Promise<string>;
   submitReview(
     subjectId: number,
     incorrectMeaningAnswers: number,
     incorrectReadingAnswers: number
   ): Promise<WaniKaniReviewSubmissionResult>;
-  startLesson(assignmentId: number): Promise<WaniKaniLessonStartResult>;
+  queueLessonStart(assignmentId: number, subjectId: number): Promise<WaniKaniLessonStartResult>;
   queueReview(
     assignmentId: number,
     subjectId: number,
@@ -773,9 +772,13 @@ export function submitReview(
 /**
  * The subjects WaniKani has waiting to be learned right now, in WaniKani's own lesson order. Read
  * fresh every time: a queue is live data, and the copy this answered with is not kept anywhere.
+ * `exceptAssignmentIds` leaves out the batch being quizzed while the next one is read.
  */
-export function lessonsQueue(dailyBudget = Number.MAX_SAFE_INTEGER): Promise<WaniKaniLessonQueueResult> {
-  return GatenWaniKani.lessonsQueue(dailyBudget);
+export function lessonsQueue(
+  dailyBudget = Number.MAX_SAFE_INTEGER,
+  exceptAssignmentIds: number[] = []
+): Promise<WaniKaniLessonQueueResult> {
+  return GatenWaniKani.lessonsQueue(dailyBudget, exceptAssignmentIds);
 }
 
 /** The lesson and audio settings: the Apprentice pause, the voice, and autoplay. */
@@ -831,12 +834,15 @@ export function stopPronunciation(): void {
 }
 
 /**
- * Starts one lesson with `PUT /assignments/<id>/start`, which moves it out of the lessons queue and
- * into reviews. A lesson quiz is never sent as a review, so this is a different call from
- * [submitReview] and takes the assignment id rather than the subject id.
+ * Writes a finished lesson to the on-device outbox and resolves once it is on the disk, as
+ * [queueReview] does. It is sent as `PUT /assignments/<id>/start`, which moves the subject into
+ * reviews: a lesson quiz is never sent as a review.
  */
-export function startLesson(assignmentId: number): Promise<WaniKaniLessonStartResult> {
-  return GatenWaniKani.startLesson(assignmentId);
+export function queueLessonStart(
+  assignmentId: number,
+  subjectId: number
+): Promise<WaniKaniLessonStartResult> {
+  return GatenWaniKani.queueLessonStart(assignmentId, subjectId);
 }
 
 /**

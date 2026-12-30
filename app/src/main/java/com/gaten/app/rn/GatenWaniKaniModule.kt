@@ -35,7 +35,6 @@ import com.gaten.app.wanikani.WaniKaniFailure
 import com.gaten.app.wanikani.WaniKaniKunyomiMnemonic
 import com.gaten.app.wanikani.WaniKaniLessonItem
 import com.gaten.app.wanikani.WaniKaniLessonQueue
-import com.gaten.app.wanikani.WaniKaniLessonStart
 import com.gaten.app.wanikani.WaniKaniLearningPreferences
 import com.gaten.app.wanikani.WaniKaniLookup
 import com.gaten.app.wanikani.WaniKaniLookupPreferences
@@ -73,7 +72,7 @@ import kotlinx.coroutines.sync.withLock
  * Beside that are the dashboard's numbers (`stats`, `refreshStats`) and the review screen's pieces:
  * the two live queues (`reviewQueue`, `lessonsQueue`), the fold an answer is compared with
  * (`readingAnswer`), the finished review that goes back (`submitReview`) and the lesson that is
- * started (`startLesson`). Only the ids and the counts of wrong answers
+ * finished (`queueLessonStart`). Only the ids and the counts of wrong answers
  * ever cross to WaniKani; the reader's typed answers never leave the device, and the token never
  * reaches JS.
  *
@@ -1023,9 +1022,10 @@ class GatenWaniKaniModule(
     /**
      * The lesson queue: the subjects waiting to be learned, for the lesson screen to teach and quiz
      * one after another. Same shape and same states as [reviewQueue], against the lessons filter.
+     * `exceptAssignmentIds` are left out: the batch being quizzed while the next one is read.
      */
     @ReactMethod
-    fun lessonsQueue(dailyBudget: Double, promise: Promise) {
+    fun lessonsQueue(dailyBudget: Double, exceptAssignmentIds: ReadableArray, promise: Promise) {
         scope.launch {
             try {
                 val budget = if (dailyBudget.isFinite() && dailyBudget in 0.0..Int.MAX_VALUE.toDouble()) {
@@ -1033,7 +1033,8 @@ class GatenWaniKaniModule(
                 } else {
                     NO_LESSON_BUDGET
                 }
-                when (val queue = WaniKaniRepository.lessonsQueue(reactApplicationContext, budget)) {
+                val except = (0 until exceptAssignmentIds.size()).map { exceptAssignmentIds.getInt(it) }.toSet()
+                when (val queue = WaniKaniRepository.lessonsQueue(reactApplicationContext, budget, except)) {
                     is WaniKaniLessonQueue.Available -> promise.resolve(
                         Arguments.createMap().apply {
                             putString("status", "available")
@@ -1065,64 +1066,37 @@ class GatenWaniKaniModule(
     }
 
     /**
-     * Starts one lesson with `PUT /assignments/<id>/start`, which moves it into the review queue.
-     * Enforces the device-local daily limit before starting a new assignment. Same-day successful
-     * assignment retries resolve as started without another request. Other outcomes are started,
-     * dailyLimitReached (with the limit and count), needsToken, authRejected or failed.
+     * Writes one finished lesson to the on-device outbox and resolves as soon as it is on the disk, as
+     * [queueReview] does; [drainReviewOutbox] sends it as `PUT /assignments/<id>/start`. The lesson is
+     * counted against the device-local daily limit here, and one already counted today is not checked
+     * against the limit again.
      *
-     * A lesson WaniKani started is counted once for its assignment today, and the cached stats are
-     * marked outdated so the next dashboard read is a fresh one — both best-effort, as in
-     * [submitReview].
+     * Resolves `queued`, `dailyLimitReached` (with the limit and count), `needsToken` or `failed`.
      */
     @ReactMethod
-    fun startLesson(assignmentId: Double, promise: Promise) {
-        if (!assignmentId.isFinite() || assignmentId % 1.0 != 0.0 ||
-            assignmentId !in 1.0..Int.MAX_VALUE.toDouble()
-        ) {
-            promise.reject("WK_INVALID_ASSIGNMENT_ID", "Assignment id must be a positive whole number.")
-            return
-        }
+    fun queueLessonStart(assignmentId: Double, subjectId: Double, promise: Promise) {
         val id = assignmentId.toInt()
         scope.launch {
             try {
                 lessonStartMutex.withLock {
-                    if (!WaniKaniRepository.isConfigured(reactApplicationContext)) {
-                        promise.resolve(status("needsToken"))
-                        return@withLock
-                    }
-                    // The account today's counts and this start belong to, taken before the request:
-                    // an answer landing after the credential was replaced is not counted for the
-                    // account that replaced it.
                     val account = learningPreferences.currentAccount()
-                    if (learningPreferences.wasStartedToday(id, account)) {
-                        promise.resolve(status("started"))
-                        return@withLock
-                    }
                     val preferences = learningPreferences.read()
-                    if (preferences.learnedToday >= preferences.dailyLimit) {
-                        promise.resolve(
-                            dailyLimitReached(preferences.dailyLimit, preferences.learnedToday)
-                        )
+                    if (preferences.learnedToday >= preferences.dailyLimit &&
+                        !learningPreferences.wasStartedToday(id, account)
+                    ) {
+                        promise.resolve(dailyLimitReached(preferences.dailyLimit, preferences.learnedToday))
                         return@withLock
                     }
-                    when (val result = WaniKaniRepository.startLesson(reactApplicationContext, id)) {
-                        WaniKaniLessonStart.Started -> {
-                            // Best-effort, as in submitReview: the lesson is WaniKani's already, and
-                            // a counter that could not be kept is reported by the next preferences
-                            // read rather than failing this answer.
-                            try {
-                                learningPreferences.recordStartedAssignment(id, account)
-                            } catch (e: Exception) {
-                                // The answer is started either way.
-                            }
-                            waniKaniStats(reactApplicationContext).markDirty(account)
-                            promise.resolve(status("started"))
+                    when (
+                        val queued = WaniKaniRepository.queueLessonStart(reactApplicationContext, id, subjectId.toInt())
+                    ) {
+                        is WaniKaniReviewQueued.Queued -> {
+                            // Never throws: a counter that could not be kept is reported by its next read.
+                            learningPreferences.recordStartedAssignment(id, account)
+                            promise.resolve(status("queued"))
                         }
-                        WaniKaniLessonStart.NeedsToken -> promise.resolve(status("needsToken"))
-                        WaniKaniLessonStart.AuthRejected -> promise.resolve(status("authRejected"))
-                        is WaniKaniLessonStart.Unreachable -> promise.resolve(
-                            unreachable(result.failure, result.retryAfterSeconds)
-                        )
+                        WaniKaniReviewQueued.NeedsToken -> promise.resolve(status("needsToken"))
+                        is WaniKaniReviewQueued.Failed -> promise.resolve(unreachable(queued.failure, null))
                     }
                 }
             } catch (e: CancellationException) {

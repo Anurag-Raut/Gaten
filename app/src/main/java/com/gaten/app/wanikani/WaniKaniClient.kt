@@ -46,7 +46,7 @@ import java.io.File
  * The queues and their writes live here too, because they are the same kind of operation: a request
  * made on the app's own credential, serialized with everything else, answered with a value. They are
  * the only ones that are not the reference lookup - [reviewQueue] and [lessonsQueue] read what is
- * due now and keep none of it, [submitReview] finishes a review, and [startLesson] starts a lesson.
+ * due now and keep none of it, [submitReview] finishes a review, and [queueLessonStart] a lesson.
  * Those last two are the only things Gaten ever sends back to WaniKani.
  */
 internal class WaniKaniClient(
@@ -316,11 +316,16 @@ internal class WaniKaniClient(
      * The subjects a lesson is taught from - its components, and for a kanji the words it is used in -
      * are resolved for the first batch only, in one extra request that may fail without failing the
      * queue; see [enrichLessonItems].
+     *
+     * [except] names assignments to leave out: the batch being quizzed while the next one is read.
      */
-    suspend fun lessonsQueue(dailyBudget: Int = NO_LESSON_BUDGET): WaniKaniLessonQueue = serialized {
+    suspend fun lessonsQueue(
+        dailyBudget: Int = NO_LESSON_BUDGET,
+        except: Set<Int> = emptySet()
+    ): WaniKaniLessonQueue = serialized {
         val token = credentials.read() ?: return@serialized WaniKaniLessonQueue.NeedsToken
         val account = WaniKaniFiles.accountDir(store.root, token)
-        when (val read = readLessonItems(token, account)) {
+        when (val read = readLessonItems(token, account, except)) {
             is LessonItems.Terminal -> read.queue
             is LessonItems.Items -> {
                 // The batch is the account's own size - best-effort, from the same GET /user the
@@ -348,9 +353,12 @@ internal class WaniKaniClient(
 
     /**
      * The lesson queue as WaniKani orders it: the assignments synced, the waiting ones resolved
-     * through `GET /subjects`, and what the subscription does not grant left out.
+     * through `GET /subjects`, and what the subscription does not grant left out. So are [except] and
+     * the finished lessons still in the outbox, which is read before the sync: a start that lands in
+     * between is then missing from one or the other, never from both.
      */
-    private suspend fun readLessonItems(token: String, account: File): LessonItems {
+    private suspend fun readLessonItems(token: String, account: File, except: Set<Int> = emptySet()): LessonItems {
+        val finished = outbox(token).read().pending.filter { it.lesson }.map { it.assignmentId }.toSet() + except
         val sync = syncAssignments(token, account)
         val snapshot = when (sync) {
             is Sync.Synced -> sync.snapshot
@@ -359,7 +367,7 @@ internal class WaniKaniClient(
                 WaniKaniLessonQueue.Unreachable(sync.failure, sync.retryAfterSeconds)
             )
         }
-        val waiting = snapshot.assignments.values.filter { it.waitingForLesson() }
+        val waiting = snapshot.assignments.values.filter { it.waitingForLesson() && it.id !in finished }
         if (waiting.isEmpty()) return LessonItems.Terminal(lessonsEmptyOrUnreachable(sync))
 
         val assignmentIds = waiting.associate { it.subjectId to it.id }
@@ -458,9 +466,12 @@ internal class WaniKaniClient(
     fun lessonOverview(apprenticeLimit: Int): WaniKaniLessonOverview? {
         val token = credentials.read() ?: return null
         val account = WaniKaniFiles.accountDir(store.root, token)
-        val snapshot = WaniKaniAssignmentStore(File(account, ASSIGNMENTS)).read()
+        val assignments = WaniKaniAssignmentStore(File(account, ASSIGNMENTS)).read()?.assignments.orEmpty()
+        // A finished lesson still in the outbox is an Apprentice item already.
+        val finished = outbox(token).read().pending
+            .count { it.lesson && assignments[it.assignmentId]?.waitingForLesson() == true }
         return WaniKaniLessonOverview(
-            gate = WaniKaniLessonGate(apprenticeCount(snapshot?.assignments?.values ?: emptyList()), apprenticeLimit),
+            gate = WaniKaniLessonGate(apprenticeCount(assignments.values) + finished, apprenticeLimit),
             batchSize = store.entitlement()?.lessonsBatchSize ?: DEFAULT_LESSON_BATCH,
             saved = WaniKaniLessonResumeStore(File(stateAccountDir(token), LESSON_RESUME)).read()
         )
@@ -531,26 +542,28 @@ internal class WaniKaniClient(
     }
 
     /**
-     * Starts one lesson: `PUT /assignments/<id>/start`, the only documented way to finish one, which
-     * moves the assignment out of the lessons queue and into the review queue. A lesson quiz is never
-     * sent as a review, so this is a different write from [submitReview] and takes the assignment id
-     * rather than the subject id.
-     *
-     * An id that cannot be sent is refused as [WaniKaniFailure.MALFORMED] without a request: a lesson
-     * for assignment 0 is the caller's own bug.
+     * Writes a finished lesson to the account's outbox, as [queueReview] does for a review. It is sent
+     * as `PUT /assignments/<id>/start`, the only documented way to finish one: a lesson quiz is never
+     * sent as a review.
      */
-    suspend fun startLesson(assignmentId: Int): WaniKaniLessonStart = serialized {
-        if (assignmentId <= 0) return@serialized WaniKaniLessonStart.Unreachable(WaniKaniFailure.MALFORMED)
-        val token = credentials.read() ?: return@serialized WaniKaniLessonStart.NeedsToken
-        when (val fetch = api.put("assignments/$assignmentId/start", "{}", token)) {
-            is WaniKaniFetch.Body -> WaniKaniLessonStart.Started
-            WaniKaniFetch.Unauthorized -> WaniKaniLessonStart.AuthRejected
-            WaniKaniFetch.NotFound -> WaniKaniLessonStart.Unreachable(WaniKaniFailure.SERVER)
-            is WaniKaniFetch.Failed -> WaniKaniLessonStart.Unreachable(
-                fetch.failure,
-                fetch.retryAfterSeconds
-            )
-        }
+    fun queueLessonStart(assignmentId: Int, subjectId: Int): WaniKaniReviewQueued {
+        if (assignmentId <= 0 || subjectId <= 0) return WaniKaniReviewQueued.Failed(WaniKaniFailure.MALFORMED)
+        val token = credentials.read() ?: return WaniKaniReviewQueued.NeedsToken
+        return enqueue(outbox(token), PendingReview(assignmentId, subjectId, 0, 0, now(), 0L, lesson = true))
+    }
+
+    private fun enqueue(outbox: WaniKaniOutbox, row: PendingReview): WaniKaniReviewQueued =
+        if (outbox.enqueue(row)) WaniKaniReviewQueued.Queued(outbox.read().pending.size)
+        else WaniKaniReviewQueued.Failed(WaniKaniFailure.STORAGE)
+
+    /** Marks a lesson WaniKani accepted in the local copy, so it counts before the next sync. */
+    private fun noteStarted(token: String, assignmentId: Int) = synchronized(WaniKaniFiles.lock) {
+        val assignments = WaniKaniAssignmentStore(File(WaniKaniFiles.accountDir(store.root, token), ASSIGNMENTS))
+        val snapshot = assignments.read() ?: return@synchronized
+        val waiting = snapshot.assignments[assignmentId]?.takeIf { it.waitingForLesson() } ?: return@synchronized
+        assignments.write(
+            snapshot.copy(assignments = snapshot.assignments + (assignmentId to waiting.copy(srsStage = 1, startedAt = now())))
+        )
     }
 
     /**
@@ -576,15 +589,13 @@ internal class WaniKaniClient(
             return WaniKaniReviewQueued.Failed(WaniKaniFailure.MALFORMED)
         }
         val token = credentials.read() ?: return WaniKaniReviewQueued.NeedsToken
-        val outbox = outbox(token)
-        val queued = outbox.enqueue(
+        return enqueue(
+            outbox(token),
             PendingReview(
                 assignmentId, subjectId, incorrectMeaningAnswers, incorrectReadingAnswers,
                 completedAtMillis, availableAtMillis.coerceAtLeast(0L)
             )
         )
-        return if (queued) WaniKaniReviewQueued.Queued(outbox.read().pending.size)
-        else WaniKaniReviewQueued.Failed(WaniKaniFailure.STORAGE)
     }
 
     /**
@@ -598,8 +609,9 @@ internal class WaniKaniClient(
                 WaniKaniDrainResult.Outcome.NEEDS_TOKEN, 0, 0, 0
             )
             val stateAccount = stateAccountDir(token)
-            val result = WaniKaniReviewSender(api, WaniKaniOutbox(File(stateAccount, OUTBOX)), WaniKaniLedger(File(stateAccount, LEDGER)), now)
-                .drain(token, force)
+            val result = WaniKaniReviewSender(
+                api, WaniKaniOutbox(File(stateAccount, OUTBOX)), WaniKaniLedger(File(stateAccount, LEDGER)), now
+            ) { noteStarted(token, it) }.drain(token, force)
             WaniKaniDrainResult(
                 WaniKaniDrainResult.Outcome.valueOf(result.outcome.name),
                 result.sent, result.pending, result.rejected, result.failure, result.retryAfterSeconds

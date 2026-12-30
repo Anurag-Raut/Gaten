@@ -13,7 +13,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * A finished review that is on the disk but not yet at WaniKani.
+ * A finished review, or a finished lesson ([lesson]), that is on the disk but not yet at WaniKani.
  *
  * It is written here *before* anything is sent, so an app killed with the answer in flight loses
  * nothing. One row per assignment: finishing the same assignment again replaces the row, never adds
@@ -32,6 +32,8 @@ internal data class PendingReview(
     val lastError: String? = null,
     /** Not before this, epoch milliseconds: the backoff after a failed send. */
     val nextAttemptAt: Long = 0L,
+    /** True for a lesson, which is sent as `PUT /assignments/<id>/start` and carries no wrong counts. */
+    val lesson: Boolean = false,
     /** Identifies this row, so a result can tell it from a replacement queued while it was in flight. */
     val nonce: String = UUID.randomUUID().toString()
 )
@@ -143,6 +145,7 @@ internal class WaniKaniOutbox(private val file: File) {
                                 .put("completedAt", it.completedAt).put("availableAt", it.availableAt)
                                 .put("attempts", it.attempts).put("lastError", it.lastError ?: JSONObject.NULL)
                                 .put("nextAttemptAt", it.nextAttemptAt).put("nonce", it.nonce)
+                                .put("lesson", it.lesson)
                         )
                     }
                 }
@@ -176,7 +179,8 @@ internal class WaniKaniOutbox(private val file: File) {
             attempts = o.optInt("attempts", 0),
             lastError = if (o.isNull("lastError")) null else o.optString("lastError"),
             nextAttemptAt = o.optLong("nextAttemptAt", 0L),
-            nonce = o.optString("nonce").ifEmpty { UUID.randomUUID().toString() }
+            nonce = o.optString("nonce").ifEmpty { UUID.randomUUID().toString() },
+            lesson = o.optBoolean("lesson", false)
         )
     }
 
@@ -202,7 +206,7 @@ internal class WaniKaniOutbox(private val file: File) {
 /** What one pass over the outbox did. */
 internal data class OutboxDrain(
     val outcome: Outcome,
-    /** Reviews WaniKani accepted during this pass. */
+    /** Reviews and lessons WaniKani accepted during this pass. */
     val sent: Int,
     val pending: Int,
     val rejected: Int,
@@ -231,7 +235,7 @@ internal data class OutboxDrain(
 }
 
 /**
- * Sends the outbox's rows to WaniKani, one `POST /reviews` each.
+ * Sends the outbox's rows to WaniKani, one `POST /reviews` (or lesson start) each.
  *
  * `created_at` is the time the reader really finished the subject, so a review done on a train and
  * sent at home is credited to the train - but WaniKani refuses one that is not after the assignment's
@@ -248,7 +252,8 @@ internal class WaniKaniReviewSender(
     private val api: WaniKaniApi,
     private val outbox: WaniKaniOutbox,
     private val ledger: WaniKaniLedger,
-    private val now: () -> Long
+    private val now: () -> Long,
+    private val onLessonStarted: (assignmentId: Int) -> Unit
 ) {
 
     suspend fun drain(token: String, force: Boolean): OutboxDrain {
@@ -258,7 +263,7 @@ internal class WaniKaniReviewSender(
         val due = initial.pending.filter { force || it.nextAttemptAt <= now() }.sortedBy { it.completedAt }
         if (due.isEmpty()) return summary(OutboxDrain.Outcome.WAITING, sent)
         for (row in due) {
-            when (val result = send(token, row)) {
+            when (val result = if (row.lesson) start(token, row) else send(token, row)) {
                 SendResult.Sent -> sent++
                 SendResult.Rejected -> Unit
                 SendResult.AuthRejected -> return summary(OutboxDrain.Outcome.AUTH_REJECTED, sent)
@@ -309,6 +314,35 @@ internal class WaniKaniReviewSender(
             }
         }
     }
+
+    /**
+     * A start WaniKani refuses for good is dropped, not listed as rejected: the subject was started
+     * elsewhere, or by an earlier try whose answer was lost. One that is really still waiting comes
+     * back in the next lesson queue.
+     */
+    private suspend fun start(token: String, row: PendingReview): SendResult =
+        when (val write = api.put("assignments/${row.assignmentId}/start", "{}", token)) {
+            is WaniKaniFetch.Body -> {
+                onLessonStarted(row.assignmentId)
+                outbox.removeIfSame(row.nonce)
+                SendResult.Sent
+            }
+            WaniKaniFetch.Unauthorized -> {
+                outbox.markAuth(row.nonce, true)
+                SendResult.AuthRejected
+            }
+            WaniKaniFetch.NotFound -> {
+                outbox.removeIfSame(row.nonce)
+                SendResult.Rejected
+            }
+            is WaniKaniFetch.Failed -> if (write.failure == WaniKaniFailure.MALFORMED) {
+                outbox.removeIfSame(row.nonce)
+                SendResult.Rejected
+            } else {
+                outbox.recordFailure(row.nonce, write.failure.name, now() + backoffMillis(row.attempts + 1, write.retryAfterSeconds))
+                SendResult.Failed(write.failure, write.retryAfterSeconds)
+            }
+        }
 
     private fun includeCreatedAt(row: PendingReview): Boolean =
         row.availableAt > 0 && row.completedAt > row.availableAt && now() - row.completedAt >= CREATED_AT_MIN_AGE_MS

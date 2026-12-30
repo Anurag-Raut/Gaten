@@ -84,8 +84,9 @@ test('the batch is the size the queue answers, still capped by the daily budget'
 test('the batch place is kept on the device as it moves, and forgotten when the batch is done', async () => {
   const items = [lessonItem(1, {readings: []}), lessonItem(2, {readings: []})];
   const {store, saves, clears} = await openHub({
-    lessonsQueue: async () => ({status: 'available', items, batchSize: 2}),
-    startLesson: async () => ({status: 'started'}),
+    lessonsQueue: async (budget, except = []) =>
+      except.length > 0 ? {status: 'empty'} : {status: 'available', items, batchSize: 2},
+    queueLessonStart: async () => ({status: 'queued'}),
   });
   store.startLessons();
   await until(() => step(store).kind === 'wkLesson', 'lesson');
@@ -105,7 +106,7 @@ test('the batch place is kept on the device as it moves, and forgotten when the 
   store.lessonEntry('word');
   store.lessonCheck();
   await until(() => saves.some((saved) => saved.startPending), 'start pending saved');
-  await until(() => step(store).session.quizIndex === 1, 'advanced');
+  await until(() => step(store).session.queue.length === 1 && step(store).session.phase === 'quizzing', 'advanced');
   store.lessonEntry('word');
   store.lessonCheck();
   await until(() => step(store).kind === 'wkHome', 'finished');
@@ -124,7 +125,10 @@ test('a batch saved before the app was closed resumes from the live queue', asyn
       status: 'ready', items: live, remaining: 4,
       progress: {...saved, subjectIds: [1, 3], quizIndex: 1},
     }),
-    lessonsQueue: async () => { throw new Error('a resume must not read a fresh batch'); },
+    lessonsQueue: async (budget, except) => {
+      if (except == null) throw new Error('a resume must not read a fresh batch');
+      return {status: 'empty'};
+    },
   });
   const [lessons] = deriveWaniKaniHub(step(store), Date.now()).slice(1);
   assert.equal(lessons.subline, 'Resume lessons');

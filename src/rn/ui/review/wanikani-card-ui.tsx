@@ -6,17 +6,20 @@
 
 /**
  * The WaniKani review and lesson cards' own identity chrome: the subject-type badge that keeps a
- * vocabulary, radical or kanji recognisable before and after an answer, and the task label that says
- * whether a meaning or a reading is being asked for.
+ * vocabulary, radical or kanji recognisable before and after an answer, the subject itself, the task
+ * label that says whether a meaning or a reading is being asked for, and the field it is typed into.
  *
  * These are WaniKani's own cue colours, held apart from the reader's accent and from the correctness
  * colours, so a subject keeps its type even when it is answered wrongly. The values are the approved
  * design's, one set per theme, and live here so the review and the lesson cannot drift apart.
  */
 import React from "react";
-import {StyleSheet, Text, View} from "react-native";
-import {spacing, typeScale} from "../tokens";
+import {StyleSheet, Text, TextInput, View} from "react-native";
+import {KANJI_LETTERING, spacing, typeScale} from "../tokens";
 import {useTheme} from "../theme";
+import {AnswerInput, AnswerShake} from "./review-ui";
+import {RADICAL_DRAWING_SIZE, RadicalDrawing} from "./WaniKaniRadical";
+import {romajiToHiragana} from "./wanikani-romaji";
 import {WANIKANI_TYPE_LABELS} from "./wanikani-labels";
 import type {WaniKaniLessonItem} from "../../native/GatenWaniKani";
 
@@ -84,7 +87,120 @@ export function TaskLabel({task}: {task: "meaning" | "reading"}) {
   );
 }
 
+/** The subject a card is about: its characters, or the drawing of a radical that has none. */
+export function SubjectGlyph({subjectId, characters}: {subjectId: number; characters: string | null}) {
+  const {colors} = useTheme();
+  // A single kanji gets the larger hero step; words use a display size that leaves room for longer
+  // vocabulary on narrow screens.
+  const single = characters != null && [...characters].length === 1;
+  return (
+    <View style={styles.glyphSlot}>
+      {characters == null ? (
+        <RadicalDrawing subjectId={subjectId} style={styles.radicalInSlot} />
+      ) : (
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[styles.glyph, single ? styles.glyphSingle : styles.glyphWord, {color: colors.onSurface}]}
+        >
+          {characters}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * The field a meaning or a reading is typed into. One field serves every prompt of a session: a new
+ * one, or one that stops being editable, would hide the keyboard and bring it back between questions.
+ * The submit handler consumes the key's action without blurring for the same reason.
+ */
+export function AnswerField({
+  inputRef,
+  reading,
+  entry,
+  shakeKey,
+  color,
+  editable = true,
+  caretHidden,
+  onEntry,
+  onSubmit,
+}: {
+  inputRef: React.Ref<TextInput>;
+  reading: boolean;
+  entry: string;
+  shakeKey: string | null;
+  color: string;
+  editable?: boolean;
+  caretHidden?: boolean;
+  onEntry: (text: string) => void;
+  onSubmit: () => void;
+}) {
+  const {colors} = useTheme();
+  return (
+    <View style={styles.answerField}>
+      <AnswerShake shakeKey={shakeKey}>
+        {/* Drawn here, not as the input's native hint: once the text is erased Android places
+            the caret from the hint's layout and it lands at the right edge. With no hint the
+            empty field centres its caret like any other centred text. */}
+        {entry === "" && (
+          <Text
+            pointerEvents="none"
+            accessible={false}
+            style={[styles.answerPlaceholder, {color: colors.onSurfaceVariant}]}
+          >
+            {reading ? "こたえ" : "Type the meaning"}
+          </Text>
+        )}
+        <AnswerInput
+          ref={inputRef}
+          value={entry}
+          onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
+          editable={editable}
+          autoFocus
+          caretHidden={caretHidden}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          returnKeyType="done"
+          submitBehavior="submit"
+          accessibilityLabel={reading ? "Reading answer" : "Meaning answer"}
+          style={{color}}
+          onSubmitEditing={onSubmit}
+        />
+      </AnswerShake>
+    </View>
+  );
+}
+
+// The slot keeps the task label and answer field at one height across kanji, vocabulary and radical
+// prompts. The single-kanji line box is 80 dp; a radical's drawn box is taller, so the slot takes the
+// larger of the two and centres every glyph or drawing inside it.
+const GLYPH_SLOT_HEIGHT = Math.max(typeScale.glyphHero.lineHeight, RADICAL_DRAWING_SIZE);
+
 const styles = StyleSheet.create({
+  glyphSlot: {
+    height: GLYPH_SLOT_HEIGHT,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radicalInSlot: {marginTop: 0, marginBottom: 0},
+  glyph: {textAlign: "center", width: "100%"},
+  glyphSingle: {...typeScale.glyphHero, ...KANJI_LETTERING},
+  glyphWord: {...typeScale.displayMedium, ...KANJI_LETTERING},
+  answerField: {position: "relative", width: "100%", marginTop: spacing.s},
+  answerPlaceholder: {
+    ...typeScale.headline,
+    letterSpacing: 0,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    textAlign: "center",
+    textAlignVertical: "center",
+  },
   badgeRow: {
     flexDirection: "row",
     alignItems: "center",
