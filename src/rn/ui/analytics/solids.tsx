@@ -6,7 +6,7 @@
 
 /**
  * The page's own objects, one per section and all in the light of the study landscape: a deck for
- * Anki's collection, a board for WaniKani's levels, a cube for accuracy and a ridge for level times.
+ * Anki's collection, cubes for WaniKani's stages, a cube for accuracy and a ridge for level times.
  */
 import React from "react";
 import {StyleSheet, Text, View} from "react-native";
@@ -14,7 +14,7 @@ import Svg, {Path} from "react-native-svg";
 import Animated, {useAnimatedStyle, type SharedValue} from "react-native-reanimated";
 import {useTheme} from "../theme";
 import {spacing, typeScale} from "../tokens";
-import {isoBlockPaths, isoFloorPath, isometricPalette, type BlockShade, type IsometricPalette} from "./isometric";
+import {isometricPalette, type BlockShade, type IsometricPalette} from "./isometric";
 
 function usePalette(): IsometricPalette {
   const {colors, dark} = useTheme();
@@ -133,59 +133,71 @@ function DeckPlate({
   );
 }
 
-const BOARD_W = 360;
-const BOARD_COLUMNS = 12;
-const BOARD_ROW = 21;
-const BOARD_DX = 6;
-const BOARD_DY = 9;
-const BOARD_GAP = 5;
-const BOARD_PEAK = 32;
-const BOARD_DONE = 7;
+const STAGE_W = 64;
+const STAGE_H = 66;
+const STAGE_FLOOR = 50;
+const STAGE_HALF = 30;
 
-function boardHeight(levels: number): number {
-  return BOARD_PEAK + BOARD_DY + (Math.ceil(levels / BOARD_COLUMNS) - 1) * BOARD_ROW + 1;
+export interface Stage {
+  key: string;
+  label: string;
+  count: number;
+  text: string;
 }
 
-/** Every level as a tile: the ones behind the reader raised, the one they are on standing out. */
-export function LevelBoard({level, levels, entrance}: {level: number; levels: number; entrance: SharedValue<number>}): React.JSX.Element {
+/** The stages an item passes, each a cube over its own count: twice the items, twice the face. */
+export function StageCubes({stages, entrance}: {stages: Stage[]; entrance: SharedValue<number>}): React.JSX.Element {
+  const {colors} = useTheme();
   const palette = usePalette();
-  const rows = Math.ceil(levels / BOARD_COLUMNS);
-  const height = boardHeight(levels);
-  const pitch = (BOARD_W - BOARD_DX - (rows - 1) * BOARD_DX + BOARD_GAP) / BOARD_COLUMNS;
-  const done = palette.tone(0.6);
-  const now = palette.tone(1);
-  const style = useAnimatedStyle(() => ({
-    opacity: Math.min(1, entrance.value * 2),
-    transform: [{scaleY: 0.3 + 0.7 * entrance.value}],
-  }));
+  const peak = Math.max(1, ...stages.map((stage) => stage.count));
+  const grow = useAnimatedStyle(() => ({transform: [{scale: Math.max(0.001, entrance.value)}]}));
   return (
-    <Animated.View
-      accessible
-      accessibilityLabel={`Level ${level} of ${levels}`}
-      style={[styles.board, {aspectRatio: BOARD_W / height}, style]}
-    >
-      <Svg width="100%" height="100%" viewBox={`0 0 ${BOARD_W} ${height}`}>
-        {Array.from({length: levels}, (_, index) => {
-          const row = Math.floor(index / BOARD_COLUMNS);
-          const x = (index % BOARD_COLUMNS) * pitch + (rows - 1 - row) * BOARD_DX;
-          const y = height - 1 - (rows - 1 - row) * BOARD_ROW;
-          const w = pitch - BOARD_GAP;
-          if (index >= level) {
-            return <Path key={index} d={isoFloorPath(x, y, w, BOARD_DX, BOARD_DY)} fill={palette.floor} />;
-          }
-          const current = index === level - 1;
-          const shade = current ? now : done;
-          const paths = isoBlockPaths(x, y, w, current ? BOARD_PEAK : BOARD_DONE, BOARD_DX, BOARD_DY);
-          return (
-            <React.Fragment key={index}>
-              <Path d={paths.side} fill={shade.side} />
-              <Path d={paths.front} fill={shade.front} />
-              <Path d={paths.top} fill={shade.top} />
-            </React.Fragment>
-          );
-        })}
-      </Svg>
-    </Animated.View>
+    <View style={styles.stages}>
+      {stages.map((stage, index) => {
+        const half = stage.count <= 0 ? 0 : Math.max(4, STAGE_HALF * Math.sqrt(stage.count / peak));
+        const shade = palette.tone(0.24 + (0.76 * index) / Math.max(1, stages.length - 1));
+        const x = STAGE_W / 2;
+        const rise = half / 2;
+        const top = STAGE_FLOOR - half * 1.12;
+        return (
+          <View key={stage.key} accessible accessibilityLabel={`${stage.label}, ${stage.text}`} style={styles.stage}>
+            <Animated.View style={[styles.stageCube, grow]}>
+              <Svg width="100%" height="100%" viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}>
+                {half === 0 ? (
+                  <Path
+                    d={polygon([[x - 12, STAGE_FLOOR], [x, STAGE_FLOOR - 6], [x + 12, STAGE_FLOOR], [x, STAGE_FLOOR + 6]])}
+                    fill={palette.floor}
+                  />
+                ) : (
+                  <>
+                    <Path
+                      d={polygon([[x - half, top], [x, top + rise], [x, STAGE_FLOOR + rise], [x - half, STAGE_FLOOR]])}
+                      fill={shade.front}
+                    />
+                    <Path
+                      d={polygon([[x + half, top], [x, top + rise], [x, STAGE_FLOOR + rise], [x + half, STAGE_FLOOR]])}
+                      fill={shade.side}
+                    />
+                    <Path d={polygon([[x - half, top], [x, top - rise], [x + half, top], [x, top + rise]])} fill={shade.top} />
+                  </>
+                )}
+              </Svg>
+            </Animated.View>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[typeScale.labelLarge, {color: colors.onSurface}]}>
+              {stage.text}
+            </Text>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}
+            >
+              {stage.label}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -375,30 +387,6 @@ export function RidgeChart({points, entrance}: {points: RidgePoint[]; entrance: 
   );
 }
 
-/** A row of counts, each over its name. */
-export function CountRow({figures}: {figures: Figure[]}): React.JSX.Element {
-  const {colors} = useTheme();
-  return (
-    <View style={styles.counts}>
-      {figures.map((figure) => (
-        <View key={figure.key} accessible accessibilityLabel={`${figure.label}, ${figure.text}`} style={styles.count}>
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[typeScale.labelLarge, {color: colors.onSurface}]}>
-            {figure.text}
-          </Text>
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.75}
-            style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}
-          >
-            {figure.label}
-          </Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 /**
  * The height each section's numbers take, so its loading state holds the same room and the page does
  * not move when they arrive.
@@ -408,7 +396,7 @@ export function solidHeights(width: number, fontScale: number) {
   const metrics = 45 * fontScale + 5 + spacing.s + spacing.m;
   return {
     deck: Math.max(DECK_HEIGHT, list(4)),
-    board: (width * boardHeight(60)) / BOARD_W + spacing.l + 37 * fontScale,
+    stages: (((width - 4 * spacing.xs) / 5) * STAGE_H) / STAGE_W + spacing.s + 37 * fontScale,
     cube: metrics + Math.max(CUBE_H + CUBE_LIFT, list(5)),
     ridge: metrics + (width * RIDGE_H) / RIDGE_W + 6 + 17 * fontScale,
   };
@@ -421,9 +409,9 @@ const styles = StyleSheet.create({
   listLabel: {flex: 1, minWidth: 0},
   swatch: {width: 10, height: 10, borderRadius: 3},
   plate: {position: "absolute", left: 0},
-  board: {width: "100%", transformOrigin: "bottom"},
-  counts: {flexDirection: "row", gap: spacing.xs},
-  count: {flex: 1, minWidth: 0, alignItems: "center"},
+  stages: {flexDirection: "row", gap: spacing.xs},
+  stage: {flex: 1, minWidth: 0, alignItems: "center"},
+  stageCube: {width: "100%", aspectRatio: STAGE_W / STAGE_H, marginBottom: spacing.s, transformOrigin: "bottom"},
   ridgeBlock: {gap: 6},
   ridge: {width: "100%", aspectRatio: RIDGE_W / RIDGE_H},
   ridgeGrow: {transformOrigin: "bottom"},

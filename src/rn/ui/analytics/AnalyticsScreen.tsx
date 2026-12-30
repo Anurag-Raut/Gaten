@@ -51,7 +51,7 @@ import {
   SOURCE_TONES,
   isometricPalette,
 } from "./isometric";
-import {AccuracyCube, CountRow, DeckChart, LevelBoard, RidgeChart, solidHeights} from "./solids";
+import {AccuracyCube, DeckChart, RidgeChart, solidHeights, StageCubes} from "./solids";
 import {ForecastChart} from "./wanikani-charts";
 import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
@@ -812,16 +812,14 @@ export function AnalyticsScreen({
         >
           {wkData == null ? (
             <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
-              loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.board} />
+              loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.stages} />
           ) : activeSubjects == null ? (
             <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
           ) : (
-            <>
-              <LevelBoard level={wkData.level} levels={wkData.maxLevelGranted || 60} entrance={wkEntrance} />
-              <CountRow
-                figures={active.map((stage) => ({key: stage.key, label: stage.label, text: formatCount(stage.count)}))}
-              />
-            </>
+            <StageCubes
+              stages={active.map((stage) => ({...stage, text: formatCount(stage.count)}))}
+              entrance={wkEntrance}
+            />
           )}
         </ServiceSection>
 
