@@ -22,6 +22,7 @@ import {displayHeadword} from "../../native/GatenDict";
 import * as GatenLookupSheet from "../../native/GatenLookupSheet";
 import type {SentenceBox} from "../../native/GatenLookupSheet";
 import {Button, IconButton} from "../components";
+import {PopIn} from "../PopIn";
 import {PressableScale} from "../PressableScale";
 import {LoadingLine} from "../review/review-ui";
 import {useTheme} from "../theme";
@@ -400,7 +401,7 @@ export function AnkiCardCustomizer({
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
-        <View
+        <PopIn
           style={[
             styles.modalCard,
             {
@@ -426,7 +427,7 @@ export function AnkiCardCustomizer({
             {formContent}
           </ScrollView>
           <View style={styles.modalFooter}>{footerActions}</View>
-        </View>
+        </PopIn>
       </KeyboardAvoidingView>
     </Modal>
   );

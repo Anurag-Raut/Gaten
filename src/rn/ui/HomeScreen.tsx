@@ -20,18 +20,18 @@ import type {CompositeScreenProps} from "@react-navigation/native";
 import type {MaterialTopTabScreenProps} from "@react-navigation/material-top-tabs";
 import type {NativeStackScreenProps} from "@react-navigation/native-stack";
 import Animated, {
+  FadeIn,
   FadeInDown,
-  FadeInRight,
-  FadeInUp,
-  FadeOutRight,
-  FadeOutUp,
-  LinearTransition,
+  FadeOut,
+  useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import {Icon} from "./components";
 import {SupportPrompt} from "./support/SupportPrompt";
 import {useTheme} from "./theme";
-import {BOTTOM_BAR_HEIGHT, CONTENT_COLUMN, contentInsetFor, MAX_CONTENT_WIDTH, PAGE_EASING_REANIMATED, spacing} from "./tokens";
+import {BOTTOM_BAR_HEIGHT, CONTENT_COLUMN, contentInsetFor, FADE_MS, MAX_CONTENT_WIDTH, MOVE_MS, PAGE_EASING_REANIMATED, spacing} from "./tokens";
 import {HomeDashboard} from "./home/HomeDashboard";
 import {GatenWordmark, wordmarkLineHeight} from "./home/GatenWordmark";
 import {CaptionStatusButton, useCaptionStatus} from "./home/CaptionStatus";
@@ -124,11 +124,26 @@ export function HomeScreen({
   const list = useRef<FlatList<SearchRow>>(null);
   const restored = useRef(false);
   const searchTransitioned = useRef(false);
-  const motionDuration = reducedMotion ? 0 : SEARCH_TRANSITION_MS;
-  // Keep startup layout adjustments instant; animate only after search is activated.
-  const layoutTransition = searchMode || searchTransitioned.current
-    ? LinearTransition.duration(motionDuration).easing(PAGE_EASING_REANIMATED)
-    : undefined;
+  const motionDuration = reducedMotion ? 0 : MOVE_MS;
+  // The title row gives up its real height and the cancel button takes its real width, so the search
+  // field and the page under it move as one.
+  const brandHeight = wordmarkLineHeight(fontScale) + styles.brandRow.marginTop + styles.brandRow.marginBottom;
+  const brandShown = useSharedValue(searchMode ? 0 : 1);
+  useEffect(() => {
+    brandShown.value = withTiming(searchMode ? 0 : 1, {duration: motionDuration, easing: PAGE_EASING_REANIMATED});
+  }, [brandShown, motionDuration, searchMode]);
+  const brandStyle = useAnimatedStyle(() => ({
+    height: brandHeight * brandShown.value,
+    opacity: brandShown.value,
+  }));
+  const cancelStyle = useAnimatedStyle(() => ({
+    width: (CANCEL_SIZE + spacing.s) * (1 - brandShown.value),
+    opacity: 1 - brandShown.value,
+  }));
+  const contentEntering = FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED);
+  const contentExiting = FadeOut.duration(reducedMotion ? 0 : FADE_MS);
+  // A page of content waits for the one it replaces; rows found by typing do not.
+  const pageEntering = FadeInDown.delay(reducedMotion ? 0 : FADE_MS).duration(motionDuration).easing(PAGE_EASING_REANIMATED);
 
   /** Restores the shared search list's last position after a Home tab remount. */
   const restoreScroll = () => {
@@ -272,8 +287,8 @@ export function HomeScreen({
       : (
           <Animated.View
             key="search-prompt"
-            entering={FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
-            exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
+            entering={pageEntering}
+            exiting={contentExiting}
           >
             <SearchIdlePrompt onOpenLookup={openRecentLookup} />
           </Animated.View>
@@ -281,10 +296,8 @@ export function HomeScreen({
     : (
         <Animated.View
           key="home-dashboard"
-          entering={searchTransitioned.current
-            ? FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED)
-            : undefined}
-          exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
+          entering={searchTransitioned.current ? pageEntering : undefined}
+          exiting={contentExiting}
         >
           <HomeDashboard
             home={home}
@@ -313,18 +326,17 @@ export function HomeScreen({
     >
       <KeyboardAvoidingView behavior="padding" style={styles.root}>
         <View style={styles.topHeader}>
-          <Animated.View style={[styles.headerColumn, {paddingHorizontal: contentInset}]} layout={layoutTransition}>
-            {!searchMode && (
-              // The mark keeps its own line box, margins and scale: the row is sized by that box,
-              // so the status button's 48 dp target is centred on the mark's row and overhangs it
-              // rather than growing the header or moving the search field below.
-              <Animated.View
-                style={[styles.brandRow, {height: wordmarkLineHeight(fontScale)}]}
-                entering={searchTransitioned.current
-                  ? FadeInUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)
-                  : undefined}
-                exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
-              >
+          <View style={[styles.headerColumn, {paddingHorizontal: contentInset}]}>
+            <Animated.View
+              style={[styles.brandClip, brandStyle]}
+              pointerEvents={searchMode ? "none" : "auto"}
+              accessibilityElementsHidden={searchMode}
+              importantForAccessibility={searchMode ? "no-hide-descendants" : "auto"}
+            >
+              {/* The mark keeps its own line box, margins and scale: the row is sized by that box,
+              so the status button's 48 dp target is centred on the mark's row and overhangs it
+              rather than growing the header or moving the search field below. */}
+              <View style={[styles.brandRow, {height: wordmarkLineHeight(fontScale)}]}>
                 <View accessible accessibilityRole="header" accessibilityLabel="Gaten">
                   <GatenWordmark />
                 </View>
@@ -337,10 +349,10 @@ export function HomeScreen({
                   state={lookup.state}
                   onOpenSettings={openLookupSettings}
                 />
-              </Animated.View>
-            )}
-            <Animated.View style={styles.searchRow} layout={layoutTransition}>
-              <Animated.View style={styles.searchField} layout={layoutTransition}>
+              </View>
+            </Animated.View>
+            <View style={styles.searchRow}>
+              <View style={styles.searchField}>
                 <SearchField
                   compact
                   inputRef={searchInput}
@@ -353,30 +365,30 @@ export function HomeScreen({
                     store.searchNow();
                   }}
                 />
-              </Animated.View>
-              {searchMode && (
-                <Animated.View
-                  entering={FadeInRight.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
-                  exiting={FadeOutRight.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
+              </View>
+              <Animated.View
+                style={[styles.cancelClip, cancelStyle]}
+                pointerEvents={searchMode ? "auto" : "none"}
+                accessibilityElementsHidden={!searchMode}
+                importantForAccessibility={searchMode ? "auto" : "no-hide-descendants"}
+              >
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel={searchState.query.length > 0 ? "Clear search" : "Cancel search"}
+                  onPress={() => {
+                    if (store.getSearchState().query.length > 0) {
+                      store.onQueryChange("");
+                    } else {
+                      exitSearch();
+                    }
+                  }}
+                  style={[styles.cancelSearch, {borderColor: colors.outlineVariant}]}
                 >
-                  <PressableScale
-                    accessibilityRole="button"
-                    accessibilityLabel={searchState.query.length > 0 ? "Clear search" : "Cancel search"}
-                    onPress={() => {
-                      if (store.getSearchState().query.length > 0) {
-                        store.onQueryChange("");
-                      } else {
-                        exitSearch();
-                      }
-                    }}
-                    style={[styles.cancelSearch, {borderColor: colors.outlineVariant}]}
-                  >
-                    <Icon name="close" size={20} color={colors.accent} />
-                  </PressableScale>
-                </Animated.View>
-              )}
-            </Animated.View>
-          </Animated.View>
+                  <Icon name="close" size={20} color={colors.accent} />
+                </PressableScale>
+              </Animated.View>
+            </View>
+          </View>
         </View>
         <FlatList<SearchRow>
           ref={list}
@@ -386,11 +398,12 @@ export function HomeScreen({
           keyExtractor={searchRowKey}
           initialNumToRender={8}
           windowSize={7}
-          removeClippedSubviews
+          // On Android a clipping list drops the leaving page for a few frames while the header resizes it.
+          removeClippedSubviews={false}
           renderItem={({item}) => (
             <Animated.View
-              entering={FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
-              exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
+              entering={contentEntering}
+              exiting={contentExiting}
             >
               <SearchRowItem row={item} onOpen={openSearchRow} />
             </Animated.View>
@@ -411,8 +424,9 @@ export function HomeScreen({
           ListEmptyComponent={
             searchMode && searching && searchStateNotice != null ? (
               <Animated.View
-                entering={FadeInDown.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
-                exiting={FadeOutUp.duration(motionDuration).easing(PAGE_EASING_REANIMATED)}
+                key={searchState.status}
+                entering={searchState.status === "searching" ? FadeIn.delay(SPINNER_DELAY_MS) : contentEntering}
+                exiting={contentExiting}
               >
                 {searchStateNotice}
               </Animated.View>
@@ -443,6 +457,8 @@ export function HomeScreen({
   );
 }
 
+const CANCEL_SIZE = 48;
+
 const styles = StyleSheet.create({
   root: {flex: 1},
   topHeader: {width: "100%"},
@@ -451,13 +467,13 @@ const styles = StyleSheet.create({
     width: "100%",
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.s,
   },
   searchField: {flex: 1},
+  cancelClip: {alignItems: "flex-end", overflow: "hidden"},
   cancelSearch: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: CANCEL_SIZE,
+    height: CANCEL_SIZE,
+    borderRadius: CANCEL_SIZE / 2,
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
@@ -474,6 +490,8 @@ const styles = StyleSheet.create({
     marginTop: 11,
     marginBottom: 20,
   },
+  // Anchored to its foot, so the mark leaves upwards as the row closes.
+  brandClip: {justifyContent: "flex-end", overflow: "hidden"},
   brandSpacer: {flex: 1},
   listContent: {
     paddingHorizontal: spacing.l,
@@ -482,8 +500,8 @@ const styles = StyleSheet.create({
   },
 });
 
-/** Search mode uses the same short, emphasized transition in both directions. */
-const SEARCH_TRANSITION_MS = 220;
+/** A search that answers sooner than this shows no spinner. */
+const SPINNER_DELAY_MS = 250;
 
 /**
  * The snackbar over "Looked up often": what a row's swipe just did, with Undo, or why an Undo

@@ -24,7 +24,6 @@ import {
   Text,
   View,
   useWindowDimensions,
-  type GestureResponderEvent,
   type Permission,
 } from "react-native";
 import * as GatenAnki from "../../native/GatenAnki";
@@ -41,6 +40,7 @@ import * as GatenPlatform from "../../native/GatenPlatform";
 import {Button, Icon} from "../components";
 import {DialogShell} from "../DialogShell";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
+import {PopIn} from "../PopIn";
 import {PressableScale} from "../PressableScale";
 import {reviewStore} from "../review/review-store";
 import {LoadingLine} from "../review/review-ui";
@@ -783,7 +783,7 @@ function ChoiceDialog<T extends string | number | null>({
         }}
         onPress={onDismiss}
       >
-        <Pressable
+        <PopIn
           style={{
             backgroundColor: colors.surface,
             borderRadius: 20,
@@ -792,7 +792,6 @@ function ChoiceDialog<T extends string | number | null>({
             maxWidth: 360,
             maxHeight: 480,
           }}
-          onPress={(event: GestureResponderEvent) => event.stopPropagation()}
         >
           <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false}>
             {options.map((option, index) => (
@@ -814,7 +813,7 @@ function ChoiceDialog<T extends string | number | null>({
               </PressableScale>
             ))}
           </ScrollView>
-        </Pressable>
+        </PopIn>
       </Pressable>
     </Modal>
   );

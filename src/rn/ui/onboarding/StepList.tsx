@@ -28,7 +28,6 @@
  */
 import React, {useEffect, useRef, useState} from "react";
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -44,6 +43,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {Icon} from "../components";
 import {PAGE_EASING_REANIMATED, spacing, typeScale} from "../tokens";
+import {PressableScale} from "../PressableScale";
 import {useTheme} from "../theme";
 import {stepRowDuration} from "./onboarding-motion";
 import {
@@ -418,7 +418,7 @@ export function StepRow({
             {header}
           </View>
         ) : (
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel={`Step ${index} of ${total}, ${title}, ${stepStatusWord(status)}`}
             accessibilityHint={accessibilityHint}
@@ -428,7 +428,7 @@ export function StepRow({
             style={headerStyle}
           >
             {header}
-          </Pressable>
+          </PressableScale>
         )}
         {children != null && (
           <StepContent shown={contentShown}>

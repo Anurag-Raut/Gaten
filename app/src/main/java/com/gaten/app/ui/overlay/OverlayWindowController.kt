@@ -31,6 +31,7 @@ import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
@@ -296,9 +297,10 @@ class OverlayWindowController(
             // Scheduled first: composing the lookup UI below blocks this thread for a while.
             mediaPauser.pause(PauseAfterFreezeMs)
             root.addView(
-                lookupView(bitmap, mapping, current.scan, current.exactScan, showCloseButton),
+                lookupView(bitmap, mapping, current, showCloseButton),
                 FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
             )
+            current.composed = true
         }
         // Committed, then one vsync more: the frame is on the display. The timeout covers a frame
         // that is never drawn (screen off) so the lookup still opens and the media still pauses.
@@ -342,8 +344,7 @@ class OverlayWindowController(
     private fun lookupView(
         bitmap: Bitmap,
         mapping: ViewMapping,
-        scan: Deferred<ScreenText?>,
-        exactScan: Deferred<ScreenText?>?,
+        current: Showing,
         showCloseButton: Boolean
     ) = ComposeView(context).apply {
         setContent {
@@ -359,10 +360,11 @@ class OverlayWindowController(
                     LookupOverlay(
                         screenshot = bitmap,
                         mapping = mapping,
-                        earlyScan = scan,
-                        exactScan = exactScan,
+                        earlyScan = current.scan,
+                        exactScan = current.exactScan,
                         onTextEntryActive = ::setTextEntryActive,
                         showCloseButton = showCloseButton,
+                        closeRequested = current.closeRequested.value,
                         onDismiss = ::hide
                     )
                 }
@@ -424,10 +426,14 @@ class OverlayWindowController(
         return focused.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
     }
 
-    /** Takes the overlay down when it is up; true when there was one to take down. */
+    /**
+     * Closes the overlay when it is up; true when there was one to close. The lookup UI plays its own
+     * exit first. A second call, or one before that UI exists, takes the window down at once.
+     */
     fun hideIfShowing(): Boolean {
-        if (showing == null) return false
-        hide()
+        val current = showing ?: return false
+        if (current.composed && !current.closeRequested.value) current.closeRequested.value = true
+        else hide()
         return true
     }
 
@@ -537,7 +543,10 @@ class OverlayWindowController(
         val token: Long,
         val scan: Deferred<ScreenText?>,
         val exactScan: Deferred<ScreenText?>?
-    )
+    ) {
+        var composed = false
+        val closeRequested = mutableStateOf(false)
+    }
 }
 
 /**

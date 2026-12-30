@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {Icon, IconButton} from "./components";
+import {PopIn} from "./PopIn";
 import {PressableScale} from "./PressableScale";
 import type {IconName} from "./icons";
 import {useTheme} from "./theme";
@@ -98,6 +99,7 @@ export function OverflowMenu({
   const estimatedCardHeight =
     items.reduce((sum, item) => sum + (item.detail != null ? 68 : 48), 0) + spacing.s * 2 + 2;
 
+  let opensUpward = false;
   let menuPositionStyle: ViewStyle = {
     top: insets.top + spacing.s,
     bottom: insets.bottom + spacing.s,
@@ -109,12 +111,12 @@ export function OverflowMenu({
     const spaceBelow = windowHeight - insets.bottom - spacing.s - belowTop;
     const spaceAbove = anchorRect.y - spacing.xs - (insets.top + spacing.s);
     const requiredHeight = cardHeight ?? estimatedCardHeight;
-    const flipAbove = spaceBelow < requiredHeight && spaceAbove > spaceBelow;
+    opensUpward = spaceBelow < requiredHeight && spaceAbove > spaceBelow;
     const right = Math.max(
       insets.right + spacing.s,
       windowWidth - (anchorRect.x + anchorRect.width),
     );
-    menuPositionStyle = flipAbove
+    menuPositionStyle = opensUpward
       ? {
           top: insets.top + spacing.s,
           bottom: Math.max(insets.bottom + spacing.s, windowHeight - (anchorRect.y - spacing.xs)),
@@ -155,6 +157,7 @@ export function OverflowMenu({
             onPress={close}
           />
           <View style={[styles.menu, menuPositionStyle]} pointerEvents="box-none">
+            <PopIn from={0.8} origin={opensUpward ? "right bottom" : "right top"} style={styles.pop}>
             <ScrollView
               showsVerticalScrollIndicator={false}
               onContentSizeChange={
@@ -211,6 +214,7 @@ export function OverflowMenu({
                 );
               })}
             </ScrollView>
+            </PopIn>
           </View>
         </Modal>
       )}
@@ -222,6 +226,7 @@ const styles = StyleSheet.create({
   // The glyph's own box is wider than its dots, so it is pulled out to sit at the bar's edge.
   anchor: {marginStart: spacing.xs, marginEnd: -spacing.m},
   menu: {position: "absolute", alignItems: "flex-end", justifyContent: "flex-start"},
+  pop: {flexShrink: 1},
   card: {
     flexGrow: 0,
     minWidth: 224,

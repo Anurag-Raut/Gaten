@@ -107,10 +107,17 @@ internal fun isLegacySentenceBack(answerFormat: String?): Boolean =
     answerFormat == LEGACY_SENTENCE_BACK
 
 /**
- * The two things the due check needs from a queued card: its type code and, for a learning card, the
+ * What the due check needs from a queued card: its type code and, for a learning card, the
  * second it becomes due. Either is null when AnkiDroid could not say.
+ *
+ * [reps] is how many times the card has been rated. Only it proves that a rating was saved: Anki adds
+ * a random 0-25% to a learning step, so a second Again can land on the due second the card already had.
  */
-internal data class QueuedCard(val type: Int?, val dueEpochSeconds: Long?)
+internal data class QueuedCard(
+    val type: Int?,
+    val dueEpochSeconds: Long?,
+    val reps: Int? = null
+)
 
 /**
  * Whether AnkiDroid would show this card now.

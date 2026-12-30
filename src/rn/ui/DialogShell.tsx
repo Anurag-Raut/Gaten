@@ -25,6 +25,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
+import {PopIn} from "./PopIn";
 import {useTheme} from "./theme";
 import {shape, spacing, typeScale} from "./tokens";
 
@@ -88,7 +89,7 @@ export function DialogShell({
         }}
         onPress={onDismiss}
       >
-        <Pressable
+        <PopIn
           style={{
             backgroundColor: colors.surface,
             borderRadius: shape.medium,
@@ -104,7 +105,6 @@ export function DialogShell({
                 }
               : {padding: spacing.xl}),
           }}
-          onPress={(event) => event.stopPropagation()}
         >
           {/* The title's own row: a mark, when the caller has one, sits beside the words and never
               takes width from them. */}
@@ -135,7 +135,7 @@ export function DialogShell({
           <View style={{flexDirection: "row", justifyContent: "flex-end", marginTop: spacing.l}}>
             {actions}
           </View>
-        </Pressable>
+        </PopIn>
       </Pressable>
     </Modal>
   );

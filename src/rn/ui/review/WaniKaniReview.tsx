@@ -30,12 +30,12 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import {KeyboardAvoidingView} from "react-native-keyboard-controller";
+import Animated, {useReducedMotion} from "react-native-reanimated";
+import {KeyboardAvoidingView, useKeyboardState} from "react-native-keyboard-controller";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {
   CONTENT_COLUMN,
   contentInsetFor,
-  KANJI_LETTERING,
   spacing,
   typeScale,
 } from "../tokens";
@@ -43,18 +43,13 @@ import {useTheme} from "../theme";
 import {PressableScale} from "../PressableScale";
 import {
   ActionFooter,
-  AnswerInput,
-  AnswerShake,
-  BusyRow,
   Feedback,
   FilledAction,
   ProgressLine,
   SubHeader,
 } from "./review-ui";
-import {SubjectBadge, TaskLabel} from "./wanikani-card-ui";
-import {RADICAL_DRAWING_SIZE, RadicalDrawing} from "./WaniKaniRadical";
+import {AnswerField, cardEntering, SubjectBadge, SubjectGlyph, TaskLabel} from "./wanikani-card-ui";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
-import {romajiToHiragana} from "./wanikani-romaji";
 import {reviewCue} from "./wanikani-cue";
 import {useJudgedAnswer} from "./useJudgedAnswer";
 import {subjectProgress} from "./review-session";
@@ -81,8 +76,10 @@ export function WaniKaniReview({
   onToggleWrapUp: () => void;
 }) {
   const {colors} = useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const [footerHeight, setFooterHeight] = useState(0);
+  const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
   const {width} = useWindowDimensions();
   const contentInset = contentInsetFor(width);
   const item = session.items[session.index];
@@ -94,9 +91,7 @@ export function WaniKaniReview({
 
   const inputRef = useRef<TextInput>(null);
 
-  // The one field is reused across prompts, and focusing it on every new prompt keeps the keyboard
-  // up; remounting it would hide the IME and bring it back between questions. Continue after a
-  // wrong answer also re-arms the same prompt's field.
+  // Focused on every new prompt, and again when Continue re-arms a wrong answer's own prompt.
   useEffect(() => {
     if (session.phase === "answering") inputRef.current?.focus();
   }, [session.phase, session.retrying, session.index, session.part]);
@@ -107,10 +102,6 @@ export function WaniKaniReview({
 
   if (item == null) return null;
 
-  const characters = item.characters;
-  // A single kanji gets the larger hero step; words use a wrapped display size that leaves room
-  // for longer vocabulary on narrow screens.
-  const single = characters != null && [...characters].length === 1;
   const {done, total} = subjectProgress(session.order, session.cursor);
   const progress = done / Math.max(1, total);
   // The typed answer wears the outcome: red on the wrong answer held for its retry, green on a
@@ -145,83 +136,43 @@ export function WaniKaniReview({
         <View style={{paddingHorizontal: contentInset}}>
           <ProgressLine value={progress} height={3} />
         </View>
-        {/* The footer sits under the keyboard while the reader types, so a save in flight is stated
-            above the scrolling card instead: it stays on screen at any scroll position and the
-            keyboard cannot cover it. The slot is always laid out so showing the save does not push
-            the prompt and field down. */}
-        <View style={[styles.pending, {paddingHorizontal: contentInset}]}>
-          {submitting && <BusyRow message="Saving to WaniKani" />}
-        </View>
         <ScrollView
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           style={styles.screen}
-          contentContainerStyle={[styles.question, {paddingBottom: footerHeight + spacing.xl}]}
+          contentContainerStyle={[
+            styles.question,
+            // The keyboard covers the footer. Room for it then would only make the card scroll.
+            {paddingBottom: (keyboardVisible ? 0 : footerHeight) + spacing.xl},
+          ]}
           keyboardShouldPersistTaps="handled"
         >
           <View style={[styles.reviewContent, {paddingHorizontal: contentInset}]}>
-            <SubjectBadge type={item.type} level={item.level} />
-            <View style={styles.hero}>
-              <View style={styles.heroSlot}>
-                {characters == null ? (
-                  <RadicalDrawing subjectId={item.subjectId} style={styles.radicalInSlot} />
-                ) : (
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[
-                      styles.prompt,
-                      single ? styles.promptSingle : styles.promptWord,
-                      {color: colors.onSurface},
-                    ]}
-                  >
-                    {characters}
-                  </Text>
-                )}
+            <Animated.View
+              key={`${session.index}:${session.part}`}
+              entering={reducedMotion ? undefined : cardEntering(true)}
+            >
+              <SubjectBadge type={item.type} level={item.level} />
+              <View style={styles.hero}>
+                <SubjectGlyph subjectId={item.subjectId} characters={item.characters} />
+                <View style={styles.taskPillWrap}>
+                  <TaskLabel task={reading ? "reading" : "meaning"} />
+                </View>
               </View>
-              <View style={styles.taskPillWrap}>
-                <TaskLabel task={reading ? "reading" : "meaning"} />
-              </View>
-            </View>
-            <View style={styles.answerField}>
-              {/* A judged answer holds the card with the answer in the field: the input stays editable
-                  while it is held, while the retry a wrong one asks for is typed, and while the answer
-                  is sent, and Enter continues from either stop instead of checking again. The submit
-                  handler consumes the key's action without blurring, so focus — and the keyboard the
-                  IME chooses to leave up — survive the judgement. */}
-              <AnswerShake shakeKey={shakeKey}>
-                {/* Drawn here, not as the input's native hint: once the text is erased Android places
-                    the caret from the hint's layout and it lands at the right edge. With no hint the
-                    empty field centres its caret like any other centred text. */}
-                {session.entry === "" && (
-                  <Text
-                    pointerEvents="none"
-                    accessible={false}
-                    style={[styles.answerPlaceholder, {color: colors.onSurfaceVariant}]}
-                  >
-                    {reading ? "こたえ" : "Type the meaning"}
-                  </Text>
-                )}
-                <AnswerInput
-                  ref={inputRef}
-                  value={session.entry}
-                  onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
-                  editable={session.phase !== "submitFailed"}
-                  autoFocus
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  returnKeyType="done"
-                  submitBehavior="submit"
-                  accessibilityLabel={reading ? "Reading answer" : "Meaning answer"}
-                  style={{color: answerColor}}
-                  onSubmitEditing={() => {
-                    if (correct || reviewed) onContinue();
-                    else if (session.phase === "answering" && session.entry.trim() !== "") onCheck();
-                  }}
-                />
-              </AnswerShake>
-            </View>
+            </Animated.View>
+            <AnswerField
+              inputRef={inputRef}
+              reading={reading}
+              entry={session.entry}
+              shakeKey={shakeKey}
+              color={answerColor}
+              editable={session.phase !== "submitFailed"}
+              onEntry={onEntry}
+              onSubmit={() => {
+                if (correct || reviewed) onContinue();
+                else if (session.phase === "answering" && session.entry.trim() !== "") onCheck();
+              }}
+            />
             {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
             {session.feedback != null && (
               <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
@@ -268,14 +219,6 @@ export function WaniKaniReview({
   );
 }
 
-/** Lettering of the card's big hero character. */
-const HERO_LETTERING = KANJI_LETTERING;
-
-// The hero slot keeps the task pill and answer field at one height across kanji, vocabulary and
-// radical prompts. The single-kanji line box is 80 dp; a radical's drawn box is taller, so the slot
-// takes the larger of the two and centres every glyph or drawing inside it.
-const HERO_SLOT_HEIGHT = Math.max(typeScale.glyphHero.lineHeight, RADICAL_DRAWING_SIZE);
-
 const styles = StyleSheet.create({
   screen: {flex: 1},
   question: {
@@ -285,31 +228,8 @@ const styles = StyleSheet.create({
   },
   reviewContent: CONTENT_COLUMN,
   hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
-  heroSlot: {
-    height: HERO_SLOT_HEIGHT,
-    width: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  radicalInSlot: {marginTop: 0, marginBottom: 0},
-  prompt: {textAlign: "center", width: "100%"},
   wrapUpAction: {minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.m},
   wrapUpLabel: {...typeScale.labelMedium},
-  promptSingle: {...typeScale.glyphHero, ...HERO_LETTERING},
-  promptWord: {...typeScale.displayMedium, ...HERO_LETTERING},
   taskPillWrap: {marginTop: spacing.m},
-  answerField: {position: "relative", width: "100%", marginTop: spacing.s},
-  answerPlaceholder: {
-    ...typeScale.headline,
-    letterSpacing: 0,
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    textAlign: "center",
-    textAlignVertical: "center",
-  },
   failure: {...typeScale.bodySmall, marginTop: spacing.m, textAlign: "center"},
-  pending: {marginTop: spacing.m, height: 21},
 });

@@ -6,7 +6,7 @@
 
 /**
  * One page slide between the review screen's steps — the RN port of Compose's AnimatedContent
- * with `pageSlide` (Motion.kt): horizontal slide, 380 ms, emphasized easing, no fade. Forward,
+ * with `pageSlide` (Motion.kt): horizontal slide, `MOVE_MS`, emphasized easing, no fade. Forward,
  * the incoming page enters over its whole width while the outgoing one stops a quarter of the
  * way out; back, the pair is mirrored and the incoming page draws underneath. RTL mirrors.
  *
@@ -29,7 +29,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import {PAGE_EASING_REANIMATED, PAGE_SLIDE_DURATION_MS} from "../tokens";
+import {MOVE_MS, PAGE_EASING_REANIMATED} from "../tokens";
 
 /** How much of a page stays on screen while the next one covers it, or uncovers it going back. */
 const PAGE_PARALLAX = 0.25;
@@ -105,7 +105,7 @@ export function StepTransition({
     const id = runId.current;
     progress.value = withTiming(
       1,
-      {duration: PAGE_SLIDE_DURATION_MS, easing: PAGE_EASING_REANIMATED},
+      {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED},
       (finished) => {
         "worklet";
         if (finished) runOnJS(finish)(id, "slide");
@@ -119,7 +119,7 @@ export function StepTransition({
       const id = runId.current;
       height.value = withTiming(
         measured,
-        {duration: PAGE_SLIDE_DURATION_MS, easing: PAGE_EASING_REANIMATED},
+        {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED},
         (finished) => {
           "worklet";
           if (finished) runOnJS(finish)(id, "size");

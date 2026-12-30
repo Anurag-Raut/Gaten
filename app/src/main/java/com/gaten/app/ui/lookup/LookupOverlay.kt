@@ -102,6 +102,7 @@ import com.gaten.app.ocr.ScreenLineReader
 import com.gaten.app.ocr.ScreenText
 import com.gaten.app.ocr.ScreenTextScanner
 import com.gaten.app.ocr.prefetchOrder
+import com.gaten.app.rn.GatenLookupSheetModule
 import com.gaten.app.ui.FeedbackHaptic
 import com.gaten.app.ui.FeedbackPattern
 import com.gaten.app.ui.FeedbackSound
@@ -136,6 +137,9 @@ private val TapTolerance = 24.dp
  * Reanimated exit can play before the touch-consuming root view is taken down.
  */
 private const val EXIT_WINDOW_MS = 320L
+
+/** How long a closing sheet slides before the dim behind it starts to fade. */
+private const val SHEET_HEAD_START_MS = 200L
 
 /**
  * How long a settled rail message stays up before the next one replaces it, or the rail goes. The
@@ -220,6 +224,8 @@ fun LookupOverlay(
      * floating button, which then stays above the overlay as the close control in its place.
      */
     showCloseButton: Boolean = true,
+    /** Turns true when the trigger is used again: the overlay then closes the way its own ✕ does. */
+    closeRequested: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -539,6 +545,7 @@ fun LookupOverlay(
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
         sheetState.targetState = false
+        if (phase == Phase.Result) delay(SHEET_HEAD_START_MS)
         overlayState.targetState = false
         snapshotFlow {
             overlayState.isIdle && !overlayState.currentState &&
@@ -554,6 +561,8 @@ fun LookupOverlay(
         closing = true
     }
 
+    LaunchedEffect(closeRequested) { if (closeRequested) close() }
+
     // Suspend until the dictionary has finished opening (or failed).
     suspend fun awaitRepo(): JmdictRepository? {
         val current = repoState
@@ -565,7 +574,9 @@ fun LookupOverlay(
         return (settled as? RepoState.Ready)?.repo
     }
 
-    BackHandler { close() }
+    BackHandler {
+        if (phase != Phase.Result || !GatenLookupSheetModule.goBack()) close()
+    }
 
     /** Turn a finished lasso into a lookup; degenerate gestures are ignored. */
     fun startLookup() {
@@ -853,7 +864,7 @@ fun LookupOverlay(
                 LookupSheetView(
                     sessionKey = displayedResultSession,
                     result = result,
-                    phaseVisible = phase == Phase.Result,
+                    phaseVisible = phase == Phase.Result && !closing,
                     modifier = Modifier.fillMaxSize(),
                     onClose = { close() },
                     onSelectAgain = { selectAgain() },

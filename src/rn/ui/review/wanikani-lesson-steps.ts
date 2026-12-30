@@ -4,8 +4,7 @@
  * A teaching card is not one screen: a subject is taught as its meaning, then its reading when it has
  * one, then what it is built from, then examples — each only when its data exists, so a radical is a
  * single step and a vocabulary word is usually four. The lesson screen draws one step at a time, and
- * both its Next and its Back move between steps rather than between subjects; the progress line
- * counts steps too, so it moves on every step and back when the reader steps back.
+ * both its Next and its Back move between steps rather than between subjects.
  *
  * Kept free of runtime imports — the lesson subject is imported for its type alone — so the rules
  * can be exercised on their own, without the bridges the store around them names.
@@ -102,7 +101,7 @@ export interface LessonPrompt {
 /** How many other prompts are asked before a missed one comes back. */
 export const LESSON_REQUEUE_GAP = 2;
 
-/** The quiz as it starts: each subject's meaning, then its reading when it has one. */
+/** Every question of the quiz in subject order: each meaning, then the reading when there is one. */
 export function lessonQuizQueue(batch: readonly LessonSubject[]): LessonPrompt[] {
   return batch.flatMap((item, index): LessonPrompt[] =>
     item.readings.length > 0
@@ -111,14 +110,67 @@ export function lessonQuizQueue(batch: readonly LessonSubject[]): LessonPrompt[]
   );
 }
 
+/** How many shuffles are tried for one that never asks a subject twice in a row. */
+const SHUFFLE_TRIES = 50;
+
+/**
+ * The quiz as it is asked: every question in random order, with the two parts of one subject not
+ * asked in a row unless the batch leaves no other order.
+ */
+export function shuffledLessonQuiz(
+  batch: readonly LessonSubject[],
+  random: () => number = Math.random
+): LessonPrompt[] {
+  const queue = lessonQuizQueue(batch);
+  for (let attempt = 0; attempt < SHUFFLE_TRIES; attempt += 1) {
+    for (let last = queue.length - 1; last > 0; last -= 1) {
+      const pick = Math.floor(random() * (last + 1));
+      [queue[last], queue[pick]] = [queue[pick], queue[last]];
+    }
+    if (queue.every((prompt, at) => at === 0 || prompt.index !== queue[at - 1].index)) break;
+  }
+  return queue;
+}
+
+/**
+ * How far the lesson's current phase is, 0 to 1: the cards taught, then the cards quizzed. Each card
+ * is an equal share of the line, which a teaching step or a passed question fills in part.
+ */
+export function lessonProgress(session: {
+  phase: string;
+  batch: readonly LessonSubject[];
+  teachIndex: number;
+  teachStep: number;
+  done: readonly {meaning: boolean; reading: boolean}[];
+}): number {
+  const {batch} = session;
+  if (batch.length === 0) return 0;
+  if (session.phase === "teaching") {
+    const steps = lessonStepsOf(batch[session.teachIndex]).length;
+    return (session.teachIndex + session.teachStep / steps) / batch.length;
+  }
+  const cards = batch.map((item, index) => {
+    const {meaning, reading} = session.done[index];
+    return item.readings.length > 0 ? (Number(meaning) + Number(reading)) / 2 : Number(meaning);
+  });
+  return cards.reduce((sum, card) => sum + card, 0) / batch.length;
+}
+
 /**
  * The queue after its first prompt was missed: that prompt moves [LESSON_REQUEUE_GAP] places back,
- * to the end when fewer prompts remain, and stays where it is when it is the only one left.
+ * or to the end when fewer prompts remain. A place beside the same subject's other question is
+ * passed over for the next one that is not, unless every place is beside it.
  */
-export function requeueMissed<T>(queue: readonly T[]): T[] {
+export function requeueMissed(queue: readonly LessonPrompt[]): LessonPrompt[] {
   if (queue.length === 0) return [];
   const [missed, ...rest] = queue;
-  rest.splice(Math.min(LESSON_REQUEUE_GAP, rest.length), 0, missed);
+  const gap = Math.min(LESSON_REQUEUE_GAP, rest.length);
+  const apart = (at: number) =>
+    rest[at - 1]?.index !== missed.index && rest[at]?.index !== missed.index;
+  let at = gap;
+  while (at <= rest.length && !apart(at)) at += 1;
+  if (at > rest.length) at = gap > 1 && apart(gap - 1) ? gap - 1 : gap;
+  rest.splice(at, 0, missed);
   return rest;
 }
 

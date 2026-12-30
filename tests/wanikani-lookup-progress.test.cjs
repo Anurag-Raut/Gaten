@@ -166,7 +166,7 @@ test('lookup progress sync is triggered on connect, review/lesson finish, and to
     getLearningPreferences: async () => ({dailyLimit: 10, learnedToday: 0}),
     readingAnswer: async (s) => s,
     submitReview: async () => ({status: 'submitted'}),
-    startLesson: async () => ({status: 'started'}),
+    queueLessonStart: async () => ({status: 'queued'}),
     clearLessonProgress: async () => true,
   };
   const {reviewStore} = (() => {

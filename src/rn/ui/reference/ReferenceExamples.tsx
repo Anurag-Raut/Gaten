@@ -11,10 +11,12 @@
  */
 import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import * as GatenDict from "../../native/GatenDict";
 import { LoadingLine } from "../review/review-ui";
 import { useTheme } from "../theme";
 import { spacing, typeScale } from "../tokens";
+import { revealEntering } from "./reveal";
 
 export interface ExampleLine {
   japanese: string;
@@ -94,6 +96,7 @@ export function ExampleSentencesBody({
   failedMessage: string;
 }) {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   if (failed) {
     return <Text style={[typeScale.bodyMedium, styles.state, { color: colors.error }]}>{failedMessage}</Text>;
   }
@@ -107,7 +110,11 @@ export function ExampleSentencesBody({
       </Text>
     );
   }
-  return <ReferenceExampleList examples={examples} />;
+  return (
+    <Animated.View entering={revealEntering(reducedMotion)}>
+      <ReferenceExampleList examples={examples} />
+    </Animated.View>
+  );
 }
 
 const styles = StyleSheet.create({

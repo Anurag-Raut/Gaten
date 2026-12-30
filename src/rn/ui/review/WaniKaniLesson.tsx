@@ -17,45 +17,47 @@
  *
  * The quiz is judged exactly like a review - the same checks, nudges and answer details - and a wrong
  * answer stops on its card behind Continue the same way. Unlike a review it cannot be edited there:
- * the missed part comes back later in the quiz. A finished subject is sent with
- * `PUT /assignments/<id>/start` rather than a review, which is what moves it into the review queue.
- * Each subject is started the moment its quiz is passed, so leaving mid-batch keeps what was already
- * finished.
+ * the missed part comes back later in the quiz. A finished subject is kept on the device and sent in
+ * the background, and the last one of a batch leads straight into the next batch.
  */
 import React, {useEffect, useRef, useState} from "react";
 import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
-import {KeyboardAvoidingView, KeyboardController} from "react-native-keyboard-controller";
-import Animated, {useReducedMotion} from "react-native-reanimated";
+import {GestureDetector} from "react-native-gesture-handler";
+import {KeyboardAvoidingView, useKeyboardState} from "react-native-keyboard-controller";
+import Animated, {FadeIn} from "react-native-reanimated";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
 import {Button} from "../components";
 import {useTheme} from "../theme";
 import {
   ActionFooter,
-  AnswerInput,
-  AnswerShake,
   BusyRow,
   Feedback,
   FilledAction,
   ProgressLine,
   SubHeader,
 } from "./review-ui";
-import {SubjectBadge, TaskLabel} from "./wanikani-card-ui";
-import {RadicalDrawing} from "./WaniKaniRadical";
+import {AnswerField, SubjectBadge, SubjectGlyph, TaskLabel} from "./wanikani-card-ui";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
-import {romajiToHiragana} from "./wanikani-romaji";
 import {lessonCue} from "./wanikani-cue";
 import {AnswerRefusal, WaniKaniAnswerDetails, WaniKaniComposition} from "./WaniKaniAnswerDetails";
 import {useJudgedAnswer} from "./useJudgedAnswer";
+import {useLessonSwipe} from "./useLessonSwipe";
 import {PronunciationButton} from "./PronunciationButton";
-import {atTeachStart, lessonStepsOf, teachForward, type LessonStep} from "./wanikani-lesson-steps";
-import {revealEntering} from "../reference/reveal";
+import {
+  atTeachStart,
+  lessonProgress,
+  lessonStepsOf,
+  teachForward,
+  type LessonStep,
+} from "./wanikani-lesson-steps";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {
   FIRST_SECTION_GAP,
@@ -125,6 +127,9 @@ function TeachingStep({item, step}: {item: WaniKaniLessonItem; step: LessonStep}
   }
 }
 
+/** How long the next batch may take before the wait is shown. */
+const NEXT_BATCH_WAIT_MS = 400;
+
 export function WaniKaniLesson({
   session,
   busy,
@@ -148,11 +153,12 @@ export function WaniKaniLesson({
 }) {
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
-  const reducedMotion = useReducedMotion();
   const [footerHeight, setFooterHeight] = useState(0);
+  const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
   const {width} = useWindowDimensions();
   const contentInset = contentInsetFor(width);
   const scrollRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
   // The answer's own cue, fired on the judgement and not on the renders that follow it; the key it
   // returns is what the answer field's shake is pinned to. A refused entry earns the same shake.
   const shakeKey = useJudgedAnswer(lessonCue, session);
@@ -165,11 +171,10 @@ export function WaniKaniLesson({
   useEffect(() => {
     scrollRef.current?.scrollTo({y: 0, animated: false});
   }, [session.teachIndex, session.teachStep, session.turn]);
-  // A wrong answer is read, not typed: the keyboard goes, and the field keeps focus so that a
-  // hardware Enter still continues.
   useEffect(() => {
-    if (paused) void KeyboardController.dismiss({keepFocus: true});
-  }, [paused]);
+    if (session.phase === "quizzing") inputRef.current?.focus();
+  }, [session.phase, session.turn]);
+  const swipe = useLessonSwipe({session, width, onNext, onStepBack});
 
   if (item == null) return null;
 
@@ -183,9 +188,6 @@ export function WaniKaniLesson({
     : session.feedback?.tone === "right"
       ? colors.success
       : colors.onSurface;
-  const characters = item.characters;
-  const single = characters != null && [...characters].length === 1;
-  const progress = session.doneParts / Math.max(1, session.totalParts);
   // The quiz counts subjects with nothing left to ask, so a missed prompt never moves it back.
   const finished = session.batch.length - new Set(session.queue.map((prompt) => prompt.index)).size;
   const position = teaching ? session.teachIndex : Math.min(finished, session.batch.length - 1);
@@ -203,101 +205,104 @@ export function WaniKaniLesson({
           onBack={atStart || !teaching ? onBack : onStepBack}
         />
         <View style={{paddingHorizontal: contentInset}}>
-          <ProgressLine value={progress} height={3} />
+          {/* Keyed by the phase and batch, so each starts from an empty line. */}
+          <ProgressLine
+            key={`${teaching ? "teach" : "quiz"}:${session.batch[0].subjectId}`}
+            value={lessonProgress(session)}
+            height={3}
+          />
         </View>
-        <ScrollView
-          ref={scrollRef}
-          showsVerticalScrollIndicator={false}
-          showsHorizontalScrollIndicator={false}
-          style={styles.screen}
-          contentContainerStyle={[styles.body, {paddingBottom: footerHeight + spacing.xl}]}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={[styles.content, {paddingHorizontal: contentInset}]}>
-            <SubjectBadge type={item.type} level={item.level} />
-            <View style={styles.hero}>
-              {characters == null ? (
-                <RadicalDrawing subjectId={item.subjectId} />
-              ) : (
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.prompt,
-                    single ? typeScale.glyphHero : typeScale.displayMedium,
-                    {color: colors.onSurface},
-                  ]}
-                >
-                  {characters}
-                </Text>
-              )}
-              {!teaching && (
-                <View style={styles.taskPillWrap}>
-                  <TaskLabel task={reading ? "reading" : "meaning"} />
-                </View>
-              )}
-            </View>
-            {teaching ? (
-              // Only the step changes; the badge and glyph above it stay put and must not fade.
-              <Animated.View
-                key={`${session.teachIndex}:${session.teachStep}`}
-                entering={revealEntering(reducedMotion)}
-              >
-                {step != null && <TeachingStep item={item} step={step} />}
-              </Animated.View>
-            ) : (
-              <>
-                <View style={styles.answerField}>
-                  <AnswerShake shakeKey={shakeKey}>
-                    <AnswerInput
-                      key={session.turn}
-                      value={session.entry}
-                      onChangeText={(text) => onEntry(reading ? romajiToHiragana(text) : text)}
-                      placeholder={reading ? "こたえ" : "Type the meaning"}
-                      editable={!starting && !failed}
-                      autoFocus
-                      showSoftInputOnFocus={!paused}
+        <GestureDetector gesture={swipe.gesture}>
+          <View style={styles.screen} collapsable={false}>
+            <ScrollView
+              ref={scrollRef}
+              showsVerticalScrollIndicator={false}
+              showsHorizontalScrollIndicator={false}
+              style={styles.screen}
+              contentContainerStyle={[
+                styles.body,
+                // The keyboard covers the footer. Room for it then would only make the card scroll.
+                {paddingBottom: (keyboardVisible ? 0 : footerHeight) + spacing.xl},
+              ]}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={[styles.content, {paddingHorizontal: contentInset}]}>
+                <Animated.View style={swipe.subjectStyle}>
+                  <Animated.View
+                    key={teaching ? session.teachIndex : `quiz:${session.turn}`}
+                    entering={swipe.entering}
+                  >
+                    <SubjectBadge type={item.type} level={item.level} />
+                    <View style={styles.hero}>
+                      <SubjectGlyph subjectId={item.subjectId} characters={item.characters} />
+                      {!teaching && (
+                        <View style={styles.taskPillWrap}>
+                          <TaskLabel task={reading ? "reading" : "meaning"} />
+                        </View>
+                      )}
+                    </View>
+                  </Animated.View>
+                </Animated.View>
+                {teaching ? (
+                  <Animated.View style={swipe.stepStyle}>
+                    <Animated.View
+                      key={`${session.teachIndex}:${session.teachStep}`}
+                      entering={swipe.entering}
+                    >
+                      {step != null && <TeachingStep item={item} step={step} />}
+                    </Animated.View>
+                  </Animated.View>
+                ) : (
+                  <>
+                    <AnswerField
+                      inputRef={inputRef}
+                      reading={reading}
+                      entry={session.entry}
+                      shakeKey={shakeKey}
+                      color={answerColor}
+                      editable={!failed}
                       caretHidden={paused}
-                      contextMenuHidden={paused}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      returnKeyType="done"
-                      submitBehavior="submit"
-                      accessibilityLabel={reading ? "Reading answer" : "Meaning answer"}
-                      style={{color: answerColor}}
-                      onSubmitEditing={() => {
+                      onEntry={onEntry}
+                      onSubmit={() => {
                         if (paused) onContinue();
                         else if (session.entry.trim() !== "") onCheck();
                       }}
                     />
-                  </AnswerShake>
-                </View>
-                {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
-                {session.feedback != null && (
-                  <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
+                    {session.entryRefused && <AnswerRefusal text={session.refusalText} />}
+                    {session.feedback != null && (
+                      <Feedback centered tone={session.feedback.tone} text={session.feedback.text} />
+                    )}
+                    {paused && (
+                      <WaniKaniAnswerDetails key={session.turn} item={item} part={session.part} />
+                    )}
+                    {failed && (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[typeScale.bodySmall, {color: colors.error, marginTop: spacing.m}]}
+                      >
+                        {session.authRejected
+                          ? "WaniKani is not connected, so this lesson was not saved. Reconnect and start the batch again."
+                          : `This lesson was not saved: ${
+                              session.failure == null
+                                ? "WaniKani could not be reached"
+                                : WANIKANI_FAILURE_LABELS[session.failure]
+                            }. Your answer is kept here, so you can try again.`}
+                      </Text>
+                    )}
+                  </>
                 )}
-                {paused && (
-                  <WaniKaniAnswerDetails key={session.turn} item={item} part={session.part} />
-                )}
-                {failed && (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={[typeScale.bodySmall, {color: colors.error, marginTop: spacing.m}]}
-                  >
-                    {session.authRejected
-                      ? "WaniKani refused the saved token, so this lesson was not saved. Reconnect and start the batch again."
-                      : `This lesson was not saved: ${
-                          session.failure == null
-                            ? "WaniKani could not be reached"
-                            : WANIKANI_FAILURE_LABELS[session.failure]
-                        }. Sending it again is safe — starting an assignment twice is the same as starting it once.`}
-                  </Text>
-                )}
-              </>
+              </View>
+            </ScrollView>
+            {starting && session.queue.length === 1 && (
+              <Animated.View
+                entering={FadeIn.delay(NEXT_BATCH_WAIT_MS)}
+                style={[styles.loading, {backgroundColor: colors.background}]}
+              >
+                <BusyRow message="Loading your next lessons" />
+              </Animated.View>
             )}
           </View>
-        </ScrollView>
+        </GestureDetector>
       </KeyboardAvoidingView>
       {/* Keep the action beneath the keyboard; its Done key submits the answer. */}
       <ActionFooter bottomInset={insets.bottom} onHeightChange={setFooterHeight}>
@@ -323,7 +328,7 @@ export function WaniKaniLesson({
           <FilledAction label="Continue" onPress={onContinue} />
         ) : failed ? (
           <FilledAction
-            label={session.authRejected ? "Reconnect" : "Send again"}
+            label={session.authRejected ? "Reconnect" : "Try again"}
             disabled={busy}
             onPress={session.authRejected ? onBack : onRetrySubmit}
           />
@@ -333,11 +338,6 @@ export function WaniKaniLesson({
             disabled={busy || starting || session.entry.trim() === ""}
             onPress={onCheck}
           />
-        )}
-        {starting && (
-          <View style={styles.busy}>
-            <BusyRow message="Saving to WaniKani" />
-          </View>
         )}
       </ActionFooter>
     </View>
@@ -352,12 +352,10 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
   },
   content: CONTENT_COLUMN,
-  hero: {alignItems: "center", marginTop: spacing.l, marginBottom: spacing.xl},
-  prompt: {textAlign: "center", marginTop: spacing.m, width: "100%"},
+  hero: {alignItems: "center", marginTop: spacing.m, marginBottom: spacing.m},
   taskPillWrap: {marginTop: spacing.m},
   stepActions: {flexDirection: "row", alignItems: "center", gap: spacing.m},
   stepBack: {flex: 1},
   stepNext: {flex: 2},
-  answerField: {position: "relative", width: "100%"},
-  busy: {marginTop: spacing.s},
+  loading: {...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center"},
 });

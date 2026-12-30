@@ -21,7 +21,7 @@ import java.io.File
  *
  * The review screen is the one thing that goes the other way: [reviewQueue] and [lessonsQueue] read
  * what is due now (through the same allow-listed client, and keeping none of it), [submitReview]
- * sends a finished review back with `POST /reviews`, and [startLesson] starts a lesson with
+ * sends a finished review back with `POST /reviews`, and [queueLessonStart] a lesson, as
  * `PUT /assignments/<id>/start`. Those two writes are the only ones Gaten ever makes to WaniKani, and
  * they carry nothing but the subject's (or assignment's) id and the two counts of wrong answers.
  *
@@ -90,8 +90,11 @@ object WaniKaniRepository {
      * The subjects waiting to be learned right now, freshly asked of WaniKani and kept nowhere. The
      * lesson half of the queue read: the same two requests, against the lessons filter.
      */
-    suspend fun lessonsQueue(context: Context, dailyBudget: Int = NO_LESSON_BUDGET): WaniKaniLessonQueue =
-        client(context).lessonsQueue(dailyBudget)
+    suspend fun lessonsQueue(
+        context: Context,
+        dailyBudget: Int = NO_LESSON_BUDGET,
+        except: Set<Int> = emptySet()
+    ): WaniKaniLessonQueue = client(context).lessonsQueue(dailyBudget, except)
 
     /** The unfinished lesson batch revalidated against the live queue; see [WaniKaniClient.resumeLesson]. */
     suspend fun resumeLesson(context: Context): WaniKaniLessonResume = client(context).resumeLesson()
@@ -110,13 +113,9 @@ object WaniKaniRepository {
     /** The folder the pronunciation audio is cached in: inside the cache, so a disconnect clears it. */
     fun audioDir(context: Context): File = File(File(context.applicationContext.noBackupFilesDir, CACHE), "audio")
 
-    /**
-     * Starts one lesson with `PUT /assignments/<id>/start` - the only documented way to finish one,
-     * which moves the assignment out of the lessons queue and into reviews. A lesson quiz is never
-     * sent as a review.
-     */
-    suspend fun startLesson(context: Context, assignmentId: Int): WaniKaniLessonStart =
-        client(context).startLesson(assignmentId)
+    /** Writes a finished lesson to the outbox, as [queueReview] does; see [WaniKaniClient.queueLessonStart]. */
+    fun queueLessonStart(context: Context, assignmentId: Int, subjectId: Int): WaniKaniReviewQueued =
+        client(context).queueLessonStart(assignmentId, subjectId)
 
     /**
      * Writes a finished review to the account's on-device outbox before anything is sent; the caller

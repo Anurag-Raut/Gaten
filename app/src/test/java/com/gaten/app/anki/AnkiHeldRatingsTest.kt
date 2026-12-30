@@ -667,6 +667,55 @@ class AnkiHeldRatingsTest {
     }
 
     @Test
+    fun anAgainThatLandsOnTheSameDueSecondIsSentOnce() {
+        val held = HeldRatings(MemoryStorage())
+        val learning = QueuedCard(type = 1, dueEpochSeconds = now + 60, reps = 4)
+        held.rate(1, ease = 1, schedule = learning)
+        var reps = 4
+
+        flushHeld(held) { rating ->
+            sendHeldRating(
+                rating = rating,
+                nowSeconds = now,
+                lookup = { CardLookup.Present(learning.copy(reps = reps)) },
+                update = {
+                    reps += 1
+                    1
+                }
+            )
+        }
+
+        assertEquals(5, reps)
+        assertTrue(held.isEmpty)
+    }
+
+    @Test
+    fun aRatingAnkiSavedBeforeARestartIsNotSentAgain() {
+        val storage = MemoryStorage()
+        val learning = QueuedCard(type = 1, dueEpochSeconds = now + 60, reps = 4)
+        HeldRatings(storage).rate(1, ease = 1, schedule = learning)
+        val restored = HeldRatings(storage).entries.single()
+
+        assertEquals(learning, restored.schedule)
+        assertFalse(awaitsRating(restored, learning.copy(reps = 5), now))
+    }
+
+    @Test
+    fun aRatingAnkiDidNotSaveStaysHeldWhenRepsDoNotChange() {
+        val held = HeldRatings(MemoryStorage())
+        val learning = QueuedCard(type = 1, dueEpochSeconds = now + 60, reps = 4)
+        held.rate(1, ease = 1, schedule = learning)
+
+        assertThrows(IllegalStateException::class.java) {
+            flushHeld(held) { rating ->
+                sendHeldRating(rating, now, { CardLookup.Present(learning) }, { 1 })
+            }
+        }
+
+        assertEquals(1, held.size)
+    }
+
+    @Test
     fun aRatingStaysHeldWhenUpdateReturnsZeroAndCardStillMatches() {
         val storage = MemoryStorage()
         val held = HeldRatings(storage)
