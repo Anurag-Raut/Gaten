@@ -66,6 +66,10 @@ function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * c, a[1] + (b[1] - a[1]) * c, a[2] + (b[2] - a[2]) * c];
 }
 
+function rgbHex(c: Rgb): string {
+  return `#${c.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
+}
+
 function rgbCss(c: Rgb): string {
   return `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
 }
@@ -140,18 +144,25 @@ const CALLOUT_WIDTH = 190;
 const CALLOUT_LINE_TOP = 40;
 
 /** How strongly a block takes its source's colour: at rest, on the named day, and behind an open day. */
-export const SOURCE_TONE = 0.64;
+export const SOURCE_TONE = 0.55;
 const NAMED_TONE = 1;
 const SUNK_TONE = 0.3;
 
 export type SourcePalettes = Record<"anki" | "wanikani", IsometricPalette & {text: string}>;
 
-/** The two services in the colours of their own marks, the one place on the page that mixes them. */
-export function sourcePalettes(background: string, dark: boolean): SourcePalettes {
-  return {
-    anki: {...isometricPalette("#258ff0", background, dark), text: dark ? "#258ff0" : "#1b74c9"},
-    wanikani: {...isometricPalette("#ef5376", background, dark), text: dark ? "#ef5376" : "#dc3158"},
+/**
+ * The two services, the one place on the page that mixes them: the blue and the pink of their own
+ * marks, each drawn toward the reader's accent so both belong to the theme.
+ */
+export function sourcePalettes(accent: string, background: string, dark: boolean): SourcePalettes {
+  const source = (mark: string, share: number) => {
+    const color = mixRgb(parseRgb(mark), parseRgb(accent), share);
+    return {
+      ...isometricPalette(rgbHex(color), background, dark),
+      text: rgbHex(dark ? mixRgb(color, WHITE, 0.15) : mixRgb(color, BLACK, 0.1)),
+    };
   };
+  return {anki: source("#258ff0", 0.5), wanikani: source("#ef5376", 0.2)};
 }
 
 interface ActivityItem {
@@ -298,7 +309,7 @@ export function IsometricHeatmap({
     () => isometricPalette(colors.accent, colors.background, dark),
     [colors.accent, colors.background, dark]
   );
-  const sources = useMemo(() => sourcePalettes(colors.background, dark), [colors.background, dark]);
+  const sources = useMemo(() => sourcePalettes(colors.accent, colors.background, dark), [colors.accent, colors.background, dark]);
   const {rows, floors, plotted, busiest} = useMemo(() => {
     const floors = {known: "", unknown: ""};
     const rows = Array.from({length: 7}, (_, day) => {

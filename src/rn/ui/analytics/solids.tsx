@@ -6,15 +6,22 @@
 
 /**
  * The page's own objects, one per section and all in the light of the study landscape: a deck for
- * Anki's collection, cubes for WaniKani's stages, a cube for accuracy and a ridge for level times.
+ * a service's collection, a bar for accuracy and a ridge for level times.
  */
-import React from "react";
+import React, {useEffect, useRef} from "react";
 import {StyleSheet, Text, View} from "react-native";
 import Svg, {Path} from "react-native-svg";
-import Animated, {useAnimatedStyle, type SharedValue} from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
 import {useTheme} from "../theme";
-import {spacing, typeScale} from "../tokens";
-import {isometricPalette, type BlockShade, type IsometricPalette} from "./isometric";
+import {PAGE_EASING_REANIMATED, spacing, typeScale} from "../tokens";
+import {isoBlockPaths, isometricPalette, type BlockShade, type IsometricPalette} from "./isometric";
+import {formatCount} from "./model";
 
 function usePalette(): IsometricPalette {
   const {colors, dark} = useTheme();
@@ -33,34 +40,42 @@ export interface Figure {
   swatch?: string;
 }
 
+function FigureRow({figure: {label, text, swatch}}: {figure: Figure}) {
+  const {colors} = useTheme();
+  return (
+    <View accessible accessibilityLabel={`${label}, ${text}`} style={styles.listRow}>
+      {swatch != null && <View style={[styles.swatch, {backgroundColor: swatch}]} />}
+      <Text numberOfLines={1} style={[typeScale.bodySmall, styles.listLabel, {color: colors.onSurfaceVariant}]}>
+        {label}
+      </Text>
+      <Text style={[typeScale.labelLarge, {color: colors.onSurface}]}>{text}</Text>
+    </View>
+  );
+}
+
 /** A drawing with its figures listed beside it, in the drawing's own order from top to bottom. */
 function Figures({figures, children}: {figures: Figure[]; children: React.ReactNode}) {
-  const {colors} = useTheme();
   return (
     <View style={styles.figures}>
       {children}
       <View style={styles.list}>
         {figures.map((figure) => (
-          <View key={figure.key} accessible accessibilityLabel={`${figure.label}, ${figure.text}`} style={styles.listRow}>
-            {figure.swatch != null && <View style={[styles.swatch, {backgroundColor: figure.swatch}]} />}
-            <Text numberOfLines={1} style={[typeScale.bodySmall, styles.listLabel, {color: colors.onSurfaceVariant}]}>
-              {figure.label}
-            </Text>
-            <Text style={[typeScale.labelLarge, {color: colors.onSurface}]}>{figure.text}</Text>
-          </View>
+          <FigureRow key={figure.key} figure={figure} />
         ))}
       </View>
     </View>
   );
 }
 
+const FAN_MS = 420;
 const DECK_W = 136;
 const DECK_HALF = DECK_W / 2;
 const DECK_RISE = 32;
 const DECK_THICK = 46;
-const DECK_GAP = 11;
+/** The air in the whole deck, shared between its layers. */
+const DECK_AIR = 36;
 /** The full deck's height, kept whatever the counts are so the page never moves. */
-const DECK_HEIGHT = 2 * DECK_RISE + DECK_THICK + 3 * DECK_GAP + 5;
+const DECK_HEIGHT = 2 * DECK_RISE + DECK_THICK + DECK_AIR + 5;
 
 export interface DeckLayer {
   key: string;
@@ -72,17 +87,37 @@ export interface DeckLayer {
 }
 
 /** Parts of one collection as the layers of a deck, each as thick as its share. */
-export function DeckChart({layers, entrance}: {layers: DeckLayer[]; entrance: SharedValue<number>}): React.JSX.Element {
+export function DeckChart({
+  name,
+  layers,
+  entrance,
+}: {
+  /** Whose deck this is; a new name fans the layers out again. */
+  name: string;
+  layers: DeckLayer[];
+  entrance: SharedValue<number>;
+}): React.JSX.Element {
   const palette = usePalette();
+  const reducedMotion = useReducedMotion();
+  const fan = useSharedValue(1);
+  const shown = useRef(name);
+  useEffect(() => {
+    if (shown.current === name) return;
+    shown.current = name;
+    if (reducedMotion) return;
+    fan.value = 0;
+    fan.value = withTiming(1, {duration: FAN_MS, easing: PAGE_EASING_REANIMATED});
+  }, [name, reducedMotion, fan]);
+  const gap = DECK_AIR / Math.max(1, layers.length - 1);
   const total = Math.max(1, layers.reduce((sum, layer) => sum + layer.count, 0));
   const plates: {layer: DeckLayer; shade: BlockShade; thick: number; top: number}[] = [];
   let top = 0;
   for (const layer of layers) {
     const thick = layer.count <= 0 ? 0 : Math.max(2.5, (DECK_THICK * layer.count) / total);
     plates.push({layer, shade: palette.tone(layer.strength), thick, top});
-    if (thick > 0) top += thick + DECK_GAP;
+    if (thick > 0) top += thick + gap;
   }
-  const inset = (DECK_HEIGHT - 2 * DECK_RISE - Math.max(0, top - DECK_GAP)) / 2;
+  const inset = (DECK_HEIGHT - 2 * DECK_RISE - Math.max(0, top - gap)) / 2;
   return (
     <Figures
       figures={plates.map(({layer, shade}) => ({key: layer.key, label: layer.label, text: layer.text, swatch: shade.front}))}
@@ -90,7 +125,7 @@ export function DeckChart({layers, entrance}: {layers: DeckLayer[]; entrance: Sh
       <View style={{width: DECK_W, height: DECK_HEIGHT}}>
         {[...plates].reverse().map((plate, index, all) =>
           plate.thick > 0 ? (
-            <DeckPlate key={plate.layer.key} {...plate} top={inset + plate.top} lift={all.length - 1 - index} entrance={entrance} />
+            <DeckPlate key={plate.layer.key} {...plate} top={inset + plate.top} lift={gap * (all.length - 1 - index)} fan={fan} entrance={entrance} />
           ) : null
         )}
       </View>
@@ -103,17 +138,20 @@ function DeckPlate({
   thick,
   top,
   lift,
+  fan,
   entrance,
 }: {
   shade: BlockShade;
   thick: number;
   top: number;
+  /** How far this layer rises from the closed deck. */
   lift: number;
+  fan: SharedValue<number>;
   entrance: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => ({
     opacity: Math.min(1, entrance.value * 3),
-    transform: [{translateY: (1 - entrance.value) * -DECK_GAP * lift}],
+    transform: [{translateY: (1 - Math.min(entrance.value, fan.value)) * lift}],
   }));
   const height = 2 * DECK_RISE + thick;
   return (
@@ -133,166 +171,85 @@ function DeckPlate({
   );
 }
 
-const STAGE_W = 64;
-const STAGE_H = 66;
-const STAGE_FLOOR = 50;
-const STAGE_HALF = 30;
+const BAR_W = 360;
+const BAR_H = 30;
+const BAR_DX = 9;
+const BAR_DY = 8;
 
-export interface Stage {
-  key: string;
-  label: string;
-  count: number;
-  text: string;
-}
-
-/** The stages an item passes, each a cube over its own count: twice the items, twice the face. */
-export function StageCubes({stages, entrance}: {stages: Stage[]; entrance: SharedValue<number>}): React.JSX.Element {
-  const {colors} = useTheme();
-  const palette = usePalette();
-  const peak = Math.max(1, ...stages.map((stage) => stage.count));
-  const grow = useAnimatedStyle(() => ({transform: [{scale: Math.max(0.001, entrance.value)}]}));
-  return (
-    <View style={styles.stages}>
-      {stages.map((stage, index) => {
-        const half = stage.count <= 0 ? 0 : Math.max(4, STAGE_HALF * Math.sqrt(stage.count / peak));
-        const shade = palette.tone(0.24 + (0.76 * index) / Math.max(1, stages.length - 1));
-        const x = STAGE_W / 2;
-        const rise = half / 2;
-        const top = STAGE_FLOOR - half * 1.12;
-        return (
-          <View key={stage.key} accessible accessibilityLabel={`${stage.label}, ${stage.text}`} style={styles.stage}>
-            <Animated.View style={[styles.stageCube, grow]}>
-              <Svg width="100%" height="100%" viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}>
-                {half === 0 ? (
-                  <Path
-                    d={polygon([[x - 12, STAGE_FLOOR], [x, STAGE_FLOOR - 6], [x + 12, STAGE_FLOOR], [x, STAGE_FLOOR + 6]])}
-                    fill={palette.floor}
-                  />
-                ) : (
-                  <>
-                    <Path
-                      d={polygon([[x - half, top], [x, top + rise], [x, STAGE_FLOOR + rise], [x - half, STAGE_FLOOR]])}
-                      fill={shade.front}
-                    />
-                    <Path
-                      d={polygon([[x + half, top], [x, top + rise], [x, STAGE_FLOOR + rise], [x + half, STAGE_FLOOR]])}
-                      fill={shade.side}
-                    />
-                    <Path d={polygon([[x - half, top], [x, top - rise], [x + half, top], [x, top + rise]])} fill={shade.top} />
-                  </>
-                )}
-              </Svg>
-            </Animated.View>
-            <Text numberOfLines={1} adjustsFontSizeToFit style={[typeScale.labelLarge, {color: colors.onSurface}]}>
-              {stage.text}
-            </Text>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}
-            >
-              {stage.label}
-            </Text>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-const CUBE_SIDE = 5;
-const CUBE_LAYERS = 4;
-const CUBE_HW = 13;
-const CUBE_HH = 6.5;
-const CUBE_V = 14;
-const CUBE_LIFT = 44;
-const CUBE_W = 2 * CUBE_SIDE * CUBE_HW;
-/** The cube without the lifted pieces. */
-const CUBE_H = 2 * CUBE_SIDE * CUBE_HH + CUBE_LAYERS * CUBE_V;
-
-type Cell = readonly [number, number, number];
-const cellKey = (i: number, j: number, k: number) => `${i},${j},${k}`;
-
-/** A hundred cells, from the corner nearest the reader to the one farthest away. */
-const CUBE_CELLS: Cell[] = Array.from({length: CUBE_SIDE * CUBE_SIDE * CUBE_LAYERS}, (_, index): Cell => [
-  index % CUBE_SIDE,
-  Math.floor(index / CUBE_SIDE) % CUBE_SIDE,
-  Math.floor(index / (CUBE_SIDE * CUBE_SIDE)),
-]).sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]));
-
-/** The faces of a set of cells that nothing in the set covers, one path per direction. */
-function cellFaces(cells: Cell[]): {front: string; side: string; top: string} {
-  const held = new Set(cells.map(([i, j, k]) => cellKey(i, j, k)));
-  const at = (i: number, j: number, z: number) =>
-    [CUBE_W / 2 + (j - i) * CUBE_HW, CUBE_H - (i + j) * CUBE_HH - z * CUBE_V] as const;
-  const faces = {front: "", side: "", top: ""};
-  for (const [i, j, k] of cells) {
-    const z = CUBE_LAYERS - k;
-    if (!held.has(cellKey(i, j - 1, k))) {
-      faces.front += polygon([at(i, j, z - 1), at(i + 1, j, z - 1), at(i + 1, j, z), at(i, j, z)]);
-    }
-    if (!held.has(cellKey(i - 1, j, k))) {
-      faces.side += polygon([at(i, j, z - 1), at(i, j + 1, z - 1), at(i, j + 1, z), at(i, j, z)]);
-    }
-    if (!held.has(cellKey(i, j, k - 1))) {
-      faces.top += polygon([at(i, j, z), at(i + 1, j, z), at(i + 1, j + 1, z), at(i, j + 1, z)]);
-    }
-  }
-  return faces;
-}
-
-const CUBE_FLOOR = polygon([
-  [CUBE_W / 2, CUBE_H],
-  [0, CUBE_H - CUBE_SIDE * CUBE_HH],
-  [CUBE_W / 2, CUBE_H - 2 * CUBE_SIDE * CUBE_HH],
-  [CUBE_W, CUBE_H - CUBE_SIDE * CUBE_HH],
-]);
-
-/** An accuracy as a cube of a hundred answers, the wrong ones lifted off its corner. */
-export function AccuracyCube({
-  share,
-  figures,
+/** One bar for every answer given: the right ones solid, the wrong ones the pale end of it. */
+export function AnswerBar({
+  right,
+  wrong,
   entrance,
 }: {
-  /** Null when nothing was answered yet; the cube is then only its floor. */
-  share: number | null;
-  figures: Figure[];
+  right: number;
+  wrong: number;
   entrance: SharedValue<number>;
 }): React.JSX.Element {
   const {colors} = useTheme();
   const palette = usePalette();
-  const wrong = share == null ? 0 : 100 - Math.round(share * 100);
-  const right = share == null ? [] : CUBE_CELLS.slice(wrong);
-  const appear = useAnimatedStyle(() => ({opacity: Math.min(1, entrance.value * 3)}));
-  const lift = useAnimatedStyle(() => ({
-    opacity: Math.min(1, entrance.value * 3),
-    transform: [{translateY: CUBE_LIFT * (1 - Math.max(0, (entrance.value - 0.35) / 0.65))}],
-  }));
-  const solid = (cells: Cell[], shade: BlockShade) => {
-    const faces = cellFaces(cells);
-    return (
-      <Svg width={CUBE_W} height={CUBE_H}>
-        <Path d={faces.front} fill={shade.front} stroke={colors.background} strokeWidth={0.7} />
-        <Path d={faces.side} fill={shade.side} stroke={colors.background} strokeWidth={0.7} />
-        <Path d={faces.top} fill={shade.top} stroke={colors.background} strokeWidth={0.7} />
-      </Svg>
-    );
-  };
+  const total = right + wrong;
+  const length = BAR_W - BAR_DX;
+  const solid = total === 0 ? 0 : (length * right) / total;
+  const base = BAR_H + BAR_DY;
+  const rightShade = palette.tone(1);
+  const wrongShade = palette.tone(0.24);
+  const rest = isoBlockPaths(solid, base, length - solid, BAR_H, BAR_DX, BAR_DY);
+  const done = isoBlockPaths(0, base, solid, BAR_H, BAR_DX, BAR_DY);
+  const grow = useAnimatedStyle(() => ({transform: [{scaleX: Math.max(0.001, entrance.value)}]}));
+  const side = (count: number, word: string, swatch: string) => (
+    <View style={styles.answerKey}>
+      <View style={[styles.swatch, {backgroundColor: swatch}]} />
+      <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+        <Text style={[typeScale.labelLarge, {color: colors.onSurface}]}>{formatCount(count)}</Text> {word}
+      </Text>
+    </View>
+  );
   return (
-    <Figures figures={figures}>
-      <View style={{width: CUBE_W, height: CUBE_H + CUBE_LIFT}}>
-        <Svg width={CUBE_W} height={CUBE_H} style={[styles.plate, {top: CUBE_LIFT}]}>
-          <Path d={CUBE_FLOOR} fill={palette.floor} />
+    <View accessible accessibilityLabel={`${formatCount(right)} right, ${formatCount(wrong)} wrong`} style={styles.answers}>
+      <Animated.View style={[styles.answerBar, grow]}>
+        <Svg width="100%" height="100%" viewBox={`0 0 ${BAR_W} ${base}`}>
+          {wrong > 0 && (
+            <>
+              <Path d={rest.side} fill={wrongShade.side} />
+              <Path d={rest.front} fill={wrongShade.front} />
+              <Path d={rest.top} fill={wrongShade.top} />
+            </>
+          )}
+          {right > 0 && (
+            <>
+              {wrong === 0 && <Path d={done.side} fill={rightShade.side} />}
+              <Path d={done.front} fill={rightShade.front} />
+              <Path d={done.top} fill={rightShade.top} />
+            </>
+          )}
         </Svg>
-        <Animated.View style={[styles.plate, {top: CUBE_LIFT}, appear]}>
-          {solid(right, palette.tone(1))}
-        </Animated.View>
-        <Animated.View style={[styles.plate, {top: 0}, lift]}>
-          {solid(CUBE_CELLS.slice(0, wrong), palette.tone(0.42))}
-        </Animated.View>
+      </Animated.View>
+      <View style={styles.answerKeys}>
+        {side(right, "right", rightShade.front)}
+        {side(wrong, "wrong", wrongShade.front)}
       </View>
-    </Figures>
+    </View>
+  );
+}
+
+/** Figures in two named columns, side by side. */
+export function FigureColumns({columns}: {columns: {title: string; figures: Figure[]}[]}): React.JSX.Element {
+  const {colors} = useTheme();
+  return (
+    <View style={styles.columns}>
+      {columns.map((column, index) => (
+        <View
+          key={column.title}
+          style={[styles.column, index > 0 && [styles.columnRule, {borderLeftColor: colors.outlineVariant}]]}
+        >
+          <Text style={[typeScale.labelMedium, {color: colors.onSurface}]}>{column.title}</Text>
+          {column.figures.map((figure) => (
+            <FigureRow key={figure.key} figure={figure} />
+          ))}
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -395,9 +352,14 @@ export function solidHeights(width: number, fontScale: number) {
   const list = (rows: number) => rows * 20 * fontScale + (rows - 1) * spacing.s;
   const metrics = 45 * fontScale + 5 + spacing.s + spacing.m;
   return {
-    deck: Math.max(DECK_HEIGHT, list(4)),
-    stages: (((width - 4 * spacing.xs) / 5) * STAGE_H) / STAGE_W + spacing.s + 37 * fontScale,
-    cube: metrics + Math.max(CUBE_H + CUBE_LIFT, list(5)),
+    deck: Math.max(DECK_HEIGHT, list(5)),
+    accuracy:
+      24 * fontScale +
+      (width * (BAR_H + BAR_DY)) / BAR_W +
+      spacing.s +
+      (20 + 18 + 3 * 20) * fontScale +
+      3 * spacing.s +
+      2 * spacing.l,
     ridge: metrics + (width * RIDGE_H) / RIDGE_W + 6 + 17 * fontScale,
   };
 }
@@ -409,9 +371,13 @@ const styles = StyleSheet.create({
   listLabel: {flex: 1, minWidth: 0},
   swatch: {width: 10, height: 10, borderRadius: 3},
   plate: {position: "absolute", left: 0},
-  stages: {flexDirection: "row", gap: spacing.xs},
-  stage: {flex: 1, minWidth: 0, alignItems: "center"},
-  stageCube: {width: "100%", aspectRatio: STAGE_W / STAGE_H, marginBottom: spacing.s, transformOrigin: "bottom"},
+  answers: {gap: spacing.s},
+  answerBar: {width: "100%", aspectRatio: BAR_W / (BAR_H + BAR_DY), transformOrigin: "left"},
+  answerKeys: {flexDirection: "row", justifyContent: "space-between"},
+  answerKey: {flexDirection: "row", alignItems: "center", gap: spacing.s},
+  columns: {flexDirection: "row"},
+  column: {flex: 1, minWidth: 0, gap: spacing.s, paddingRight: spacing.l},
+  columnRule: {borderLeftWidth: 1, paddingLeft: spacing.l, paddingRight: 0},
   ridgeBlock: {gap: 6},
   ridge: {width: "100%", aspectRatio: RIDGE_W / RIDGE_H},
   ridgeGrow: {transformOrigin: "bottom"},

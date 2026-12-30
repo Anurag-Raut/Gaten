@@ -336,11 +336,14 @@ export function AnimatedValueText({
 export function AnalyticsSection({
   title,
   meta,
+  action,
   first = false,
   children,
 }: {
   title: string;
   meta?: string | null;
+  /** A control in the meta's place. */
+  action?: React.ReactNode;
   first?: boolean;
   children: React.ReactNode;
 }): React.JSX.Element {
@@ -359,13 +362,14 @@ export function AnalyticsSection({
             },
       ]}
     >
-      <View style={styles.sectionHeader}>
+      <View style={[styles.sectionHeader, action != null && styles.sectionHeaderAction]}>
         <Text
           accessibilityRole="header"
           style={[typeScale.titleMedium, styles.sectionTitle, {color: colors.onSurface}]}
         >
           {title}
         </Text>
+        {action}
         {meta != null && meta !== "" ? (
           // The scope note is capped at 60% of the header so a long deck path cannot crowd the title
           // off the line; two lines are allowed rather than truncating a deck that needs both.
@@ -1068,6 +1072,7 @@ const styles = StyleSheet.create({
     gap: spacing.s,
     marginBottom: 17,
   },
+  sectionHeaderAction: {alignItems: "center", flexWrap: "wrap"},
   sectionTitle: {flexShrink: 1},
   sectionMeta: {maxWidth: "60%", textAlign: "right"},
   sectionBody: {gap: spacing.m},
