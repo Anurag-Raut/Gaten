@@ -23,6 +23,16 @@ export interface ReleaseNote {
 
 /** Newest first is only a reading aid; lookup is by exact version name. */
 export const RELEASE_NOTES: Readonly<Record<string, ReleaseNote>> = {
+  "0.6.6": {
+    highlights: [
+      "Buttons, pages, menus and search move more smoothly across the whole app.",
+      "WaniKani lessons continue into the next batch, and you can swipe between cards.",
+      "The keyboard stays open during the WaniKani lesson quiz.",
+      "The next Anki card appears faster after you rate one.",
+      "Rating an Anki card Again twice in a row no longer shows an error.",
+      "Back from the search in the lookup sheet returns to the word.",
+    ],
+  },
   "0.6.5": {
     highlights: [
       "A video you restarted while live captions were paused now resumes after you close a caption lookup.",
