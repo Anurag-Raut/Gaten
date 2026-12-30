@@ -371,13 +371,15 @@ export function ReviewScreen({
   const depth = stepDepth(step);
   const lastDepth = useRef(depth);
   const forward = depth >= lastDepth.current;
+  // The loading deck page and the loaded one are the same page, so only its content changes.
+  const ankiDecks = step.kind === "decks" || (step.kind === "opening" && step.source === "anki");
   useEffect(() => {
     lastDepth.current = depth;
   }, [depth]);
 
   return (
     <View style={[styles.screen, {backgroundColor: colors.background}]}>
-      <StepEnter pageKey={step.kind} forward={forward}>
+      <StepEnter pageKey={ankiDecks ? "decks" : step.kind} forward={forward}>
         {step.kind === "opening" ? (
           step.source === "anki" ? (
             <AnkiDeckPicker help={ankiHelp} decks={[]} busy onBack={onExit} onStart={() => {}} />
