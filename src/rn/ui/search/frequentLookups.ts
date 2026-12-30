@@ -114,7 +114,7 @@ export const ADD_FREQUENT_LABEL = "Add to Anki";
  * right swipe does nothing, so the line only teaches the swipe that works.
  */
 export function frequentSwipeHint(canAdd: boolean): string {
-  return canAdd ? "Swipe right to add to Anki · left to remove" : "Swipe left to remove";
+  return canAdd ? "Swipe right to add to Anki · left for Remove" : "Swipe left for Remove";
 }
 
 /** The snackbar line after a word is taken off "Looked up often" with a left swipe. */
@@ -241,7 +241,8 @@ export function frequentSlideDuration(
 }
 
 export type FrequentSwipeRelease =
-  | {kind: "leave"; outcome: "add" | "remove"; direction: 1 | -1; slideMs: number; collapseMs: number}
+  | {kind: "confirmRemove"}
+  | {kind: "leave"; outcome: "add"; direction: 1; slideMs: number; collapseMs: number}
   | {kind: "springBack"}
   | {kind: "snapBack"};
 
@@ -257,7 +258,8 @@ export function frequentSwipeRelease(
   if (outcome === "none") {
     return reducedMotion ? {kind: "snapBack"} : {kind: "springBack"};
   }
-  const direction: 1 | -1 = outcome === "add" ? 1 : -1;
+  if (outcome === "remove") return {kind: "confirmRemove"};
+  const direction = 1;
   if (reducedMotion) {
     return {kind: "leave", outcome, direction, slideMs: 0, collapseMs: 0};
   }

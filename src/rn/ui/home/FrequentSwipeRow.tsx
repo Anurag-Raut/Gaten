@@ -89,6 +89,7 @@ export interface FrequentSwipeRowProps {
   rollbackVersion: number;
   dividerStyle?: ViewStyle;
   footer?: ReactNode;
+  onRequestRemove: () => void;
   onLeaveStart?: (outcome: "add" | "remove") => void;
   onLeaveComplete: (outcome: "add" | "remove", fromSwipe: boolean) => void;
   onLeavingChange?: (leaving: boolean) => void;
@@ -102,6 +103,7 @@ export const FrequentSwipeRow = forwardRef<FrequentSwipeRowHandle, FrequentSwipe
     rollbackVersion,
     dividerStyle,
     footer,
+    onRequestRemove,
     onLeaveStart,
     onLeaveComplete,
     onLeavingChange,
@@ -409,6 +411,11 @@ export const FrequentSwipeRow = forwardRef<FrequentSwipeRowHandle, FrequentSwipe
               : {kind: "springBack" as const};
           if (releasePlan.kind === "leave" && !armed.value) runOnJS(tick)();
           armed.value = false;
+          if (releasePlan.kind === "confirmRemove") {
+            offset.value = reducedMotion ? 0 : withSpring(0, SETTLE_SPRING);
+            runOnJS(onRequestRemove)();
+            return;
+          }
           if (releasePlan.kind === "snapBack") {
             offset.value = 0;
             return;
@@ -447,6 +454,7 @@ export const FrequentSwipeRow = forwardRef<FrequentSwipeRowHandle, FrequentSwipe
       hold,
       letGo,
       tick,
+      onRequestRemove,
       reducedMotion,
       beginLeaveJS,
       finishLeaveJS,
