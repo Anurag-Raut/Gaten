@@ -16,6 +16,7 @@ import {DialogShell} from "../DialogShell";
 import {PressableScale} from "../PressableScale";
 import {Snackbar} from "../Snackbar";
 import {useTheme} from "../theme";
+import {SegmentedControl} from "../SegmentedControl";
 import {CONTENT_COLUMN, contentInsetFor, shape, spacing, typeScale} from "../tokens";
 import {SettingsPageScaffold, SwitchRow, TextField} from "./settings-components";
 
@@ -213,70 +214,6 @@ function pickStyleFields(style: CaptionStylePayload): StyleFields {
     textShadow: style.textShadow,
     showLockPill: style.showLockPill,
   };
-}
-
-export function SegmentedControl<T extends string | number>({
-  options,
-  value,
-  onSelect,
-  accessibilityLabel,
-}: {
-  options: Array<{value: T; label: string; accessibilityLabel?: string}>;
-  value: T;
-  onSelect: (next: T) => void;
-  accessibilityLabel: string;
-}) {
-  const {colors} = useTheme();
-  return (
-    <View
-      accessibilityRole="radiogroup"
-      accessibilityLabel={accessibilityLabel}
-      style={{
-        flexDirection: "row",
-        borderRadius: shape.button,
-        borderWidth: 1,
-        borderColor: colors.outlineVariant,
-        overflow: "hidden",
-      }}
-    >
-      {options.map((option, index) => {
-        const selected = option.value === value;
-        return (
-          <Pressable
-            key={String(option.value)}
-            accessibilityRole="radio"
-            accessibilityState={{selected}}
-            accessibilityLabel={option.accessibilityLabel ?? option.label}
-            hitSlop={{top: 4, bottom: 4}}
-            onPress={() => {
-              if (selected) return;
-              tick();
-              onSelect(option.value);
-            }}
-            style={{
-              minHeight: 36,
-              minWidth: 44,
-              paddingHorizontal: spacing.m,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: selected ? colors.accentSubtle : "transparent",
-              borderStartWidth: index === 0 ? 0 : 1,
-              borderStartColor: colors.outlineVariant,
-            }}
-          >
-            <Text
-              style={[
-                typeScale.labelMedium,
-                {color: selected ? colors.onPrimaryContainer : colors.onSurfaceVariant},
-              ]}
-            >
-              {option.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
 }
 
 function PreviewCaptionLine({

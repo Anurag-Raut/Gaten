@@ -471,13 +471,11 @@ export interface AccuracySubject {
   total: number;
 }
 
-/** One subject kind's accuracy, as the compact "By subject" line states it. */
-export interface SubjectAccuracy {
+/** One subject kind's accuracy, as its column states it. */
+export interface SubjectAccuracy extends Accuracy {
   key: string;
   /** The subject kind's own name ("Kanji"). */
   name: string;
-  /** Its accuracy as a percentage, or a dash when it has never been asked. */
-  value: string;
 }
 
 /**
@@ -493,7 +491,7 @@ export function subjectAccuracies(subjects: AccuracySubject[] | null): SubjectAc
   return subjects.map((subject) => ({
     key: subject.key,
     name: subject.label,
-    value: accuracyOf({correct: subject.correct, total: subject.total}).label,
+    ...accuracyOf({correct: subject.correct, total: subject.total}),
   }));
 }
 
@@ -635,137 +633,4 @@ export function medianLevelDays(
   days.sort((a, b) => a - b);
   const middle = Math.floor(days.length / 2);
   return days.length % 2 === 1 ? days[middle] : (days[middle - 1] + days[middle]) / 2;
-}
-
-/**
- * Days on a level as the headline says them: whole days, so "5 days on this level" reads as time
- * elapsed rather than as a measurement — the chart and the median are where the tenths belong. Null
- * when the start is unknown, because a sentence with a hole in it is worse than no sentence at all.
- */
-export function daysOnLevelLabel(days: number | null): string | null {
-  if (days == null) {
-    return null;
-  }
-  const whole = Math.floor(days);
-  if (whole <= 0) {
-    return "Less than a day on this level";
-  }
-  return `${whole} ${whole === 1 ? "day" : "days"} on this level`;
-}
-
-// --- Next 24 hours --------------------------------------------------------------------------------
-
-/** One hour of the forecast bucket list, as the column chart draws it. */
-export interface ForecastHour {
-  /** Epoch milliseconds of the top of the hour (WaniKani's own bucket boundary). */
-  at: number;
-  /** Reviews that become available in that hour; null when the snapshot does not cover it. */
-  count: number | null;
-  /** The reader's local clock for the hour (`3 pm`), or `Now` for the first. */
-  label: string;
-  /** The same hour for a screen reader (`3 pm`, never `Now`). */
-  clock: string;
-  /** True for the first column: the hour the reader is in, which carries everything available now. */
-  current: boolean;
-}
-
-/** The forecast as the page draws and states it. */
-export interface Forecast {
-  /** `FORECAST_HOURS` columns, the current hour first. */
-  hours: ForecastHour[];
-  /** Sum of the hours the snapshot covers: reviews due now and in the next 24 hours. */
-  total: number;
-  /** True when some hour is not covered, so `total` is "at least" and those columns are unknown. */
-  partial: boolean;
-  /** The busiest known hour with reviews in it, or null when none has any. */
-  peak: {count: number; clock: string} | null;
-  /** True when no hour at all is known. */
-  unknown: boolean;
-}
-
-/**
- * The hour columns WaniKani's summary answers: the current hour and the 24 after it. Home's
- * "due in 24 hours" is the sum of the same 25 buckets, so the two figures agree.
- */
-export const FORECAST_HOURS = 25;
-
-const HOUR_MS = 3_600_000;
-
-/** `3 pm`, or `3:30 pm` for a zone whose clock does not sit on the UTC hour. */
-export function clockLabel(at: number): string {
-  const when = new Date(at);
-  const hours = when.getHours();
-  const minutes = when.getMinutes();
-  const suffix = hours >= 12 ? "pm" : "am";
-  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
-  return minutes === 0 ? `${hour12} ${suffix}` : `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
-}
-
-/**
- * The next 24 hours, from the snapshot's hourly buckets, laid out from the reader's current hour.
- *
- * WaniKani's first bucket accumulates everything that is already available, so every bucket at or
- * before the current hour is folded into the first column — which is what a snapshot that has aged
- * past a few hours still honestly says: that much was due and is now. A column the snapshot does not
- * cover (it was read hours ago and never reached this far, or the list is empty) has no count: it is
- * unknown, never zero, and the total says "at least" rather than pretending to a full sum. A bucket
- * WaniKani answered with no subjects is a real zero. Null when no bucket exists at all.
- */
-export function forecastHours(
-  buckets: {availableAt: number; count: number}[] | null | undefined,
-  now: number
-): Forecast | null {
-  if (buckets == null || buckets.length === 0) {
-    return null;
-  }
-  const start = Math.floor(now / HOUR_MS) * HOUR_MS;
-  const byHour = new Map<number, number>();
-  let folded: number | null = null;
-  for (const bucket of buckets) {
-    if (!Number.isFinite(bucket.availableAt) || !Number.isFinite(bucket.count) || bucket.count < 0) {
-      continue;
-    }
-    const hour = Math.floor(bucket.availableAt / HOUR_MS) * HOUR_MS;
-    if (hour <= start) {
-      folded = (folded ?? 0) + bucket.count;
-    } else {
-      byHour.set(hour, (byHour.get(hour) ?? 0) + bucket.count);
-    }
-  }
-  const hours: ForecastHour[] = [];
-  let total = 0;
-  let known = 0;
-  let peak: Forecast["peak"] = null;
-  for (let index = 0; index < FORECAST_HOURS; index += 1) {
-    const at = start + index * HOUR_MS;
-    const count = index === 0 ? folded : byHour.get(at) ?? null;
-    const clock = clockLabel(at);
-    hours.push({at, count, label: index === 0 ? "Now" : clock, clock, current: index === 0});
-    if (count != null) {
-      known += 1;
-      total += count;
-      if (count > 0 && (peak == null || count > peak.count)) {
-        peak = {count, clock: index === 0 ? "now" : clock};
-      }
-    }
-  }
-  return {hours, total, partial: known > 0 && known < FORECAST_HOURS, peak, unknown: known === 0};
-}
-
-/** The column height share, 0 through 1, against the busiest known hour; null for an unknown hour. */
-export function forecastShare(hour: ForecastHour, peak: number): number | null {
-  if (hour.count == null) {
-    return null;
-  }
-  return peak > 0 ? Math.min(1, hour.count / peak) : 0;
-}
-
-/** The header figure for the section: `128 reviews`, `at least 40 reviews`, or null when unknown. */
-export function forecastTotalLabel(forecast: Forecast | null): string | null {
-  if (forecast == null || forecast.unknown) {
-    return null;
-  }
-  const noun = forecast.total === 1 ? "review" : "reviews";
-  const figure = formatCount(forecast.total);
-  return forecast.partial ? `at least ${figure} ${noun}` : `${figure} ${noun}`;
 }

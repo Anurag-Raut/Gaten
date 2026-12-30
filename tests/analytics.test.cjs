@@ -342,9 +342,9 @@ test('subjectAccuracies keeps every kind and dashes the ones never asked', () =>
       {key: 'vocabulary', label: 'Vocabulary', correct: 124, total: 140},
     ]),
     [
-      {key: 'radical', name: 'Radicals', value: '96%'},
-      {key: 'kanji', name: 'Kanji', value: '—'},
-      {key: 'vocabulary', name: 'Vocabulary', value: '89%'},
+      {key: 'radical', name: 'Radicals', share: 0.96, label: '96%'},
+      {key: 'kanji', name: 'Kanji', share: null, label: '—'},
+      {key: 'vocabulary', name: 'Vocabulary', share: 124 / 140, label: '89%'},
     ],
   );
   // A read that did not answer the breakdown leaves the group out rather than drawing it empty.
@@ -418,13 +418,6 @@ test('levelDurations refuses ranges it cannot trust and windows to the newest fi
   assert.equal(model.medianLevelDays(history, NOW, 13), 6);
 });
 
-test('daysOnLevelLabel states whole days, and a level started today honestly', () => {
-  assert.equal(model.daysOnLevelLabel(5.9), '5 days on this level');
-  assert.equal(model.daysOnLevelLabel(1), '1 day on this level');
-  assert.equal(model.daysOnLevelLabel(0.4), 'Less than a day on this level');
-  assert.equal(model.daysOnLevelLabel(null), null);
-});
-
 test('ankiStatsQueries pins the four collection-wide card-state searches', () => {
   assert.deepEqual(anki.ankiStatsQueries(), [
     'is:new',
@@ -455,99 +448,26 @@ test('useAnkiStats loads without the bridge and exposes only the refresh action'
   assert.equal(anki.ANKI_QUERIES_PER_CALL, 12);
 });
 
-// --- Next 24 hours ---------------------------------------------------------------------------------
-
-const HOUR = 3_600_000;
-
-function buckets(from, counts) {
-  return counts.map((count, index) => ({availableAt: from + index * HOUR, count}));
-}
-
-test('forecastHours puts the current hour first, 25 columns, with the total of the buckets', () => {
-  const start = Date.UTC(2026, 11, 2, 9);
-  const forecast = model.forecastHours(buckets(start, [12, 0, 3, ...new Array(22).fill(1)]), start + 20 * 60_000);
-
-  assert.equal(forecast.hours.length, 25);
-  assert.equal(forecast.hours[0].at, start);
-  assert.equal(forecast.hours[0].label, 'Now');
-  assert.equal(forecast.hours[0].current, true);
-  assert.equal(forecast.hours[0].count, 12);
-  assert.equal(forecast.hours[1].at, start + HOUR);
-  assert.equal(forecast.hours[1].current, false);
-  // The same 25-bucket sum Home's "due in 24 hours" figure is.
-  assert.equal(forecast.total, 12 + 0 + 3 + 22);
-  assert.equal(forecast.total, 37);
-  assert.equal(forecast.partial, false);
-  assert.equal(forecast.unknown, false);
-  assert.deepEqual(forecast.peak, {count: 12, clock: 'now'});
-  // Local clock labels come from the device's own Date, whatever the zone is.
-  const when = new Date(start + 3 * HOUR);
-  const hour12 = when.getHours() % 12 === 0 ? 12 : when.getHours() % 12;
-  const expected = when.getMinutes() === 0
-    ? `${hour12} ${when.getHours() >= 12 ? 'pm' : 'am'}`
-    : `${hour12}:${String(when.getMinutes()).padStart(2, '0')} ${when.getHours() >= 12 ? 'pm' : 'am'}`;
-  assert.equal(forecast.hours[3].label, expected);
-  assert.equal(model.forecastTotalLabel(forecast), '37 reviews');
+test('paired activity maps align older dates and keep unknown days distinct from zero', () => {
+  const date = new Date(NOW);
+  date.setDate(date.getDate() - 84);
+  const key = model.localDateKey(date);
+  const days = model.waniKaniDays({knownFrom: key, perDay: [{date: key, count: 7}]}, NOW, 168);
+  const wk = model.heatmap(days, NOW, 'subjects', 1);
+  const anki = model.heatmap([{daysAgo: 84, cards: 21}, {daysAgo: 85, cards: 0}], NOW, 'cards', 1);
+  assert.equal(anki.range, wk.range);
+  for (const [index, cell] of anki.columns.flat().entries()) {
+    if (!cell) continue;
+    const other = wk.columns.flat()[index];
+    assert.equal(other.daysAgo, cell.daysAgo);
+    assert.equal(other.cards, cell.daysAgo === 84 ? 7 : null);
+  }
+  assert.equal(anki.cards, 21);
+  assert.equal(wk.cards, 7);
+  assert.equal(wk.partial, true);
 });
 
-test('forecastHours folds hours already past into the first column', () => {
-  const start = Date.UTC(2026, 11, 2, 9);
-  // Read at 9:00, looked at 11:10: the 9:00 and 10:00 buckets are available now, and the 11:00 one too.
-  const forecast = model.forecastHours(buckets(start, [4, 2, 1, 5, ...new Array(21).fill(0)]), start + 2 * HOUR + 600_000);
-
-  assert.equal(forecast.hours[0].at, start + 2 * HOUR);
-  assert.equal(forecast.hours[0].count, 4 + 2 + 1);
-  assert.equal(forecast.hours[1].count, 5);
-  assert.equal(forecast.hours[1].at, start + 3 * HOUR);
-});
-
-test('forecastHours never draws an hour the snapshot does not cover as zero', () => {
-  const start = Date.UTC(2026, 11, 2, 9);
-  // A snapshot read three hours ago: nothing for the last three hours of today's window.
-  const forecast = model.forecastHours(buckets(start, [2, 0, 7, ...new Array(22).fill(0)]), start + 3 * HOUR);
-
-  const known = forecast.hours.filter((hour) => hour.count != null);
-  const unknown = forecast.hours.filter((hour) => hour.count == null);
-  assert.equal(known.length + unknown.length, 25);
-  assert.equal(unknown.length, 3);
-  assert.deepEqual(unknown.map((hour) => hour.at), [start + 25 * HOUR, start + 26 * HOUR, start + 27 * HOUR]);
-  assert.equal(forecast.partial, true);
-  assert.equal(forecast.unknown, false);
-  // A bucket WaniKani answered with nothing in it is a real zero, and stays a number.
-  assert.equal(forecast.hours.find((hour) => hour.at === start + 4 * HOUR).count, 0);
-  assert.match(model.forecastTotalLabel(forecast), /^at least 9 reviews$/);
-  assert.equal(model.forecastShare(unknown[0], 7), null);
-  assert.equal(model.forecastShare(forecast.hours.find((hour) => hour.at === start + 4 * HOUR), 7), 0);
-});
-
-test('forecastHours is unknown without buckets or when none reach the current window', () => {
-  assert.equal(model.forecastHours([], 0), null);
-  assert.equal(model.forecastHours(null, 0), null);
-  assert.equal(model.forecastHours(undefined, 0), null);
-  assert.equal(model.forecastTotalLabel(null), null);
-
-  const start = Date.UTC(2026, 11, 2, 9);
-  // Every bucket is more than a day ahead of "now": nothing covers the window, and nothing is invented.
-  const ahead = model.forecastHours(buckets(start + 40 * HOUR, [3, 4]), start);
-  assert.equal(ahead.unknown, true);
-  assert.equal(ahead.hours.every((hour) => hour.count == null), true);
-  assert.equal(model.forecastTotalLabel(ahead), null);
-});
-
-test('forecastHours with nothing due is a known zero, not an empty chart', () => {
-  const start = Date.UTC(2026, 11, 2, 9);
-  const quiet = model.forecastHours(buckets(start, new Array(25).fill(0)), start);
-
-  assert.equal(quiet.total, 0);
-  assert.equal(quiet.peak, null);
-  assert.equal(quiet.unknown, false);
-  assert.equal(model.forecastTotalLabel(quiet), '0 reviews');
-  assert.equal(model.forecastShare(quiet.hours[0], 0), 0);
-  const one = model.forecastHours(buckets(start, [1, ...new Array(24).fill(0)]), start);
-  assert.equal(model.forecastTotalLabel(one), '1 review');
-});
-
-test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural captions honestly', () => {
+test('Study activity formats singular/plural captions honestly', () => {
   assert.equal(model.activeDaysCaption(0), 'active days');
   assert.equal(model.activeDaysCaption(1), 'active day');
   assert.equal(model.activeDaysCaption(2), 'active days');
@@ -565,22 +485,19 @@ test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural
   assert.match(single.columns.flat().find(Boolean).spoken, /, 1 subject$/);
 
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
-  assert.match(screen, /entrance=\{activitySource === "wanikani" \? wkEntrance : ankiEntrance\}/);
-  assert.match(screen, /caption: activeDaysCaption\(grid\.activeDays\)/);
-  assert.match(screen, /caption: activityCountCaption\(grid\.unit, grid\.cards\)/);
+  assert.match(screen, /selectedDayAgo=\{selectedDayAgo\}/);
+  assert.match(screen, /activityCountCaption\(unit, grid\?\.cards \?\? null\)/);
 
   const ink = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/ink.tsx'), 'utf8');
   assert.match(ink, /initialAnimatedDisplay\(value, count, entrance\.value, reducedMotion\)/);
   // Regression guard: reducedMotion or completed entrance updates display before checking focused.
   const effectSlice = ink.slice(ink.indexOf('export function AnimatedValueText'), ink.indexOf('export function AnalyticsSection'));
-  assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1)') < effectSlice.indexOf('if (!focused)'));
+  assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1 || raw === 0)') >= 0 && effectSlice.indexOf('if (reducedMotion') < effectSlice.indexOf('if (!focused)'));
 });
 
-test('the forecast and study-activity captions stay short', () => {
+test('the study-activity captions stay short', () => {
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
-  assert.match(screen, /"Outlined hours not read yet\."/);
-  assert.match(screen, /"From an earlier read\."/);
   assert.match(screen, /"Older days may be incomplete\."/);
-  assert.match(screen, /"12 weeks · WaniKani"/);
+  assert.match(screen, /"12 weeks"/);
   assert.doesNotMatch(screen, /Busiest|Nothing is due in the next/);
 });

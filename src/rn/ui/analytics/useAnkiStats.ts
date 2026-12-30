@@ -284,6 +284,8 @@ export function useAnkiStats(enabled = true): AnkiStatsState {
   };
 }
 
+const NO_OLDER_DAYS: AnkiActivityDay[] = [];
+
 /**
  * The days before [snapshot]'s own twelve weeks, for a heatmap turned [page] pages back. Null while a
  * page is still being read. Each page is read once per snapshot, because `daysAgo` counts from the
@@ -295,7 +297,7 @@ export function useAnkiOlderActivity(
 ): AnkiActivityDay[] | null {
   const [older, setOlder] = useState<{updatedAt: number; days: AnkiActivityDay[]} | null>(null);
   const updatedAt = snapshot?.updatedAt ?? null;
-  const days = older != null && older.updatedAt === updatedAt ? older.days : [];
+  const days = older != null && older.updatedAt === updatedAt ? older.days : NO_OLDER_DAYS;
   const missing = updatedAt != null && days.length < page * ANKI_ACTIVITY_DAYS;
   const from = ANKI_ACTIVITY_DAYS + days.length;
 

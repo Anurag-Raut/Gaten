@@ -44,7 +44,7 @@ export function useWaniKaniActivity(
           if (!cancelled) setActivity(answer);
         },
         () => {
-          // Keep what was read before.
+          if (!cancelled) setActivity((previous) => previous ?? {perDay: [], knownFrom: null});
         }
       );
     };

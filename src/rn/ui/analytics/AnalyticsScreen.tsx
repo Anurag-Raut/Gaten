@@ -11,12 +11,6 @@
  * is no source switcher: the sections are the page, and each one names its own source and scope in
  * its meta line.
  *
- * The page is deliberately near-monochrome. Every analytical hue is the reader's own accent at one of
- * a few strengths, so the whole page repaints when the accent changes and no chart carries a colour
- * that means something only here. There is no success green, no brand pink and no brand blue in the
- * data: a green accent is the reader's choice and flows through like any other, but nothing on this
- * page invents a second colour language of its own.
- *
  * There are no cards. Hierarchy is whitespace, 1 dp rules and type size; a chart sits on the page
  * with no frame around it, and the numbers that belong to a chart sit beside it rather than in a tile.
  *
@@ -30,35 +24,35 @@
  * source that cannot be read is named once — in its own section, with the one action that fixes it —
  * while the sections that read it draw a motif and a line of their own instead of repeating the action.
  */
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
+import React, {useCallback, useMemo, useState} from "react";
 import {Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
+import type {SharedValue} from "react-native-reanimated";
 import {useIsFocused} from "@react-navigation/native";
-import {BOTTOM_BAR_HEIGHT, CONTENT_COLUMN, contentInsetFor, spacing, typeScale} from "../tokens";
-import {Icon} from "../components";
+import {BOTTOM_BAR_HEIGHT, CONTENT_COLUMN, contentInsetFor, shape, spacing, typeScale} from "../tokens";
+import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
 import {TabHeading} from "../TabHeading";
+import {SegmentedControl} from "../SegmentedControl";
 import {useTheme} from "../theme";
 import {
   AnalyticsEmpty,
   AnalyticsSection,
   AnimatedValueText,
-  BarRow,
-  CountLegend,
-  Heatmap,
   HeatmapPager,
   InlineUnavailable,
-  Metric,
   MetricPair,
-  Ring,
-  SourceTabs,
   SourceUnavailable,
-  StackedBar,
   useAnalyticsEntrance,
-  type DistributionPart,
   type SourceTone,
 } from "./ink";
-import {ForecastChart} from "./wanikani-charts";
+import {
+  ISOMETRIC_HEATMAP_ASPECT,
+  IsometricHeatmap,
+  SOURCE_TONE,
+  sourcePalettes,
+} from "./isometric";
+import {AnswerBar, DeckChart, FigureColumns, RidgeChart, solidHeights} from "./solids";
 import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
   AccuracyArt,
@@ -76,9 +70,6 @@ import {
   medianLevelDays,
   collectionTotal,
   daysOnLevel,
-  daysOnLevelLabel,
-  forecastHours,
-  forecastTotalLabel,
   formatCount,
   heatmap,
   HEATMAP_PAGES,
@@ -86,7 +77,7 @@ import {
   overallAccuracy,
   subjectAccuracies,
   waniKaniDays,
-  type HeatmapCell,
+  type HeatmapGrid,
 } from "./model";
 import {
   ANKI_ACTIVITY_DAYS,
@@ -98,19 +89,11 @@ import {
 } from "./useAnkiStats";
 import {useWaniKaniStats, type WaniKaniStatsState} from "./useWaniKaniStats";
 import * as Anki from "../../native/GatenAnki";
-import {BusySpinner} from "../review/review-ui";
+import {BrandTile, BusySpinner} from "../review/review-ui";
 import {downloadAnkiDroid} from "../anki/anki-actions";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import type {WaniKaniStatsSnapshot} from "../../native/GatenWaniKani";
 import type {SettingsPageName} from "../navigation";
-
-/** The ring both summary sections lead with, at the size the design fixes. */
-const RING_SIZE = 84;
-const RING_STROKE = 9;
-
-/** The accent strengths a distribution bar is drawn from — one hue, four (or five) weights. */
-const ANKI_INTENSITY = [0.2, 0.42, 0.67, 1] as const;
-const SRS_INTENSITY = [0.2, 0.4, 0.6, 0.8, 1] as const;
 
 /**
  * How a dependent section reads its source's failure. `empty` means the source simply has nothing yet
@@ -388,21 +371,32 @@ function SourceState({
   art,
   loadingTitle,
   loadingDetail,
+  loadingMinHeight,
 }: {
   read: SourceRead<unknown>;
   art: React.ComponentType<Artwork>;
   loadingTitle: string;
   loadingDetail: string;
+  loadingMinHeight?: number;
 }) {
   if (read.state === "ready") {
     return null;
   }
   if (read.state === "loading") {
-    return <SourceUnavailable art={art} busy title={loadingTitle} detail={loadingDetail} />;
+    return (
+      <SourceUnavailable
+        art={art}
+        busy
+        title={loadingTitle}
+        detail={loadingDetail}
+        minHeight={loadingMinHeight}
+      />
+    );
   }
   return (
     <SourceUnavailable
       art={art}
+      minHeight={loadingMinHeight}
       tone={read.failure.tone}
       title={read.failure.title}
       detail={read.failure.detail}
@@ -426,18 +420,104 @@ function downstreamMessage(read: SourceRead<unknown>, empty: string): string {
   return empty;
 }
 
+/** One source's twelve weeks above the landscape, keyed by the tone its blocks wear. */
+function ActivityTotal({
+  name,
+  unit,
+  grid,
+  color,
+  swatch,
+}: {
+  name: string;
+  unit: HeatmapGrid["unit"];
+  grid: HeatmapGrid | null;
+  /** The source's own colour: for its figure, and for its blocks in the landscape. */
+  color: string;
+  swatch: string;
+}) {
+  const {colors} = useTheme();
+  return (
+    <View accessible style={styles.activityTotal}>
+      <View style={styles.activityName}>
+        <View style={[styles.activitySwatch, {backgroundColor: swatch}]} />
+        <Text style={[typeScale.labelMedium, {color: colors.onSurface}]}>{name}</Text>
+      </View>
+      <View style={styles.figure}>
+        <Text style={[typeScale.homeCount, {color}]}>{formatCount(grid?.cards ?? null)}</Text>
+        <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+          {activityCountCaption(unit, grid?.cards ?? null)}
+        </Text>
+      </View>
+      <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+        {formatCount(grid?.activeDays ?? null)} {activeDaysCaption(grid?.activeDays ?? null)}
+      </Text>
+    </View>
+  );
+}
+
+type Service = "anki" | "wanikani";
+type ActivitySource = "all" | Service;
+
+const SERVICE_OPTIONS: {value: Service; label: string}[] = [
+  {value: "anki", label: "Anki"},
+  {value: "wanikani", label: "WaniKani"},
+];
+
+/** A service's collection, opened by the row Home gives that service: mark, name, state and figure. */
+function ServiceCollection({
+  service,
+  title,
+  status,
+  read,
+  figure,
+  entrance,
+  children,
+}: {
+  service: Service;
+  title: string;
+  status: string;
+  read: SourceRead<unknown>;
+  figure: {value: number; label: string} | null;
+  entrance: SharedValue<number>;
+  children: React.ReactNode;
+}) {
+  const {colors} = useTheme();
+  return (
+    <View style={styles.serviceSection}>
+      <View style={styles.serviceHeader}>
+        <BrandTile brand={service} size={37} radius={shape.brandTile} />
+        <View style={styles.serviceTitles}>
+          <Text accessibilityRole="header" style={[typeScale.titleSmall, {color: colors.onSurface}]}>{title}</Text>
+          {read.state !== "gone" && (
+            <View style={styles.serviceStatus}>
+              <StatusDot tone={read.state === "ready" ? "connected" : "neutral"} />
+              <Text style={[typeScale.bodySmall, {flexShrink: 1, color: colors.onSurfaceVariant}]}>
+                {read.state === "ready" ? status : "Checking"}
+              </Text>
+            </View>
+          )}
+        </View>
+        {figure != null && (
+          <View accessible style={styles.figure}>
+            <AnimatedValueText
+              value={formatCount(figure.value)}
+              count={{value: figure.value, decimals: 0}}
+              entrance={entrance}
+              style={[typeScale.homeCount, {color: colors.accent}]}
+            />
+            <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>{figure.label}</Text>
+          </View>
+        )}
+      </View>
+      {children}
+    </View>
+  );
+}
+
 /** The quiet sentence under a section's numbers, in the page's own muted ink. */
 function Note({children}: {children: React.ReactNode}) {
   const {colors} = useTheme();
   return <Text style={[styles.note, {color: colors.onSurfaceVariant}]}>{children}</Text>;
-}
-
-/** A share of a whole, or null when the two halves are not both known. */
-function share(part: number | null, whole: number | null): number | null {
-  if (part == null || whole == null || whole <= 0) {
-    return null;
-  }
-  return Math.min(1, part / whole);
 }
 
 /**
@@ -450,25 +530,18 @@ export function AnalyticsScreen({
 }: {
   onOpenSettingsPage?: (page: SettingsPageName) => void;
 }) {
-  const {colors} = useTheme();
+  const {colors, dark} = useTheme();
   const insets = useSafeAreaInsets();
-  const {width} = useWindowDimensions();
+  const {width, fontScale} = useWindowDimensions();
+  const heights = solidHeights(width - 2 * contentInsetFor(width), fontScale);
   const focused = useIsFocused();
   const anki = useAnkiStats(focused);
   const wanikani = useWaniKaniStats();
-  const scroll = useRef<ScrollView | null>(null);
-  // The highlighted category of each distribution chart, by its stable key. The two are separate
-  // pieces of state, so the Anki and WaniKani bars can never highlight each other.
-  const [selectedAnki, setSelectedAnki] = useState<string | null>(null);
-  const [selectedSrs, setSelectedSrs] = useState<string | null>(null);
-  // The heatmap's open day, by the day's own offset, so a refresh that redraws the same day keeps
-  // the detail open on the fresh count and a day that disappears closes it on its own.
+  const [activitySource, setActivitySource] = useState<ActivitySource>("all");
+  const [chosenService, setChosenService] = useState<Service | null>(null);
   const [selectedDayAgo, setSelectedDayAgo] = useState<number | null>(null);
-  // How many twelve-week pages back the heatmap is turned; 0 ends today.
+  // How many twelve-week pages back the paired heatmaps are turned; 0 ends today.
   const [activityPage, setActivityPage] = useState(0);
-  // Which source the study-activity grid draws, once the reader has chosen; until then the grid
-  // follows whichever source has numbers (Anki first). The two are never summed.
-  const [activityChoice, setActivityChoice] = useState<"anki" | "wanikani" | null>(null);
 
   const openSettings = useCallback(
     (page: SettingsPageName) => {
@@ -477,27 +550,7 @@ export function AnalyticsScreen({
     [onOpenSettingsPage]
   );
 
-  // A tap selects a category, and a second tap on the same category clears it; the bar and the key
-  // both call the same toggle, so the two always agree.
-  const toggleAnki = useCallback((key: string) => {
-    setSelectedAnki((current) => (current === key ? null : key));
-  }, []);
-  const toggleSrs = useCallback((key: string) => {
-    setSelectedSrs((current) => (current === key ? null : key));
-  }, []);
-  // A tap on a day opens its detail; a second tap on the same day closes it. The popover itself is
-  // rendered by the grid from the day's current counts, so a refresh never leaves a stale figure.
-  const toggleDay = useCallback((cell: HeatmapCell) => {
-    setSelectedDayAgo((current) => (current === cell.daysAgo ? null : cell.daysAgo));
-  }, []);
-  // A tap on the page outside the charts and the grid is the other way to clear everything: both
-  // chart highlights and the open day. It is a plain press on the content, so a scroll, a button or
-  // a chart pressed inside it still handles its own touch first.
-  const dismiss = useCallback(() => {
-    setSelectedAnki(null);
-    setSelectedSrs(null);
-    setSelectedDayAgo(null);
-  }, []);
+  const dismiss = () => setSelectedDayAgo(null);
 
   const ankiState = ankiRead(anki, openSettings);
   const wkState = waniKaniRead(wanikani, wanikani.refresh, openSettings);
@@ -516,7 +569,13 @@ export function AnalyticsScreen({
   // section that mounts after the sweep is already at its final value.
   const ankiEntrance = useAnalyticsEntrance(focused && ankiData != null);
   const wkEntrance = useAnalyticsEntrance(focused && wkData != null);
-  const now = Date.now();
+  const waniKaniActivity = useWaniKaniActivity(wkData != null, focused, wkData?.fetchedAt ?? null);
+  const now = useMemo(
+    () => Date.now(),
+    // Re-sample wall clock when fresh data arrives, focus returns, or the reader turns a page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ankiData?.updatedAt, wkData?.fetchedAt, waniKaniActivity, focused, activityPage]
+  );
 
   // A read that could not be brought up to date still has numbers on screen. Those are marked once, at
   // the foot of the page — a cached figure never pretends to be fresh.
@@ -533,26 +592,41 @@ export function AnalyticsScreen({
   }
 
   // --- Study activity -------------------------------------------------------
-  const waniKaniActivity = useWaniKaniActivity(wkData != null, focused, wkData?.fetchedAt ?? null);
-  const activitySource: "anki" | "wanikani" =
-    wkData != null && (activityChoice === "wanikani" || (activityChoice == null && ankiData == null))
-      ? "wanikani"
-      : "anki";
-  const olderAnki = useAnkiOlderActivity(activitySource === "anki" ? activityPage : 0, ankiData);
-  const grid =
-    activitySource === "wanikani"
-      ? waniKaniActivity == null
-        ? null
-        : heatmap(
+  const olderAnki = useAnkiOlderActivity(ankiData != null ? activityPage : 0, ankiData);
+  const ankiPageBusy = ankiData != null && olderAnki == null;
+  const ankiGrid = useMemo(
+    () =>
+      ankiData != null
+        ? heatmap(olderAnki == null ? [] : [...ankiData.activity, ...olderAnki], now, "cards", activityPage)
+        : null,
+    [ankiData, olderAnki, now, activityPage]
+  );
+  const wkGrid = useMemo(
+    () =>
+      wkData != null && waniKaniActivity != null
+        ? heatmap(
             waniKaniDays(waniKaniActivity, now, ANKI_ACTIVITY_DAYS * (activityPage + 1)),
             now,
             "subjects",
             activityPage
           )
-      : ankiData != null
-        ? // A page still being read draws no days at all, so its figures are dashes and not part-sums.
-          heatmap(olderAnki == null ? [] : [...ankiData.activity, ...olderAnki], now, "cards", activityPage)
-        : null;
+        : null,
+    [wkData, waniKaniActivity, now, activityPage]
+  );
+  const ankiActivityLoading = ankiState.state === "loading";
+  const wkActivityLoading =
+    wkState.state === "loading" || (wkData != null && waniKaniActivity == null);
+  const showAnkiPlot = ankiGrid != null || ankiActivityLoading;
+  const showWkPlot = wkGrid != null || wkActivityLoading;
+  const bothPlots = showAnkiPlot && showWkPlot;
+  const ankiPlotted = showAnkiPlot && !(bothPlots && activitySource === "wanikani");
+  const wkPlotted = showWkPlot && !(bothPlots && activitySource === "anki");
+
+  const activityRange = useMemo(
+    () => ankiGrid?.range ?? wkGrid?.range ?? heatmap([], now, "cards", activityPage).range,
+    [ankiGrid?.range, wkGrid?.range, now, activityPage]
+  );
+  const sources = sourcePalettes(colors.accent, colors.background, dark);
 
   // --- Anki -----------------------------------------------------------------
   const collection = ankiData?.collection ?? null;
@@ -572,52 +646,12 @@ export function AnalyticsScreen({
   const totalCards = collectionTotal(
     collection ?? {new: null, learning: null, young: null, mature: null}
   );
-  const matureShare = share(collectionCounts?.mature ?? null, totalCards);
-  // One array of parts for the bar and its key: both read the same counts and the same tones, so a
-  // swatch can never name a colour the bar above it did not draw.
-  const ankiParts = useMemo<DistributionPart[]>(
-    () =>
-    collectionCounts == null
-      ? []
-      : [
-          {key: "new", label: "New", count: collectionCounts.new, color: colors.accent, opacity: ANKI_INTENSITY[0]},
-          {key: "learning", label: "Learn.", spoken: "Learning", count: collectionCounts.learning, color: colors.accent, opacity: ANKI_INTENSITY[1]},
-          {key: "young", label: "Young", count: collectionCounts.young, color: colors.accent, opacity: ANKI_INTENSITY[2]},
-          {key: "mature", label: "Mature", count: collectionCounts.mature, color: colors.accent, opacity: ANKI_INTENSITY[3]},
-        ].map((part) => ({...part, value: formatCount(part.count)})),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [collection?.new, collection?.learning, collection?.young, collection?.mature, colors.accent]
-  );
-
-  // --- WaniKani -------------------------------------------------------------
-  const stages = wkData?.stages ?? [];
-  const active = activeStages(stages);
-  const activeSubjects = active.length > 0 ? active.reduce((sum, stage) => sum + stage.count, 0) : null;
-  const levelShare = share(wkData?.level ?? null, wkData?.maxLevelGranted ?? null);
-  const srsParts = useMemo<DistributionPart[]>(() => active.map((stage, index) => ({
-    key: stage.key,
-    // WaniKani's own bucket names carry the stage numbers ("Guru 5-6"); the key needs the word alone
-    // to fit five of them on a line, and the bar's spoken summary keeps the full name.
-    label: stage.label.split(" ")[0],
-    spoken: stage.label,
-    count: stage.count,
-    value: formatCount(stage.count),
-    color: colors.accent,
-    opacity: SRS_INTENSITY[index % SRS_INTENSITY.length],
-  })), [stages, colors.accent]);
-
-  // A refresh can stop drawing a category the reader had chosen — a WaniKani stage the payload no
-  // longer names. Drop that choice so no chart highlights a key that is not on screen. The joined key
-  // list is the real dependency: the arrays are rebuilt every render, but a refresh that draws the
-  // same categories joins to the same string and does not re-run the effect.
-  const ankiKeys = ankiParts.map((part) => part.key);
-  const srsKeys = srsParts.map((part) => part.key);
-  useEffect(() => {
-    setSelectedAnki((current) => (current != null && !ankiKeys.includes(current) ? null : current));
-  }, [ankiKeys.join(",")]);
-  useEffect(() => {
-    setSelectedSrs((current) => (current != null && !srsKeys.includes(current) ? null : current));
-  }, [srsKeys.join(",")]);
+  const active = activeStages(wkData?.stages ?? []);
+  // Until the reader picks one, the deck is Anki's, unless only WaniKani has something to show.
+  const service =
+    chosenService ?? (ankiState.state === "gone" && wkState.state !== "gone" ? "wanikani" : "anki");
+  const activeSubjects = active.length ? active.reduce((sum, stage) => sum + stage.count, 0) : null;
+  const activityEntrance = useAnalyticsEntrance(focused && (ankiGrid != null || wkGrid != null));
 
   // --- Accuracy -------------------------------------------------------------
   // `?? null` on both reads because a cache written by an older build carries neither field: the
@@ -627,34 +661,26 @@ export function AnalyticsScreen({
   const meaning = accuracyOf(recall?.meaning ?? null);
   const reading = accuracyOf(recall?.reading ?? null);
   const subjects = subjectAccuracies(recall?.bySubject ?? null);
-  // The subject line's raw shares, kept beside the formatted labels so its percentages can count up
-  // from zero without parsing the display string or changing the model's public shape.
-  const subjectShares = new Map<string, number | null>();
-  for (const subject of recall?.bySubject ?? []) {
-    subjectShares.set(subject.key, subject.total > 0 ? subject.correct / subject.total : null);
-  }
-
-  // --- Next 24 hours ----------------------------------------------------------
-  // Read from the snapshot only. An hour the snapshot does not cover is unknown, never zero: see
-  // `model.ts`.
-  const forecast = wkData != null ? forecastHours(wkData.forecast, now) : null;
-  const forecastTotal = forecastTotalLabel(forecast);
 
   // --- Level progress -------------------------------------------------------
   const history = wkData?.levelHistory ?? null;
   const level = wkData?.level ?? null;
   const measured = history != null && level != null;
-  const levelRows = measured ? levelDurations(history, now, level) : [];
-  const medianDays = measured ? medianLevelDays(history, now, level) : null;
-  const levelDays = measured ? daysOnLevel(history, now, level) : null;
-  // The longest row is the axis every row is drawn against; a list of nothing but zero-length runs
-  // leaves the axis at zero and draws no bars rather than dividing by it.
-  const levelAxis = levelRows.reduce((top, row) => (row.days > top ? row.days : top), 0);
-
+  const levelRows = useMemo(
+    () => (measured ? levelDurations(history, now, level) : []),
+    [measured, history, now, level]
+  );
+  const medianDays = useMemo(
+    () => (measured ? medianLevelDays(history, now, level) : null),
+    [measured, history, now, level]
+  );
+  const levelDays = useMemo(
+    () => (measured ? daysOnLevel(history, now, level) : null),
+    [measured, history, now, level]
+  );
   return (
     <View style={[styles.root, {backgroundColor: colors.background}]}>
       <ScrollView
-        ref={scroll}
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
         style={{marginTop: insets.top}}
@@ -679,221 +705,160 @@ export function AnalyticsScreen({
         >
         <Header busy={busy} onRefresh={refresh} />
 
-        {/* Anki — collection maturity. The ring and the bar are one hue at several strengths; the
-            mature share is the only place the page draws a proportion of a whole. */}
-        <AnalyticsSection title="Anki" meta="Collection" first>
-          {ankiData == null ? (
-            // The source's own section is the one place its failure is named and its fix offered; the
-            // sections that read it say a line of their own instead of repeating this.
-            <SourceState
-              read={ankiState}
-              art={AnkiConnectionArt}
-              loadingTitle="Checking Anki"
-              loadingDetail="Checking collection access."
+        <AnalyticsSection
+          title="Collection"
+          action={
+            <SegmentedControl<Service>
+              accessibilityLabel="Collection in"
+              options={SERVICE_OPTIONS}
+              value={service}
+              onSelect={setChosenService}
             />
-          ) : (
-            <View style={styles.ringRow}>
-              <Ring
-                share={matureShare}
-                centre={matureShare == null ? "—" : `${Math.round(matureShare * 100)}%`}
-                centreCount={
-                  matureShare == null
-                    ? null
-                    : {value: matureShare * 100, decimals: 0, suffix: "%"}
-                }
-                caption="mature"
-                size={RING_SIZE}
-                stroke={RING_STROKE}
-                entrance={ankiEntrance}
-              />
-              <View style={styles.ringBody}>
-                <Metric
-                  value={formatCount(totalCards)}
-                  count={{value: totalCards, decimals: 0}}
-                  caption="cards"
-                  muted={totalCards == null}
-                  hero={false}
+          }
+          first
+        >
+          {service === "anki" ? (
+            <ServiceCollection
+              service="anki"
+              title="Anki"
+              read={ankiState}
+              status={totalCards == null ? "Collection" : `${formatCount(totalCards)} cards`}
+              figure={collectionCounts && {value: collectionCounts.mature, label: "mature"}}
+              entrance={ankiEntrance}
+            >
+              {ankiData == null ? (
+                <SourceState read={ankiState} art={AnkiConnectionArt} loadingTitle="Checking Anki"
+                  loadingDetail="Checking collection access." loadingMinHeight={heights.ankiDeck} />
+              ) : collectionCounts == null ? (
+                <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
+              ) : (
+                <DeckChart
+                  name="anki"
+                  layers={[
+                    {key: "new", label: "New", count: collectionCounts.new, strength: 0.24},
+                    {key: "learning", label: "Learning", count: collectionCounts.learning, strength: 0.5},
+                    {key: "young", label: "Young", count: collectionCounts.young, strength: 0.74},
+                    {key: "mature", label: "Mature", count: collectionCounts.mature, strength: 1},
+                  ].map((layer) => ({...layer, text: formatCount(layer.count)}))}
                   entrance={ankiEntrance}
                 />
-                {collectionCounts != null ? (
-                  <>
-                    <StackedBar
-                      segments={ankiParts}
-                      selectedKey={selectedAnki}
-                      onSelect={toggleAnki}
-                      entrance={ankiEntrance}
-                    />
-                    <CountLegend
-                      items={ankiParts}
-                      selectedKey={selectedAnki}
-                      onSelect={toggleAnki}
-                      entrance={ankiEntrance}
-                    />
-                  </>
-                ) : (
-                  <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
-                )}
-              </View>
-            </View>
-          )}
-        </AnalyticsSection>
-
-        {/* WaniKani — where the curriculum is. The population is the assignments this account has,
-            which is not the whole locked curriculum: locked items carry no assignment and so never
-            appear in a stage. */}
-        <AnalyticsSection title="WaniKani" meta="Progress">
-          {wkData == null ? (
-            <SourceState
-              read={wkState}
-              art={WaniKaniConnectionArt}
-              loadingTitle="Connecting"
-              loadingDetail="Checking your WaniKani account."
-            />
+              )}
+            </ServiceCollection>
           ) : (
-            <View style={styles.ringRow}>
-              <Ring
-                share={levelShare}
-                centre={formatCount(wkData.level)}
-                centreCount={{value: wkData.level, decimals: 0}}
-                caption={wkData.maxLevelGranted > 0 ? `of ${wkData.maxLevelGranted}` : "level"}
-                size={RING_SIZE}
-                stroke={RING_STROKE}
-                entrance={wkEntrance}
-              />
-              <View style={styles.ringBody}>
-                <Metric
-                  value={formatCount(activeSubjects)}
-                  count={{value: activeSubjects, decimals: 0}}
-                  caption="active subjects"
-                  muted={activeSubjects == null}
-                  hero={false}
+            <ServiceCollection
+              service="wanikani"
+              title="WaniKani"
+              read={wkState}
+              status={activeSubjects == null ? "Progress" : `${formatCount(activeSubjects)} active subjects`}
+              figure={
+                wkData && {
+                  value: wkData.level,
+                  label: wkData.maxLevelGranted > 0 ? `of ${wkData.maxLevelGranted} levels` : "level",
+                }
+              }
+              entrance={wkEntrance}
+            >
+              {wkData == null ? (
+                <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
+                  loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.waniKaniDeck} />
+              ) : activeSubjects == null ? (
+                <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
+              ) : (
+                <DeckChart
+                  name="wanikani"
+                  layers={active.map((stage, index) => ({
+                    ...stage,
+                    text: formatCount(stage.count),
+                    strength: 0.24 + (0.76 * index) / Math.max(1, active.length - 1),
+                  }))}
                   entrance={wkEntrance}
                 />
-                {active.length > 0 ? (
-                  <>
-                    <StackedBar
-                      segments={srsParts}
-                      selectedKey={selectedSrs}
-                      onSelect={toggleSrs}
-                      entrance={wkEntrance}
-                    />
-                    <CountLegend
-                      items={srsParts}
-                      selectedKey={selectedSrs}
-                      onSelect={toggleSrs}
-                      entrance={wkEntrance}
-                    />
-                  </>
-                ) : (
-                  <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
-                )}
-              </View>
-            </View>
-          )}
-        </AnalyticsSection>
-
-        {/* Next 24 hours — the hourly forecast WaniKani's summary answers, the current hour first and
-            everything already available folded into it. The total sits in the header; an hour the
-            last read does not cover is an outlined box, never a zero. */}
-        <AnalyticsSection
-          title="Next 24 hours"
-          meta={forecastTotal != null ? `${forecastTotal} · WaniKani` : "WaniKani"}
-        >
-          {wkData == null ? (
-            <AnalyticsEmpty
-              art={StudyActivityArt}
-              message={downstreamMessage(wkState, "Your review forecast will appear here.")}
-            />
-          ) : forecast == null || forecast.unknown ? (
-            <InlineUnavailable>Forecast unavailable.</InlineUnavailable>
-          ) : (
-            <>
-              <ForecastChart forecast={forecast} entrance={wkEntrance} />
-              {(forecast.partial || wanikani.stale) && (
-                <Note>
-                  {[
-                    forecast.partial ? "Outlined hours not read yet." : null,
-                    wanikani.stale ? "From an earlier read." : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                </Note>
               )}
-            </>
+            </ServiceCollection>
           )}
         </AnalyticsSection>
 
-        {/* Study activity — the one section AnkiDroid can answer over twelve weeks, because exact-day
-            distinct-card searches are what the released provider supports. It is never presented as
-            review events, and a day it would not answer stays unknown. It sits after the two source
-            summaries because it is the one section that reads a long history rather than today's
-            state, and because the two summaries are what a reader opens the page for. While AnkiDroid
-            has no numbers the section draws the design's motif and one line, and no second action. */}
         <AnalyticsSection
           title="Study activity"
-          meta={activitySource === "wanikani" ? "12 weeks · WaniKani" : "12 weeks · Anki"}
+          meta={bothPlots ? null : "12 weeks"}
+          action={
+            bothPlots && (
+              <SegmentedControl<ActivitySource>
+                accessibilityLabel="Study activity from"
+                options={[{value: "all", label: "All"}, ...SERVICE_OPTIONS]}
+                value={activitySource}
+                onSelect={setActivitySource}
+              />
+            )
+          }
         >
-          {wkData != null && (
-            <SourceTabs
-              options={[
-                {key: "anki", label: "Anki"},
-                {key: "wanikani", label: "WaniKani"},
-              ]}
-              value={activitySource}
-              onChange={(key) => {
-                setActivityChoice(key);
-                setSelectedDayAgo(null);
-              }}
-            />
-          )}
-          {grid == null ? (
+          {!showAnkiPlot && !showWkPlot ? (
             <AnalyticsEmpty
               art={StudyActivityArt}
               message={
-                activitySource === "wanikani"
-                  ? "Study history will appear here."
-                  : downstreamMessage(ankiState, "Study history will appear here.")
+                ankiState.state === "gone" && ankiState.failure.downstream !== "empty"
+                  ? downstreamMessage(ankiState, "Study history will appear here.")
+                  : downstreamMessage(wkState, "Study history will appear here.")
               }
             />
           ) : (
             <>
-              <MetricPair
-                left={{
-                  value: formatCount(grid.activeDays),
-                  count: {value: grid.activeDays, decimals: 0},
-                  caption: activeDaysCaption(grid.activeDays),
-                  muted: grid.activeDays == null,
-                  hero: false,
-                }}
-                right={{
-                  value: formatCount(grid.cards),
-                  count: {value: grid.cards, decimals: 0},
-                  caption: activityCountCaption(grid.unit, grid.cards),
-                  muted: grid.cards == null,
-                  hero: false,
-                }}
-                entrance={activitySource === "wanikani" ? wkEntrance : ankiEntrance}
-              />
               <HeatmapPager
-                range={grid.range}
+                range={activityRange}
                 page={activityPage}
                 pages={HEATMAP_PAGES}
-                busy={activitySource === "anki" && olderAnki == null}
+                busy={ankiPageBusy}
                 onPage={(page) => {
                   setActivityPage(page);
                   setSelectedDayAgo(null);
                 }}
               >
-                <Heatmap
-                  columns={grid.columns}
-                  range={grid.range}
-                  selectedDayAgo={selectedDayAgo}
-                  onSelectDay={toggleDay}
-                />
+                <View style={styles.activityPlots}>
+                  {ankiPlotted && (
+                    <ActivityTotal name="Anki" unit="cards" grid={ankiGrid} color={sources.anki.text} swatch={sources.anki.tone(SOURCE_TONE).front} />
+                  )}
+                  {ankiPlotted && wkPlotted && (
+                    <View style={[styles.activityDivider, {backgroundColor: colors.outlineVariant}]} />
+                  )}
+                  {wkPlotted && (
+                    <ActivityTotal
+                      name="WaniKani"
+                      unit="subjects"
+                      grid={wkGrid}
+                      color={sources.wanikani.text}
+                      swatch={sources.wanikani.tone(SOURCE_TONE).front}
+                    />
+                  )}
+                </View>
+                {(ankiPlotted && ankiGrid) || (wkPlotted && wkGrid) ? (
+                  <IsometricHeatmap
+                    anki={ankiPlotted ? ankiGrid : null}
+                    wk={wkPlotted ? wkGrid : null}
+                    selectedDayAgo={selectedDayAgo}
+                    onSelectDay={setSelectedDayAgo}
+                    entrance={activityEntrance}
+                    page={activityPage}
+                  />
+                ) : (
+                  <View style={styles.activitySlotLoading}>
+                    <BusySpinner size={18} />
+                    <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>{DOWNSTREAM_LOADING}</Text>
+                  </View>
+                )}
               </HeatmapPager>
-              {grid.partial && (
+
+              {((ankiPlotted && ankiGrid?.partial) || (wkPlotted && wkGrid?.partial)) && (
                 <Note>
-                  {activitySource === "wanikani" ? "Older days may be incomplete." : "Some days unknown."}
+                  {[
+                    ankiPlotted && ankiGrid?.partial
+                      ? wkPlotted
+                        ? "Some Anki days unknown."
+                        : "Some days unknown."
+                      : null,
+                    wkPlotted && wkGrid?.partial ? "Older days may be incomplete." : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                 </Note>
               )}
             </>
@@ -908,94 +873,38 @@ export function AnalyticsScreen({
             <AnalyticsEmpty
               art={AccuracyArt}
               message={downstreamMessage(wkState, "Answer accuracy will appear here.")}
+              minHeight={wkState.state === "loading" ? heights.accuracy : undefined}
             />
           ) : overall == null ? (
             <InlineUnavailable>Accuracy unavailable.</InlineUnavailable>
           ) : (
-            <>
-              <Metric
-                value={overall.label}
-                count={
-                  overall.share == null
-                    ? null
-                    : {value: overall.share * 100, decimals: 0, suffix: "%"}
-                }
-                caption="overall accuracy"
-                muted={overall.share == null}
-                hero={false}
-                entrance={wkEntrance}
-              />
-              <Note>
-                {formatCount(overall.total)} answers · {formatCount(overall.wrong)} wrong
-              </Note>
-              <View style={styles.accuracyBars}>
-                <BarRow
-                  label="Meaning"
-                  count={meaning.label}
-                  countValue={
-                    meaning.share == null
-                      ? null
-                      : {value: meaning.share * 100, decimals: 0, suffix: "%"}
-                  }
-                  share={meaning.share ?? 0}
-                  color={colors.accent}
+            <View style={styles.accuracy}>
+              <View accessible style={styles.figure}>
+                <AnimatedValueText
+                  value={overall.label}
+                  count={overall.share == null ? null : {value: overall.share * 100, decimals: 0, suffix: "%"}}
                   entrance={wkEntrance}
+                  style={[typeScale.homeCount, {color: colors.accent}]}
                 />
-                <BarRow
-                  label="Reading"
-                  count={reading.label}
-                  countValue={
-                    reading.share == null
-                      ? null
-                      : {value: reading.share * 100, decimals: 0, suffix: "%"}
-                  }
-                  share={reading.share ?? 0}
-                  color={colors.accent}
-                  entrance={wkEntrance}
-                />
+                <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>of your answers are right</Text>
               </View>
-              {subjects.length > 0 && (
-                <View style={styles.subjectBlock}>
-                  <Text style={[styles.subjectHeading, {color: colors.onSurfaceVariant}]}>
-                    By subject
-                  </Text>
-                  <View style={styles.subjectRow}>
-                    {subjects.map((subject) => {
-                      const share = subjectShares.get(subject.key) ?? null;
-                      return (
-                        <View
-                          key={subject.key}
-                          accessible
-                          accessibilityLabel={`${subject.name} ${subject.value}`}
-                          style={styles.subjectItem}
-                        >
-                          <AnimatedValueText
-                            value={subject.value}
-                            count={
-                              share == null
-                                ? null
-                                : {value: share * 100, decimals: 0, suffix: "%"}
-                            }
-                            entrance={wkEntrance}
-                            style={[typeScale.titleMedium, {color: colors.onSurface}]}
-                          />
-                          <Text
-                            numberOfLines={2}
-                            style={[
-                              typeScale.labelSmall,
-                              styles.subjectName,
-                              {color: colors.onSurfaceVariant},
-                            ]}
-                          >
-                            {subject.name}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-            </>
+              <AnswerBar right={overall.correct} wrong={overall.wrong} entrance={wkEntrance} />
+              <FigureColumns
+                columns={[
+                  {
+                    title: "By question",
+                    figures: [
+                      {key: "meaning", label: "Meaning", text: meaning.label},
+                      {key: "reading", label: "Reading", text: reading.label},
+                    ],
+                  },
+                  {
+                    title: "By subject",
+                    figures: subjects.map((subject) => ({key: subject.key, label: subject.name, text: subject.label})),
+                  },
+                ].filter((column) => column.figures.length > 0)}
+              />
+            </View>
           )}
         </AnalyticsSection>
 
@@ -1008,6 +917,7 @@ export function AnalyticsScreen({
             <AnalyticsEmpty
               art={LevelProgressArt}
               message={downstreamMessage(wkState, "Your level history will appear here.")}
+              minHeight={wkState.state === "loading" ? heights.ridge : undefined}
             />
           ) : history == null ? (
             <InlineUnavailable>Level history unavailable.</InlineUnavailable>
@@ -1015,47 +925,36 @@ export function AnalyticsScreen({
             <InlineUnavailable>WaniKani has no level history for this account.</InlineUnavailable>
           ) : (
             <>
-              <MetricPair
-                left={{
-                  value: formatCount(level),
-                  count: {value: level, decimals: 0},
-                  caption: "level",
-                  note: daysOnLevelLabel(levelDays),
-                  hero: false,
-                }}
-                right={{
-                  value: medianDays == null ? "—" : medianDays.toFixed(1),
-                  count: {value: medianDays, decimals: 1},
-                  caption: "days",
-                  note: "Median / level",
-                  muted: medianDays == null,
-                  hero: false,
-                }}
-                entrance={wkEntrance}
-              />
+              <View style={styles.metrics}>
+                <MetricPair
+                  left={{
+                    value: levelDays == null ? "—" : levelDays < 1 ? "<1" : String(Math.floor(levelDays)),
+                    count: levelDays == null || levelDays < 1 ? null : {value: Math.floor(levelDays), decimals: 0},
+                    caption: `${levelDays != null && levelDays < 2 ? "day" : "days"} on level ${level}`,
+                    muted: levelDays == null,
+                    hero: false,
+                  }}
+                  right={{
+                    value: medianDays == null ? "—" : medianDays.toFixed(1),
+                    count: {value: medianDays, decimals: 1},
+                    caption: "days, median level",
+                    muted: medianDays == null,
+                    hero: false,
+                  }}
+                  entrance={wkEntrance}
+                />
+              </View>
               {levelRows.length > 0 ? (
-                <View style={styles.levelRows}>
-                  {levelRows.map((row) => (
-                    <BarRow
-                      key={row.level}
-                      label={`L${row.level}`}
-                      count={`${row.days.toFixed(1)}d`}
-                      countValue={{value: row.days, decimals: 1, suffix: "d"}}
-                      share={levelAxis > 0 ? row.days / levelAxis : 0}
-                      color={colors.accent}
-                      muted={row.current}
-                      entrance={wkEntrance}
-                      // A level row's own column bases: the label is a two-character name, and the
-                      // count has to hold a duration that can run past a hundred days.
-                      labelWidth={34}
-                      countWidth={52}
-                      // Every row reserves the note column, so the current level's "so far" cannot
-                      // shorten its track against the finished levels above it.
-                      note={row.current ? "so far" : ""}
-                      spoken={`Level ${row.level}: ${row.days.toFixed(1)} days${row.current ? ", so far" : ""}`}
-                    />
-                  ))}
-                </View>
+                <RidgeChart
+                  points={levelRows.map((row) => ({
+                    key: String(row.level),
+                    label: row.current ? "So far" : `Level ${row.level}`,
+                    value: row.days,
+                    text: `${row.days.toFixed(1)}d`,
+                    spoken: `Level ${row.level}: ${row.days.toFixed(1)} days${row.current ? ", so far" : ""}`,
+                  }))}
+                  entrance={wkEntrance}
+                />
               ) : (
                 <Note>No finished levels yet.</Note>
               )}
@@ -1104,17 +1003,24 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   stale: {marginTop: spacing.xl},
-  ringRow: {flexDirection: "row", alignItems: "flex-start", gap: spacing.l},
-  ringBody: {flex: 1, minWidth: 0, gap: spacing.m},
-  accuracyBars: {gap: spacing.s},
-  subjectBlock: {gap: 6},
-  subjectHeading: {...typeScale.bodySmall},
-  // Three kinds across the width the bars above span, each a figure over its name — the same two-step
-  // the legends use, so a percentage is never read as prose.
-  subjectRow: {flexDirection: "row", gap: spacing.m},
-  subjectItem: {flex: 1, minWidth: 0},
-  subjectName: {marginTop: 2},
-  // The level rows are one list of comparisons, so their tracks share a left and a right edge; the
-  // gap is tighter than a section's because the rows are read against each other.
-  levelRows: {gap: spacing.s},
+  metrics: {marginBottom: spacing.s},
+  activityPlots: {flexDirection: "row", gap: spacing.l, marginTop: spacing.s, marginBottom: spacing.xl},
+  activityTotal: {flex: 1, minWidth: 0, gap: spacing.xs},
+  activityDivider: {width: 1},
+  activityName: {flexDirection: "row", alignItems: "center", gap: spacing.s},
+  activitySwatch: {width: 10, height: 10, borderRadius: 3},
+  figure: {flexDirection: "row", alignItems: "center", gap: 7},
+  accuracy: {gap: spacing.l},
+  serviceSection: {gap: spacing.l},
+  serviceHeader: {flexDirection: "row", alignItems: "center", gap: spacing.m},
+  serviceTitles: {flex: 1, minWidth: 0},
+  serviceStatus: {marginTop: spacing.xs, flexDirection: "row", alignItems: "center", gap: spacing.xs},
+  activitySlotLoading: {
+    width: "100%",
+    aspectRatio: ISOMETRIC_HEATMAP_ASPECT,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.s,
+  },
 });
