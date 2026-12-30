@@ -139,7 +139,7 @@ private val TapTolerance = 24.dp
 private const val EXIT_WINDOW_MS = 320L
 
 /** How long a closing sheet slides before the dim behind it starts to fade. */
-private const val SHEET_HEAD_START_MS = 140L
+private const val SHEET_HEAD_START_MS = 200L
 
 /**
  * How long a settled rail message stays up before the next one replaces it, or the rail goes. The
