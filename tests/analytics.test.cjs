@@ -342,9 +342,9 @@ test('subjectAccuracies keeps every kind and dashes the ones never asked', () =>
       {key: 'vocabulary', label: 'Vocabulary', correct: 124, total: 140},
     ]),
     [
-      {key: 'radical', name: 'Radicals', value: '96%'},
-      {key: 'kanji', name: 'Kanji', value: '—'},
-      {key: 'vocabulary', name: 'Vocabulary', value: '89%'},
+      {key: 'radical', name: 'Radicals', share: 0.96, label: '96%'},
+      {key: 'kanji', name: 'Kanji', share: null, label: '—'},
+      {key: 'vocabulary', name: 'Vocabulary', share: 124 / 140, label: '89%'},
     ],
   );
   // A read that did not answer the breakdown leaves the group out rather than drawing it empty.
@@ -416,13 +416,6 @@ test('levelDurations refuses ranges it cannot trust and windows to the newest fi
   // The median is over the finished levels that could be measured: the never-started, the inverted
   // and the future-dated rows are left out, and so is the level the account is standing on.
   assert.equal(model.medianLevelDays(history, NOW, 13), 6);
-});
-
-test('daysOnLevelLabel states whole days, and a level started today honestly', () => {
-  assert.equal(model.daysOnLevelLabel(5.9), '5 days on this level');
-  assert.equal(model.daysOnLevelLabel(1), '1 day on this level');
-  assert.equal(model.daysOnLevelLabel(0.4), 'Less than a day on this level');
-  assert.equal(model.daysOnLevelLabel(null), null);
 });
 
 test('ankiStatsQueries pins the four collection-wide card-state searches', () => {
@@ -547,7 +540,26 @@ test('forecastHours with nothing due is a known zero, not an empty chart', () =>
   assert.equal(model.forecastTotalLabel(one), '1 review');
 });
 
-test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural captions honestly', () => {
+test('paired activity maps align older dates and keep unknown days distinct from zero', () => {
+  const date = new Date(NOW);
+  date.setDate(date.getDate() - 84);
+  const key = model.localDateKey(date);
+  const days = model.waniKaniDays({knownFrom: key, perDay: [{date: key, count: 7}]}, NOW, 168);
+  const wk = model.heatmap(days, NOW, 'subjects', 1);
+  const anki = model.heatmap([{daysAgo: 84, cards: 21}, {daysAgo: 85, cards: 0}], NOW, 'cards', 1);
+  assert.equal(anki.range, wk.range);
+  for (const [index, cell] of anki.columns.flat().entries()) {
+    if (!cell) continue;
+    const other = wk.columns.flat()[index];
+    assert.equal(other.daysAgo, cell.daysAgo);
+    assert.equal(other.cards, cell.daysAgo === 84 ? 7 : null);
+  }
+  assert.equal(anki.cards, 21);
+  assert.equal(wk.cards, 7);
+  assert.equal(wk.partial, true);
+});
+
+test('Study activity formats singular/plural captions honestly', () => {
   assert.equal(model.activeDaysCaption(0), 'active days');
   assert.equal(model.activeDaysCaption(1), 'active day');
   assert.equal(model.activeDaysCaption(2), 'active days');
@@ -565,15 +577,14 @@ test('Study activity uses wkEntrance on WaniKani tab and formats singular/plural
   assert.match(single.columns.flat().find(Boolean).spoken, /, 1 subject$/);
 
   const screen = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/AnalyticsScreen.tsx'), 'utf8');
-  assert.match(screen, /entrance=\{activitySource === "wanikani" \? wkEntrance : ankiEntrance\}/);
-  assert.match(screen, /caption: activeDaysCaption\(grid\.activeDays\)/);
-  assert.match(screen, /caption: activityCountCaption\(grid\.unit, grid\.cards\)/);
+  assert.match(screen, /selectedDayAgo=\{selectedDayAgo\}/);
+  assert.match(screen, /activityCountCaption\(unit, grid\?\.cards \?\? null\)/);
 
   const ink = fs.readFileSync(path.join(root, 'src/rn/ui/analytics/ink.tsx'), 'utf8');
   assert.match(ink, /initialAnimatedDisplay\(value, count, entrance\.value, reducedMotion\)/);
   // Regression guard: reducedMotion or completed entrance updates display before checking focused.
   const effectSlice = ink.slice(ink.indexOf('export function AnimatedValueText'), ink.indexOf('export function AnalyticsSection'));
-  assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1)') < effectSlice.indexOf('if (!focused)'));
+  assert.ok(effectSlice.indexOf('if (reducedMotion || entrance.value >= 1 || raw === 0)') >= 0 && effectSlice.indexOf('if (reducedMotion') < effectSlice.indexOf('if (!focused)'));
 });
 
 test('the forecast and study-activity captions stay short', () => {
@@ -581,6 +592,6 @@ test('the forecast and study-activity captions stay short', () => {
   assert.match(screen, /"Outlined hours not read yet\."/);
   assert.match(screen, /"From an earlier read\."/);
   assert.match(screen, /"Older days may be incomplete\."/);
-  assert.match(screen, /"12 weeks · WaniKani"/);
+  assert.match(screen, /"12 weeks"/);
   assert.doesNotMatch(screen, /Busiest|Nothing is due in the next/);
 });

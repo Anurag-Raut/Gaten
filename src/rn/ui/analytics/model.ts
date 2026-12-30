@@ -471,13 +471,11 @@ export interface AccuracySubject {
   total: number;
 }
 
-/** One subject kind's accuracy, as the compact "By subject" line states it. */
-export interface SubjectAccuracy {
+/** One subject kind's accuracy, as its column states it. */
+export interface SubjectAccuracy extends Accuracy {
   key: string;
   /** The subject kind's own name ("Kanji"). */
   name: string;
-  /** Its accuracy as a percentage, or a dash when it has never been asked. */
-  value: string;
 }
 
 /**
@@ -493,7 +491,7 @@ export function subjectAccuracies(subjects: AccuracySubject[] | null): SubjectAc
   return subjects.map((subject) => ({
     key: subject.key,
     name: subject.label,
-    value: accuracyOf({correct: subject.correct, total: subject.total}).label,
+    ...accuracyOf({correct: subject.correct, total: subject.total}),
   }));
 }
 
@@ -635,22 +633,6 @@ export function medianLevelDays(
   days.sort((a, b) => a - b);
   const middle = Math.floor(days.length / 2);
   return days.length % 2 === 1 ? days[middle] : (days[middle - 1] + days[middle]) / 2;
-}
-
-/**
- * Days on a level as the headline says them: whole days, so "5 days on this level" reads as time
- * elapsed rather than as a measurement — the chart and the median are where the tenths belong. Null
- * when the start is unknown, because a sentence with a hole in it is worse than no sentence at all.
- */
-export function daysOnLevelLabel(days: number | null): string | null {
-  if (days == null) {
-    return null;
-  }
-  const whole = Math.floor(days);
-  if (whole <= 0) {
-    return "Less than a day on this level";
-  }
-  return `${whole} ${whole === 1 ? "day" : "days"} on this level`;
 }
 
 // --- Next 24 hours --------------------------------------------------------------------------------

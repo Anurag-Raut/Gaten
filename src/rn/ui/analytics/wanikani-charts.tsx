@@ -5,26 +5,35 @@
  */
 
 /**
- * The piece of the Analytics page that reads the account's own queue: the hourly forecast. It follows
- * the page's rules — one accent hue at a few strengths, no cards, 1 dp rules, an unknown figure drawn
- * as unknown and never as zero — and is presentational: the numbers and the words come from
- * `model.ts`.
+ * The piece of the Analytics page that reads the account's own queue: the hourly forecast. It draws
+ * 25 shallow-3D bars in one SVG using the reader's theme accent — current hour highlighted, real
+ * zeros as flat floor tiles, and unread hours as hollow outlines — driven by one GPU-only entrance.
  */
-import React from "react";
+import React, {useMemo} from "react";
 import {StyleSheet, Text, View} from "react-native";
-import Animated, {useAnimatedStyle, type SharedValue} from "react-native-reanimated";
+import Svg, {G, Line, Path} from "react-native-svg";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 import {useTheme} from "../theme";
 import {typeScale} from "../tokens";
-import {forecastShare, type Forecast, type ForecastHour} from "./model";
+import {isoBlockPaths, isoFloorPath, isometricPalette} from "./isometric";
+import {forecastShare, type Forecast} from "./model";
 
 /** The accent strengths a column is drawn at, from the quietest hour to the busiest. */
 const FORECAST_INTENSITY = [0.2, 0.42, 0.67, 1] as const;
 
-/** The plot's height in dp, and the shortest a real zero is drawn so it is still a visible hour. */
-const PLOT_HEIGHT = 96;
-const ZERO_STUB = 2;
-/** The outlined box an hour the snapshot does not cover is drawn as. */
-const UNKNOWN_HEIGHT = 10;
+const VB_W = 360;
+const VB_H = 114;
+const DX = 4.2;
+const DY = 4.8;
+const BASE_Y = 109;
+const MAX_H = 92;
+const MIN_H = 5;
+const UNKNOWN_H = 8;
+const GAP = 2.6;
 
 /** Which of the four strengths a column is: its share of the busiest hour, in quarters. */
 export function forecastStrength(share: number): number {
@@ -34,55 +43,9 @@ export function forecastStrength(share: number): number {
   return FORECAST_INTENSITY[0];
 }
 
-function Column({
-  hour,
-  peak,
-  entrance,
-}: {
-  hour: ForecastHour;
-  peak: number;
-  entrance: SharedValue<number>;
-}) {
-  const {colors} = useTheme();
-  const share = forecastShare(hour, peak);
-  const target =
-    share == null ? 0 : share === 0 || hour.count === 0 ? ZERO_STUB : Math.max(ZERO_STUB, share * PLOT_HEIGHT);
-  const style = useAnimatedStyle(() => ({height: Math.max(ZERO_STUB, target * entrance.value)}));
-  if (share == null) {
-    // Not in the snapshot: an outlined, unfilled box. It is the same "unknown" the heatmap draws.
-    return (
-      <View style={styles.column}>
-        <View
-          style={[styles.unknown, {borderColor: colors.outlineVariant}]}
-          testID="forecast-unknown-hour"
-        />
-      </View>
-    );
-  }
-  if (hour.count === 0) {
-    // A real zero: WaniKani answered the hour and nothing is due. A hairline stub, never absent.
-    return (
-      <View style={styles.column}>
-        <View
-          style={[styles.stub, {backgroundColor: colors.outlineVariant}]}
-          testID="forecast-zero-hour"
-        />
-      </View>
-    );
-  }
-  return (
-    <View style={styles.column}>
-      <Animated.View
-        testID="forecast-hour"
-        style={[styles.bar, {backgroundColor: colors.accent, opacity: forecastStrength(share)}, style]}
-      />
-    </View>
-  );
-}
-
 /**
- * The next 24 hours as 25 columns, the current hour first. Heights are against the busiest known
- * hour, strengths are quarters of it, and an hour the snapshot does not cover is an outlined box.
+ * The next 24 hours as 25 shallow-3D columns, the current hour first. Heights are against the
+ * busiest known hour, and an hour the snapshot does not cover is an outlined box.
  */
 export function ForecastChart({
   forecast,
@@ -91,21 +54,95 @@ export function ForecastChart({
   forecast: Forecast;
   entrance: SharedValue<number>;
 }): React.JSX.Element {
-  const {colors} = useTheme();
+  const {colors, dark} = useTheme();
+  const plotHeight = useSharedValue(0);
   const peak = forecast.peak?.count ?? 0;
   const ticks = forecast.hours.filter((_, index) => index % 6 === 0);
   const known = forecast.hours.filter((hour) => hour.count != null).length;
+
+  const palette = useMemo(
+    () => isometricPalette(colors.accent, colors.background, dark),
+    [colors.accent, colors.background, dark]
+  );
+
+  const count = Math.max(1, forecast.hours.length);
+  const cw = (VB_W - DX - 2) / count;
+  const barW = Math.max(4, cw - GAP);
+
+  const entranceStyle = useAnimatedStyle(() => {
+    const e = entrance.value;
+    const scaleY = 0.04 + 0.96 * e;
+    const lift = plotHeight.value * (1 - scaleY) * 0.5;
+    return {
+      opacity: Math.min(1, e * 1.4),
+      transform: [{translateY: lift}, {scaleY}],
+    };
+  });
+
   const spoken =
     `Reviews due now and over the next 24 hours: ${forecast.total}${forecast.partial ? " or more" : ""}.` +
-    (forecast.hours[0].count != null ? ` ${forecast.hours[0].count} available now.` : "") +
+    (forecast.hours[0]?.count != null ? ` ${forecast.hours[0].count} available now.` : "") +
     (forecast.peak != null ? ` Busiest hour ${forecast.peak.clock}, ${forecast.peak.count} reviews.` : "") +
     (forecast.partial ? ` ${forecast.hours.length - known} hours are not in the last read.` : "");
+
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={spoken}>
-      <View style={[styles.plot, {borderBottomColor: colors.outlineVariant}]}>
-        {forecast.hours.map((hour) => (
-          <Column key={hour.at} hour={hour} peak={peak} entrance={entrance} />
-        ))}
+      <View
+        style={styles.plotWrap}
+        onLayout={(event) => {
+          plotHeight.value = event.nativeEvent.layout.height;
+        }}
+      >
+        <Animated.View style={[styles.plotSvg, entranceStyle]}>
+          <Svg width="100%" height="100%" viewBox={`0 0 ${VB_W} ${VB_H}`}>
+            <Line
+              x1={0}
+              y1={BASE_Y + 2}
+              x2={VB_W}
+              y2={BASE_Y + 2}
+              stroke={colors.outlineVariant}
+              strokeWidth={1}
+            />
+            <G>
+              {forecast.hours.map((hour, index) => {
+                const L = 1 + index * cw;
+                const share = forecastShare(hour, peak);
+                if (share == null) {
+                  const box = isoBlockPaths(L, BASE_Y, barW, UNKNOWN_H, DX, DY);
+                  return (
+                    <Path
+                      key={hour.at}
+                      d={box.outline}
+                      fill="none"
+                      stroke={colors.outlineVariant}
+                      strokeWidth={1}
+                      strokeLinejoin="round"
+                    />
+                  );
+                }
+                if (hour.count === 0) {
+                  return (
+                    <Path
+                      key={hour.at}
+                      d={isoFloorPath(L, BASE_Y, barW, DX, DY)}
+                      fill={palette.floor}
+                    />
+                  );
+                }
+                const h = Math.max(MIN_H, MIN_H + (MAX_H - MIN_H) * share);
+                const paths = isoBlockPaths(L, BASE_Y, barW, h, DX, DY);
+                const shade = palette.tone(hour.current ? 1 : 0.2 + 0.38 * forecastStrength(share));
+                return (
+                  <G key={hour.at}>
+                    <Path d={paths.side} fill={shade.side} />
+                    <Path d={paths.top} fill={shade.top} />
+                    <Path d={paths.front} fill={shade.front} />
+                  </G>
+                );
+              })}
+            </G>
+          </Svg>
+        </Animated.View>
       </View>
       <View style={styles.ticks}>
         {ticks.map((hour) => (
@@ -123,16 +160,17 @@ export function ForecastChart({
 }
 
 const styles = StyleSheet.create({
-  plot: {
-    height: PLOT_HEIGHT,
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 2,
-    borderBottomWidth: 1,
+  plotWrap: {
+    width: "100%",
+    aspectRatio: VB_W / VB_H,
   },
-  column: {flex: 1, minWidth: 0, justifyContent: "flex-end", alignItems: "stretch"},
-  bar: {width: "100%", borderTopLeftRadius: 2, borderTopRightRadius: 2},
-  stub: {width: "100%", height: ZERO_STUB},
-  unknown: {width: "100%", height: UNKNOWN_HEIGHT, borderWidth: 1, borderRadius: 2},
-  ticks: {flexDirection: "row", justifyContent: "space-between", marginTop: 6},
+  plotSvg: {
+    width: "100%",
+    height: "100%",
+  },
+  ticks: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 6,
+  },
 });
