@@ -728,7 +728,7 @@ export function AnalyticsScreen({
             >
               {ankiData == null ? (
                 <SourceState read={ankiState} art={AnkiConnectionArt} loadingTitle="Checking Anki"
-                  loadingDetail="Checking collection access." loadingMinHeight={heights.deck} />
+                  loadingDetail="Checking collection access." loadingMinHeight={heights.ankiDeck} />
               ) : collectionCounts == null ? (
                 <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
               ) : (
@@ -760,7 +760,7 @@ export function AnalyticsScreen({
             >
               {wkData == null ? (
                 <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
-                  loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.deck} />
+                  loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.waniKaniDeck} />
               ) : activeSubjects == null ? (
                 <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
               ) : (

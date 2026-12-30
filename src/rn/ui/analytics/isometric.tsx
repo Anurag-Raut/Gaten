@@ -140,7 +140,7 @@ const ROW_H = MAX_H + DY;
 const PAGE_GLIDE_MS = 210;
 /** How low the other days sink while one is open, so a day behind a tall block can be reached. */
 const SUNK = 0.42;
-const CALLOUT_WIDTH = 190;
+const CALLOUT_WIDTH = 230;
 const CALLOUT_LINE_TOP = 40;
 
 /** How strongly a block takes its source's colour: at rest, on the named day, and behind an open day. */
@@ -458,7 +458,11 @@ export function IsometricHeatmap({
             <Text style={[typeScale.bodySmall, {textAlign: calloutAlign, color: colors.onSurfaceVariant}]}>
               {named.cell.date}
             </Text>
-            <Text style={[typeScale.labelLarge, {textAlign: calloutAlign, color: colors.onSurfaceVariant}]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[typeScale.labelLarge, {textAlign: calloutAlign, color: colors.onSurfaceVariant}]}
+            >
               <Text style={{color: sources.anki.text}}>{named.ankiText}</Text>
               {named.ankiText != null && named.wkText != null && " · "}
               <Text style={{color: sources.wanikani.text}}>{named.wkText}</Text>

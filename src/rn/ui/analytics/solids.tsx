@@ -352,7 +352,8 @@ export function solidHeights(width: number, fontScale: number) {
   const list = (rows: number) => rows * 20 * fontScale + (rows - 1) * spacing.s;
   const metrics = 45 * fontScale + 5 + spacing.s + spacing.m;
   return {
-    deck: Math.max(DECK_HEIGHT, list(5)),
+    ankiDeck: Math.max(DECK_HEIGHT, list(4)),
+    waniKaniDeck: Math.max(DECK_HEIGHT, list(5)),
     accuracy:
       24 * fontScale +
       (width * (BAR_H + BAR_DY)) / BAR_W +
