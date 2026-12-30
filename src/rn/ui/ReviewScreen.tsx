@@ -409,7 +409,6 @@ export function ReviewScreen({
             expandedKanji={review.expandedKanji}
             expandedRadical={review.expandedRadical}
             canUndo={review.canUndo}
-            undoing={review.undoing}
             onUndo={() => reviewActions.undo()}
             onCardAction={(action) => reviewActions.cardAction(step, action)}
             onBack={leave}
@@ -650,7 +649,6 @@ function AnkiSession({
   expandedKanji,
   expandedRadical,
   canUndo,
-  undoing,
   onUndo,
   onCardAction,
   onBack,
@@ -671,8 +669,6 @@ function AnkiSession({
   expandedRadical: number | null;
   /** Whether a rating is still held on the device, and so can be taken back. */
   canUndo: boolean;
-  /** An undo is in flight, so busy is not a rating being saved. */
-  undoing: boolean;
   onUndo: () => void;
   /** Bury, suspend or delete the card on screen. */
   onCardAction: (action: Anki.CardAction) => void;
@@ -944,7 +940,7 @@ function AnkiSession({
         {/* The card, straight on the screen's background: the note's text is the content, and a
             surface of its own around it is a panel the reader has to read through. The box is only
             there for the flash to sit over. */}
-        <View style={styles.cardBox}>
+        <StepEnter pageKey={String(session.token)} forward style={styles.cardBox}>
           {sentenceCard != null ? (
             <SentenceCardView
               key={session.token}
@@ -957,23 +953,28 @@ function AnkiSession({
               selectedKanji={expandedKanji}
               onKanji={onKanji}
             />
-          ) : session.revealed && card.answerFields != null ? (
-            // Keyed per card so the next one starts with its meanings collapsed.
-            <StructuredAnkiAnswer
-              key={session.token}
-              theme={theme}
-              fields={card.answerFields}
-              kanjiInteractive={kanjiAllowed}
-              selectedKanji={expandedKanji}
-              onKanji={onKanji}
-            />
           ) : (
-            <CardHtml
-              theme={theme}
-              card={card}
-              revealed={session.revealed}
-              contentWidth={cardWidth}
-            />
+            <>
+              {session.revealed && card.answerFields != null && (
+                // Keyed per card so the next one starts with its meanings collapsed.
+                <StructuredAnkiAnswer
+                  key={session.token}
+                  theme={theme}
+                  fields={card.answerFields}
+                  kanjiInteractive={kanjiAllowed}
+                  selectedKanji={expandedKanji}
+                  onKanji={onKanji}
+                />
+              )}
+              <CardHtml
+                theme={theme}
+                card={card}
+                token={session.token}
+                revealed={session.revealed && card.answerFields == null}
+                hidden={session.revealed && card.answerFields != null}
+                contentWidth={cardWidth}
+              />
+            </>
           )}
           {/* The answer flash is drawn over the rendered card, never through it. */}
           {flashColor != null && (
@@ -985,7 +986,7 @@ function AnkiSession({
               ]}
             />
           )}
-        </View>
+        </StepEnter>
 
         {showExamples && (
           <ExampleSentences
@@ -1155,11 +1156,6 @@ function AnkiSession({
               onGrade(ease);
             }}
           />
-        )}
-        {busy && !undoing && (
-          <View style={styles.gapS}>
-            <BusyRow message="Saving to Anki" />
-          </View>
         )}
       </ActionFooter>
 
@@ -1452,19 +1448,27 @@ function SentenceCardImage({
 /** The card's own HTML, drawn by AnkiDroid's renderer on Gaten's surface rather than AnkiDroid's
  *  white one. The view can do nothing but draw; the document is built once per side and cached
  *  by the native view, so recomposing never reloads the card. */
+/**
+ * The note's own HTML. One WebView serves the whole session, because a new one leaves the next card
+ * blank while it starts: it stays mounted, [hidden], behind an answer Gaten draws itself.
+ */
 function CardHtml({
   theme,
   card,
+  token,
   revealed,
+  hidden,
   contentWidth,
 }: {
   theme: Theme;
   card: {css: string; question: string; answer: string; ord: number};
+  token: number;
   revealed: boolean;
+  hidden: boolean;
   contentWidth: number;
 }) {
   const {colors} = theme;
-  const [height, setHeight] = useState<number | null>(null);
+  const [loaded, setLoaded] = useState<{token: number; document: string; height: number} | null>(null);
   const document = useMemo(
     () =>
       cardDocument(
@@ -1491,14 +1495,23 @@ function CardHtml({
       contentWidth,
     ]
   );
+  // Until this card has loaded, the view still holds the one before it. Two cards can share one
+  // document, which the view then keeps without loading it again.
+  const ready = loaded?.token === token || loaded?.document === document;
   return (
-    <View accessible accessibilityLabel="Card">
+    <View
+      accessible={!hidden}
+      accessibilityLabel="Card"
+      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+      style={[hidden && styles.cardBehind, {opacity: hidden || !ready ? 0 : 1}]}
+      pointerEvents={hidden ? "none" : "auto"}
+    >
       <GatenCardWebView
         document={document}
         backgroundColor={colors.background}
         mode="card"
-        onCardHeight={setHeight}
-        style={{width: "100%", height: height ?? 1}}
+        onCardHeight={(height) => setLoaded({token, document, height})}
+        style={{width: "100%", height: loaded?.height ?? 1}}
       />
     </View>
   );
@@ -1891,6 +1904,7 @@ const styles = StyleSheet.create({
   // padding of its own: the note type's text sits directly on the screen's background, and the
   // WebView measures itself, so the box is exactly as tall as the card.
   cardBox: {marginTop: spacing.m, width: "100%"},
+  cardBehind: {position: "absolute", top: 0, left: 0, right: 0},
   detailsTop: {marginTop: spacing.s},
   detailsWidth: {width: "100%"},
   radicalSlot: {marginTop: spacing.s},

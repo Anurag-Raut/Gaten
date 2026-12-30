@@ -22,6 +22,7 @@ import {
 import {MOVE_MS, PAGE_EASING_REANIMATED} from "../tokens";
 import {FREQUENT_SWIPE_ACTIVATE_X, FREQUENT_SWIPE_FAIL_Y} from "../search/frequentLookups";
 import type {WaniKaniLessonSession} from "./review-store";
+import {cardEntering} from "./wanikani-card-ui";
 import {teachBack, teachDone, teachForward} from "./wanikani-lesson-steps";
 
 /** The share of the width, or the speed in dp/s, that turns a drag into a step. */
@@ -31,24 +32,6 @@ const LEAVE_MS = 140;
 /** The step is asked for before the card is gone, so the next one is ready when it is. */
 const STEP_MS = 60;
 const RESISTANCE = 0.15;
-/** How far to the side an arriving card starts. */
-const ENTER_TRAVEL = 40;
-
-/** The arrival of a card from the side it was asked for. */
-function cardEntering(forward: boolean) {
-  return () => {
-    "worklet";
-    const timing = {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED};
-    return {
-      initialValues: {opacity: 0, transform: [{translateX: forward ? ENTER_TRAVEL : -ENTER_TRAVEL}]},
-      animations: {
-        opacity: withTiming(1, timing),
-        transform: [{translateX: withTiming(0, timing)}],
-      },
-    };
-  };
-}
-
 export function useLessonSwipe({
   session,
   width,

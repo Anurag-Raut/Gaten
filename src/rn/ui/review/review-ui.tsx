@@ -23,7 +23,7 @@
  * the app already answers with (`PressableScale`). All of it is skipped when the system asks for
  * reduced motion.
  */
-import React, {useEffect, useRef} from "react";
+import React, {useEffect, useLayoutEffect, useRef} from "react";
 import {
   StyleSheet,
   Text,
@@ -38,6 +38,7 @@ import {
 import Animated, {
   cancelAnimation,
   Easing as ReanimatedEasing,
+  FadeInUp,
   ReduceMotion,
   useAnimatedStyle,
   useReducedMotion,
@@ -60,9 +61,8 @@ import {answerShake} from "./wanikani-cue";
 /** The curve every short Ink transition uses: fast out, settled in — the app's own emphasized one. */
 const INK_EASING = ReanimatedEasing.bezier(0.2, 0, 0, 1);
 
-/** How long a nested screen takes to arrive, and how far it travels: 8 dp, per the design. */
-const ENTER_MS = 200;
-const ENTER_TRAVEL = 8;
+/** How far a nested screen travels as it arrives. */
+const ENTER_TRAVEL = 24;
 
 /** How far the typed answer moves on a wrong answer, and how long each leg of the shake takes. */
 const SHAKE_TRAVEL = 10;
@@ -593,7 +593,7 @@ export function FilledAction({
   );
 }
 
-/** Floating actions above the gesture area; the surrounding space lets content and touches through. */
+/** Floating actions above the gesture area. Content fades out under them, and touches beside them pass through. */
 export function ActionFooter({
   children,
   bottomInset,
@@ -603,11 +603,18 @@ export function ActionFooter({
   bottomInset: number;
   onHeightChange: (height: number) => void;
 }) {
+  const {colors} = useTheme();
   return (
     <View
       pointerEvents="box-none"
       onLayout={(event) => onHeightChange(event.nativeEvent.layout.height)}
-      style={[styles.footer, {paddingBottom: spacing.s + bottomInset}]}
+      style={[
+        styles.footer,
+        {
+          paddingBottom: spacing.s + bottomInset,
+          experimental_backgroundImage: `linear-gradient(to bottom, ${colors.background}00, ${colors.background} 25%)`,
+        },
+      ]}
     >
       {children}
     </View>
@@ -670,11 +677,8 @@ export function RatingBar({
     <View style={styles.ratingRow}>
       {ratings.map((rating, index) => {
         const isAgain = rating.ease === 1;
-        const ink = !enabled
-          ? colors.onDisabled
-          : isAgain
-            ? colors.error
-            : colors.accent;
+        // The ink stays while a rating is written: greying all four for that moment reads as a flash.
+        const ink = isAgain ? colors.error : colors.accent;
         return (
           <View key={rating.ease} style={[styles.ratingCell, index > 0 && styles.ratingCellSpaced]}>
             <PressableScale
@@ -749,8 +753,17 @@ export function Feedback({
   centered?: boolean;
 }) {
   const {colors} = useTheme();
+  const reducedMotion = useReducedMotion();
   return (
-    <Text
+    <Animated.Text
+      // The verdict comes down out of the answer above it.
+      entering={
+        reducedMotion
+          ? undefined
+          : FadeInUp.duration(MOVE_MS)
+              .easing(INK_EASING)
+              .withInitialValues({transform: [{translateY: -8}]})
+      }
       accessibilityLiveRegion="polite"
       style={[
         styles.feedback,
@@ -759,7 +772,7 @@ export function Feedback({
       ]}
     >
       {text}
-    </Text>
+    </Animated.Text>
   );
 }
 
@@ -960,8 +973,8 @@ export function LoadingLine({
 }
 
 /**
- * The arrival of a nested screen: 8 dp from the trailing edge, and 70% to full opacity, over the
- * design's 200 ms. It keys on the screen's own identity, so moving between two cards of one session
+ * The arrival of a nested screen, or of the next card in one: a short way from the trailing edge, and
+ * 70% to full opacity. It keys on the screen's own identity, so moving between two cards of one session
  * changes nothing here — the design's motion belongs to entering a screen, not to every redraw. A back
  * move enters from the leading edge, which is the same gesture reversed.
  *
@@ -971,17 +984,21 @@ export function LoadingLine({
 export function StepEnter({
   pageKey,
   forward,
+  style = styles.enter,
   children,
 }: {
   pageKey: string;
   forward: boolean;
+  /** Its box; a page fills the screen unless this says otherwise. */
+  style?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(1);
   const shown = useRef<string | null>(null);
 
-  useEffect(() => {
+  // Before the paint, so the new content is never seen at rest first.
+  useLayoutEffect(() => {
     if (shown.current === null) {
       shown.current = pageKey;
       return;
@@ -993,15 +1010,15 @@ export function StepEnter({
       return;
     }
     progress.value = 0;
-    progress.value = withTiming(1, {duration: ENTER_MS, easing: INK_EASING});
+    progress.value = withTiming(1, {duration: MOVE_MS, easing: INK_EASING});
   }, [pageKey, reducedMotion, progress]);
 
-  const style = useAnimatedStyle(() => ({
+  const arriving = useAnimatedStyle(() => ({
     opacity: 0.7 + 0.3 * progress.value,
     transform: [{translateX: (1 - progress.value) * (forward ? ENTER_TRAVEL : -ENTER_TRAVEL)}],
   }));
 
-  return <Animated.View style={[styles.enter, style]}>{children}</Animated.View>;
+  return <Animated.View style={[style, arriving]}>{children}</Animated.View>;
 }
 
 const styles = StyleSheet.create({
