@@ -61,6 +61,7 @@ const GatenLookupSheet = NativeModules.GatenLookupSheet as GatenLookupSheetNativ
 
 /** The JS event carrying one raw state map. */
 export const LOOKUP_SHEET_STATE_EVENT = "gaten.lookupSheetState";
+const LOOKUP_SHEET_BACK_EVENT = "gaten.lookupSheetBack";
 
 /** Parses one raw native map into the typed state; a malformed map is an empty sheet, never a crash. */
 export function parseState(raw: Record<string, unknown>): LookupSheetState {
@@ -130,4 +131,9 @@ export function addLookupSheetStateListener(
   listener: (state: Record<string, unknown>) => void,
 ): {remove: () => void} {
   return DeviceEventEmitter.addListener(LOOKUP_SHEET_STATE_EVENT, listener);
+}
+
+/** Back was pressed over the sheet. The overlay's window has no Activity, so BackHandler never fires. */
+export function addLookupSheetBackListener(listener: () => void): {remove: () => void} {
+  return DeviceEventEmitter.addListener(LOOKUP_SHEET_BACK_EVENT, listener);
 }

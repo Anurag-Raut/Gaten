@@ -906,6 +906,7 @@ class CaptionWindowController(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
+        windowAnimations = android.R.style.Animation_Toast
         this.x = x
         this.y = y
         layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -55,6 +55,7 @@ import com.gaten.app.captions.CaptionBus
 import com.gaten.app.captions.CaptionSessionState
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.data.BitmapRepository
+import com.gaten.app.rn.GatenLookupSheetModule
 import com.gaten.app.dict.DictEntry
 import com.gaten.app.dict.JmdictRepository
 import com.gaten.app.dict.ScannedWord
@@ -300,7 +301,7 @@ internal class CaptionLookupController(
                     ThemePreferences.themeMode(service),
                     ThemePreferences.accent(service)
                 ) {
-                    BackHandler { close() }
+                    BackHandler { if (!GatenLookupSheetModule.goBack()) close() }
                     DisposableEffect(Unit) {
                         onDispose { textEntryActive = false }
                     }

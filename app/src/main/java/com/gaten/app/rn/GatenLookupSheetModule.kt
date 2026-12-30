@@ -109,6 +109,12 @@ class GatenLookupSheetModule(reactContext: ReactApplicationContext) :
             (gate.publish(state) as? WritableMap)?.let { GatenBridgeEmitter.emitLookupSheetState(it) }
         }
 
+        /** Hands Back to the sheet; false while JS is not listening, so the caller closes instead. */
+        fun goBack(): Boolean {
+            if (gate.listening) GatenBridgeEmitter.emitLookupSheetBack()
+            return gate.listening
+        }
+
         /** The RN root is listening: flush the latest state it may have missed while loading. */
         fun markReady() {
             (gate.ready() as? WritableMap)?.let { GatenBridgeEmitter.emitLookupSheetState(it) }
