@@ -183,8 +183,8 @@ test('Undo of an add deletes only notes created since the swipe', () => {
 });
 
 test('the hint only teaches the right swipe when it can add', () => {
-  assert.equal(model.frequentSwipeHint(true), 'Swipe right to add to Anki · left to remove');
-  assert.equal(model.frequentSwipeHint(false), 'Swipe left to remove');
+  assert.equal(model.frequentSwipeHint(true), 'Swipe right to add to Anki · left for Remove');
+  assert.equal(model.frequentSwipeHint(false), 'Swipe left for Remove');
 });
 
 test('slide-out duration reflects remaining distance and release velocity within bounds', () => {
@@ -210,13 +210,8 @@ test('swipe release chooses slide+collapse, springBack, or instant under reduced
     slideMs: model.FREQUENT_SLIDE_MS,
     collapseMs: model.FREQUENT_COLLAPSE_MS,
   });
-  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, false), {
-    kind: 'leave',
-    outcome: 'remove',
-    direction: -1,
-    slideMs: model.FREQUENT_SLIDE_MS,
-    collapseMs: model.FREQUENT_COLLAPSE_MS,
-  });
+  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, false), {kind: 'confirmRemove'});
+  assert.deepEqual(model.frequentSwipeRelease(-100, -2000, width, all, false), {kind: 'confirmRemove'});
   assert.deepEqual(model.frequentSwipeRelease(160, 0, width, all, true), {
     kind: 'leave',
     outcome: 'add',
@@ -224,13 +219,8 @@ test('swipe release chooses slide+collapse, springBack, or instant under reduced
     slideMs: 0,
     collapseMs: 0,
   });
-  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, true), {
-    kind: 'leave',
-    outcome: 'remove',
-    direction: -1,
-    slideMs: 0,
-    collapseMs: 0,
-  });
+  assert.deepEqual(model.frequentSwipeRelease(-160, 0, width, all, true), {kind: 'confirmRemove'});
+  assert.deepEqual(model.frequentSwipeRelease(-100, -2000, width, all, true), {kind: 'confirmRemove'});
   assert.deepEqual(model.frequentSwipeRelease(80, 0, width, all, false), {kind: 'springBack'});
   assert.deepEqual(model.frequentSwipeRelease(80, 0, width, all, true), {kind: 'snapBack'});
   const inAnki = model.frequentSwipeActions(true, 'done');

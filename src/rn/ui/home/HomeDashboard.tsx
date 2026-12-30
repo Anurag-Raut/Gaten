@@ -4,17 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import React, {useCallback, useMemo, useRef, useState} from "react";
+import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import Animated, {useAnimatedStyle, useReducedMotion, useSharedValue, withTiming} from "react-native-reanimated";
 import {useTheme} from "../theme";
 import {Icon, StatusDot} from "../components";
 import {PressableScale} from "../PressableScale";
-import {shape, spacing, typeScale} from "../tokens";
+import {MOVE_MS, PAGE_EASING_REANIMATED, shape, spacing, typeScale} from "../tokens";
 import {BusySpinner} from "../review/review-ui";
 import {displayHeadword, type FrequentLookup} from "../../native/GatenDict";
 import {LookupWordRow, type LookupRowAction} from "../search/LookupRows";
@@ -503,6 +504,7 @@ function FrequentLookups({
 }) {
   const {colors} = useTheme();
   const {frequentLookups, frequentLookupsError, frequentLookupsStatus, frequentAnkiReady} = home;
+  const [pendingRemoval, setPendingRemoval] = useState<number | null>(null);
   const {tips, markSwiped} = useFrequentSwipeTips();
   const showHint = showFrequentSwipeHint(tips, frequentLookups.length);
 
@@ -528,6 +530,9 @@ function FrequentLookups({
               canAdd={frequentAnkiReady}
               enter={home.frequentRowEnter(row.entry.id)}
               rollbackVersion={home.frequentRollbackVersion(row.entry.id)}
+              confirming={pendingRemoval === row.entry.id}
+              onRequestRemove={() => setPendingRemoval(row.entry.id)}
+              onCancelRemove={() => setPendingRemoval(null)}
               onSwiped={markSwiped}
               onOpen={() => onOpenWord(row.entry.id, "home")}
               onBeginAdd={() => home.beginAddFrequent(row)}
@@ -583,12 +588,59 @@ function FrequentLookups({
   );
 }
 
+const REMOVE_CONFIRM_HEIGHT = 48;
+
+/** The second step of a removal, folded under the row until a swipe or a long press asks for it. */
+function RemoveConfirm({
+  open,
+  word,
+  onCancel,
+  onRemove,
+}: {
+  open: boolean;
+  word: string;
+  onCancel: () => void;
+  onRemove: () => void;
+}) {
+  const {colors} = useTheme();
+  const reducedMotion = useReducedMotion();
+  const fold = useSharedValue(0);
+  useEffect(() => {
+    const target = open ? 1 : 0;
+    fold.value = reducedMotion ? target : withTiming(target, {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED});
+  }, [open, reducedMotion, fold]);
+  const foldStyle = useAnimatedStyle(() => ({height: fold.value * REMOVE_CONFIRM_HEIGHT, opacity: fold.value}));
+  return (
+    <Animated.View
+      pointerEvents={open ? "auto" : "none"}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+      style={[styles.removeActions, foldStyle]}
+    >
+      <PressableScale accessibilityRole="button" onPress={onCancel} style={styles.removeAction}>
+        <Text style={[typeScale.labelLarge, {color: colors.onSurface}]}>Cancel</Text>
+      </PressableScale>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={`Remove ${word} from this list`}
+        onPress={onRemove}
+        style={styles.removeAction}
+      >
+        <Text style={[typeScale.labelLarge, {color: colors.error}]}>Remove</Text>
+      </PressableScale>
+    </Animated.View>
+  );
+}
+
 function FrequentLookupRow({
   row,
   last,
   canAdd,
   enter,
   rollbackVersion,
+  confirming,
+  onRequestRemove,
+  onCancelRemove,
   onSwiped,
   onOpen,
   onBeginAdd,
@@ -600,6 +652,9 @@ function FrequentLookupRow({
   canAdd: boolean;
   enter: FrequentRowEnter;
   rollbackVersion: number;
+  confirming: boolean;
+  onRequestRemove: () => void;
+  onCancelRemove: () => void;
   onSwiped: () => void;
   onOpen: () => void;
   onBeginAdd: () => void;
@@ -630,9 +685,10 @@ function FrequentLookupRow({
     swipeRef.current?.leave("add");
   }, []);
 
-  const triggerRemove = useCallback(() => {
+  const confirmRemoval = () => {
+    onCancelRemove();
     swipeRef.current?.leave("remove");
-  }, []);
+  };
 
   const handleLeaveStart = useCallback(
     (outcome: "add" | "remove") => {
@@ -652,17 +708,22 @@ function FrequentLookupRow({
 
   const a11yActions: LookupRowAction[] = [];
   if (activeActions.right === "add") a11yActions.push({label: ADD_FREQUENT_LABEL, run: triggerAdd});
-  if (activeActions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: triggerRemove});
+  if (activeActions.left) a11yActions.push({label: REMOVE_FREQUENT_LABEL, run: onRequestRemove});
   const dividerStyle = !last ? {borderBottomWidth: 1, borderBottomColor: colors.outlineVariant} : undefined;
-  const footer =
-    shownFailure != null ? (
+  const asking = confirming && activeActions.left && !leaving;
+  const footer = (
+    <>
+      <RemoveConfirm open={asking} word={headword} onCancel={onCancelRemove} onRemove={confirmRemoval} />
+      {!asking && shownFailure != null && (
       <Text
         accessibilityLiveRegion="polite"
         style={[typeScale.bodySmall, styles.frequentFailure, {color: colors.error}]}
       >
         Could not add {headword} to Anki. {shownFailure}
       </Text>
-    ) : null;
+    )}
+    </>
+  );
 
   return (
     <FrequentSwipeRow
@@ -672,6 +733,10 @@ function FrequentLookupRow({
       rollbackVersion={rollbackVersion}
       dividerStyle={dividerStyle}
       footer={footer}
+      onRequestRemove={() => {
+        onSwiped();
+        onRequestRemove();
+      }}
       onLeaveStart={handleLeaveStart}
       onLeaveComplete={handleLeaveComplete}
       onLeavingChange={setLeaving}
@@ -679,9 +744,9 @@ function FrequentLookupRow({
       <LookupWordRow
         hit={row.entry}
         last
-        onPress={onOpen}
+        onPress={confirming ? onCancelRemove : onOpen}
         actions={a11yActions}
-        onLongPress={activeActions.left ? triggerRemove : undefined}
+        onLongPress={activeActions.left ? onRequestRemove : undefined}
         trailing={
           !leaving && activeActions.busy ? (
             <View
@@ -794,5 +859,7 @@ const styles = StyleSheet.create({
   // The spinner stands where the count was, in the same lane.
   frequentBusy: {minWidth: 24, alignItems: "flex-end", justifyContent: "center", marginRight: spacing.m},
   frequentFailure: {paddingHorizontal: spacing.m, paddingBottom: spacing.s},
+  removeActions: {flexDirection: "row", justifyContent: "flex-end", overflow: "hidden"},
+  removeAction: {height: REMOVE_CONFIRM_HEIGHT, justifyContent: "center", paddingHorizontal: spacing.m},
   frequentHint: {marginTop: spacing.xs},
 });
