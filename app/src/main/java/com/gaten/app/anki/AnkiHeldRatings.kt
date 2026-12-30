@@ -196,6 +196,7 @@ internal class HeldRatings(private val storage: HeldRatingStorage) {
                             .put("mediaFiles", JSONArray(rating.mediaFiles))
                             .put("type", rating.schedule.type)
                             .put("due", rating.schedule.dueEpochSeconds)
+                            .put("reps", rating.schedule.reps)
                     )
                 }
             }
@@ -220,7 +221,8 @@ internal class HeldRatings(private val storage: HeldRatingStorage) {
                     mediaFiles = jsonStrings(json.optJSONArray("mediaFiles")?.toString()),
                     schedule = QueuedCard(
                         type = if (json.has("type")) json.getInt("type") else null,
-                        dueEpochSeconds = if (json.has("due")) json.getLong("due") else null
+                        dueEpochSeconds = if (json.has("due")) json.getLong("due") else null,
+                        reps = if (json.has("reps")) json.getInt("reps") else null
                     )
                 )
             }
@@ -449,9 +451,10 @@ private fun scheduleUnchanged(served: QueuedCard, current: QueuedCard): Boolean 
         served.dueEpochSeconds != null &&
         current.type != null &&
         current.dueEpochSeconds != null &&
-        served == current
+        sameSchedule(served, current)
 
 private fun sameSchedule(served: QueuedCard, current: QueuedCard): Boolean =
     (served.type == null || current.type == null || served.type == current.type) &&
         (served.dueEpochSeconds == null || current.dueEpochSeconds == null ||
-            served.dueEpochSeconds == current.dueEpochSeconds)
+            served.dueEpochSeconds == current.dueEpochSeconds) &&
+        (served.reps == null || current.reps == null || served.reps == current.reps)
