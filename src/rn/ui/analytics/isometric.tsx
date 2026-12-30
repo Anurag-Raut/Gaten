@@ -139,10 +139,20 @@ const SUNK = 0.42;
 const CALLOUT_WIDTH = 190;
 const CALLOUT_LINE_TOP = 40;
 
-/** The two sources in one accent: Anki the strong half of a column, WaniKani the light half. */
-export const SOURCE_TONES = {anki: 0.6, wanikani: 0.3};
-const OPEN_TONES = {anki: 1, wanikani: 0.46};
-const SUNK_TONES = {anki: 0.34, wanikani: 0.15};
+/** How strongly a block takes its source's colour: at rest, on the named day, and behind an open day. */
+export const SOURCE_TONE = 0.64;
+const NAMED_TONE = 1;
+const SUNK_TONE = 0.3;
+
+export type SourcePalettes = Record<"anki" | "wanikani", IsometricPalette & {text: string}>;
+
+/** The two services in the colours of their own marks, the one place on the page that mixes them. */
+export function sourcePalettes(background: string, dark: boolean): SourcePalettes {
+  return {
+    anki: {...isometricPalette("#258ff0", background, dark), text: dark ? "#258ff0" : "#1b74c9"},
+    wanikani: {...isometricPalette("#ef5376", background, dark), text: dark ? "#ef5376" : "#dc3158"},
+  };
+}
 
 interface ActivityItem {
   cell: HeatmapCell;
@@ -152,7 +162,8 @@ interface ActivityItem {
   anki: number;
   total: number;
   missing: boolean;
-  detail: string;
+  ankiText: string | null;
+  wkText: string | null;
 }
 
 function countText(cell: HeatmapCell | null | undefined, unit: HeatmapCell["unit"]): string {
@@ -194,19 +205,19 @@ function BlockRow({
 /** One day: Anki's block with WaniKani's on top of it. */
 function DayColumn({
   item,
-  tones,
-  palette,
+  tone,
+  sources,
 }: {
   item: ActivityItem;
-  tones: {anki: number; wanikani: number};
-  palette: IsometricPalette;
+  tone: number;
+  sources: SourcePalettes;
 }) {
   const {colors} = useTheme();
   if (item.h <= 0) return null;
   const bottom = (item.h * item.anki) / item.total;
   const parts = [
-    {key: "anki", height: bottom, base: item.B, shade: palette.tone(tones.anki)},
-    {key: "wanikani", height: item.h - bottom, base: item.B - bottom, shade: palette.tone(tones.wanikani)},
+    {key: "anki", height: bottom, base: item.B, shade: sources.anki.tone(tone)},
+    {key: "wanikani", height: item.h - bottom, base: item.B - bottom, shade: sources.wanikani.tone(tone)},
   ].filter((part) => part.height > 0);
   return (
     <G>
@@ -287,6 +298,7 @@ export function IsometricHeatmap({
     () => isometricPalette(colors.accent, colors.background, dark),
     [colors.accent, colors.background, dark]
   );
+  const sources = useMemo(() => sourcePalettes(colors.background, dark), [colors.background, dark]);
   const {rows, floors, plotted, busiest} = useMemo(() => {
     const floors = {known: "", unknown: ""};
     const rows = Array.from({length: 7}, (_, day) => {
@@ -309,7 +321,8 @@ export function IsometricHeatmap({
           anki: cards,
           total: cards + (w?.cards ?? 0),
           missing,
-          detail: [anki && countText(a, "cards"), wk && countText(w, "subjects")].filter(Boolean).join(" · "),
+          ankiText: anki && countText(a, "cards"),
+          wkText: wk && countText(w, "subjects"),
         });
       }
       return {baseline, items};
@@ -368,7 +381,7 @@ export function IsometricHeatmap({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={`Study activity, ${totals}`}
-      accessibilityValue={{text: named == null ? "No study" : `${named.cell.date}, ${named.detail}`}}
+      accessibilityValue={{text: named == null ? "No study" : [named.cell.date, named.ankiText, named.wkText].filter(Boolean).join(", ")}}
       accessibilityActions={[{name: "increment"}, {name: "decrement"}]}
       onAccessibilityAction={(event) => step(event.nativeEvent.actionName === "increment" ? 1 : -1)}
       onPress={handlePress}
@@ -391,8 +404,8 @@ export function IsometricHeatmap({
               <DayColumn
                 key={item.cell.daysAgo}
                 item={item}
-                palette={palette}
-                tones={item === named ? OPEN_TONES : open != null ? SUNK_TONES : SOURCE_TONES}
+                sources={sources}
+                tone={item === named ? NAMED_TONE : open != null ? SUNK_TONE : SOURCE_TONE}
               />
             ));
           return (
@@ -426,7 +439,7 @@ export function IsometricHeatmap({
                   0,
                   ((named.B - named.h - DY / 2) / VB_H) * box.height - CALLOUT_LINE_TOP * fontScale
                 ),
-                backgroundColor: colors.accent,
+                backgroundColor: colors.onSurfaceVariant,
               },
             ]}
           />
@@ -434,8 +447,10 @@ export function IsometricHeatmap({
             <Text style={[typeScale.bodySmall, {textAlign: calloutAlign, color: colors.onSurfaceVariant}]}>
               {named.cell.date}
             </Text>
-            <Text style={[typeScale.labelLarge, {textAlign: calloutAlign, color: colors.accent}]}>
-              {named.detail}
+            <Text style={[typeScale.labelLarge, {textAlign: calloutAlign, color: colors.onSurfaceVariant}]}>
+              <Text style={{color: sources.anki.text}}>{named.ankiText}</Text>
+              {named.ankiText != null && named.wkText != null && " · "}
+              <Text style={{color: sources.wanikani.text}}>{named.wkText}</Text>
             </Text>
           </View>
         </Animated.View>

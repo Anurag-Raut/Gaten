@@ -48,11 +48,10 @@ import {
 import {
   ISOMETRIC_HEATMAP_ASPECT,
   IsometricHeatmap,
-  SOURCE_TONES,
-  isometricPalette,
+  SOURCE_TONE,
+  sourcePalettes,
 } from "./isometric";
 import {AccuracyCube, DeckChart, RidgeChart, solidHeights, StageCubes} from "./solids";
-import {ForecastChart} from "./wanikani-charts";
 import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
   AccuracyArt,
@@ -70,8 +69,6 @@ import {
   medianLevelDays,
   collectionTotal,
   daysOnLevel,
-  forecastHours,
-  forecastTotalLabel,
   formatCount,
   heatmap,
   HEATMAP_PAGES,
@@ -96,7 +93,6 @@ import {downloadAnkiDroid} from "../anki/anki-actions";
 import * as GatenPlatform from "../../native/GatenPlatform";
 import type {WaniKaniStatsSnapshot} from "../../native/GatenWaniKani";
 import type {SettingsPageName} from "../navigation";
-
 
 /**
  * How a dependent section reads its source's failure. `empty` means the source simply has nothing yet
@@ -428,11 +424,14 @@ function ActivityTotal({
   name,
   unit,
   grid,
+  color,
   swatch,
 }: {
   name: string;
   unit: HeatmapGrid["unit"];
   grid: HeatmapGrid | null;
+  /** The source's own colour: for its figure, and for its blocks in the landscape. */
+  color: string;
   swatch: string;
 }) {
   const {colors} = useTheme();
@@ -443,7 +442,7 @@ function ActivityTotal({
         <Text style={[typeScale.labelMedium, {color: colors.onSurface}]}>{name}</Text>
       </View>
       <View style={styles.figure}>
-        <Text style={[typeScale.homeCount, {color: colors.accent}]}>{formatCount(grid?.cards ?? null)}</Text>
+        <Text style={[typeScale.homeCount, {color}]}>{formatCount(grid?.cards ?? null)}</Text>
         <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
           {activityCountCaption(unit, grid?.cards ?? null)}
         </Text>
@@ -613,7 +612,7 @@ export function AnalyticsScreen({
     () => ankiGrid?.range ?? wkGrid?.range ?? heatmap([], now, "cards", activityPage).range,
     [ankiGrid?.range, wkGrid?.range, now, activityPage]
   );
-  const tones = isometricPalette(colors.accent, colors.background, dark);
+  const sources = sourcePalettes(colors.background, dark);
 
   // --- Anki -----------------------------------------------------------------
   const collection = ankiData?.collection ?? null;
@@ -645,15 +644,6 @@ export function AnalyticsScreen({
   const meaning = accuracyOf(recall?.meaning ?? null);
   const reading = accuracyOf(recall?.reading ?? null);
   const subjects = subjectAccuracies(recall?.bySubject ?? null);
-
-  // --- Next 24 hours ----------------------------------------------------------
-  // Read from the snapshot only. An hour the snapshot does not cover is unknown, never zero: see
-  // `model.ts`.
-  const forecast = useMemo(
-    () => (wkData != null ? forecastHours(wkData.forecast, now) : null),
-    [wkData, now]
-  );
-  const forecastTotal = forecastTotalLabel(forecast);
 
   // --- Level progress -------------------------------------------------------
   const history = wkData?.levelHistory ?? null;
@@ -722,7 +712,7 @@ export function AnalyticsScreen({
               >
                 <View style={styles.activityPlots}>
                   {showAnkiPlot && (
-                    <ActivityTotal name="Anki" unit="cards" grid={ankiGrid} swatch={tones.tone(SOURCE_TONES.anki).front} />
+                    <ActivityTotal name="Anki" unit="cards" grid={ankiGrid} color={sources.anki.text} swatch={sources.anki.tone(SOURCE_TONE).front} />
                   )}
                   {showAnkiPlot && showWkPlot && (
                     <View style={[styles.activityDivider, {backgroundColor: colors.outlineVariant}]} />
@@ -732,7 +722,8 @@ export function AnalyticsScreen({
                       name="WaniKani"
                       unit="subjects"
                       grid={wkGrid}
-                      swatch={tones.tone(SOURCE_TONES.wanikani).front}
+                      color={sources.wanikani.text}
+                      swatch={sources.wanikani.tone(SOURCE_TONE).front}
                     />
                   )}
                 </View>
@@ -822,38 +813,6 @@ export function AnalyticsScreen({
             />
           )}
         </ServiceSection>
-
-        {/* Next 24 hours — the hourly forecast WaniKani's summary answers, the current hour first and
-            everything already available folded into it. The total sits in the header; an hour the
-            last read does not cover is an outlined box, never a zero. */}
-        <AnalyticsSection
-          title="Next 24 hours"
-          meta={forecastTotal != null ? `${forecastTotal} · WaniKani` : "WaniKani"}
-        >
-          {wkData == null ? (
-            <AnalyticsEmpty
-              art={StudyActivityArt}
-              message={downstreamMessage(wkState, "Your review forecast will appear here.")}
-              minHeight={(width - 2 * contentInsetFor(width)) * 114 / 360 + 22 + 16 * (fontScale - 1)}
-            />
-          ) : forecast == null || forecast.unknown ? (
-            <InlineUnavailable>Forecast unavailable.</InlineUnavailable>
-          ) : (
-            <>
-              <ForecastChart forecast={forecast} entrance={wkEntrance} />
-              {(forecast.partial || wanikani.stale) && (
-                <Note>
-                  {[
-                    forecast.partial ? "Outlined hours not read yet." : null,
-                    wanikani.stale ? "From an earlier read." : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                </Note>
-              )}
-            </>
-          )}
-        </AnalyticsSection>
 
         {/* Accuracy — cumulative over every answer WaniKani still counts for this account, which is
             why it carries no date range: the API keeps a running total per subject, not a log. While
