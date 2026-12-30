@@ -706,6 +706,79 @@ export function AnalyticsScreen({
         <Header busy={busy} onRefresh={refresh} />
 
         <AnalyticsSection
+          title="Collection"
+          action={
+            <SegmentedControl<Service>
+              accessibilityLabel="Collection in"
+              options={SERVICE_OPTIONS}
+              value={service}
+              onSelect={setChosenService}
+            />
+          }
+          first
+        >
+          {service === "anki" ? (
+            <ServiceCollection
+              service="anki"
+              title="Anki"
+              read={ankiState}
+              status={totalCards == null ? "Collection" : `${formatCount(totalCards)} cards`}
+              figure={collectionCounts && {value: collectionCounts.mature, label: "mature"}}
+              entrance={ankiEntrance}
+            >
+              {ankiData == null ? (
+                <SourceState read={ankiState} art={AnkiConnectionArt} loadingTitle="Checking Anki"
+                  loadingDetail="Checking collection access." loadingMinHeight={heights.deck} />
+              ) : collectionCounts == null ? (
+                <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
+              ) : (
+                <DeckChart
+                  name="anki"
+                  layers={[
+                    {key: "new", label: "New", count: collectionCounts.new, strength: 0.24},
+                    {key: "learning", label: "Learning", count: collectionCounts.learning, strength: 0.5},
+                    {key: "young", label: "Young", count: collectionCounts.young, strength: 0.74},
+                    {key: "mature", label: "Mature", count: collectionCounts.mature, strength: 1},
+                  ].map((layer) => ({...layer, text: formatCount(layer.count)}))}
+                  entrance={ankiEntrance}
+                />
+              )}
+            </ServiceCollection>
+          ) : (
+            <ServiceCollection
+              service="wanikani"
+              title="WaniKani"
+              read={wkState}
+              status={activeSubjects == null ? "Progress" : `${formatCount(activeSubjects)} active subjects`}
+              figure={
+                wkData && {
+                  value: wkData.level,
+                  label: wkData.maxLevelGranted > 0 ? `of ${wkData.maxLevelGranted} levels` : "level",
+                }
+              }
+              entrance={wkEntrance}
+            >
+              {wkData == null ? (
+                <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
+                  loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.deck} />
+              ) : activeSubjects == null ? (
+                <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
+              ) : (
+                <DeckChart
+                  name="wanikani"
+                  layers={active.map((stage, index) => ({
+                    ...stage,
+                    text: formatCount(stage.count),
+                    strength: 0.24 + (0.76 * index) / Math.max(1, active.length - 1),
+                  }))}
+                  entrance={wkEntrance}
+                />
+              )}
+            </ServiceCollection>
+          )}
+        </AnalyticsSection>
+
+        <AnalyticsSection
           title="Study activity"
           meta={bothPlots ? null : "12 weeks"}
           action={
@@ -718,7 +791,6 @@ export function AnalyticsScreen({
               />
             )
           }
-          first
         >
           {!showAnkiPlot && !showWkPlot ? (
             <AnalyticsEmpty
@@ -790,78 +862,6 @@ export function AnalyticsScreen({
                 </Note>
               )}
             </>
-          )}
-        </AnalyticsSection>
-
-        <AnalyticsSection
-          title="Collection"
-          action={
-            <SegmentedControl<Service>
-              accessibilityLabel="Collection in"
-              options={SERVICE_OPTIONS}
-              value={service}
-              onSelect={setChosenService}
-            />
-          }
-        >
-          {service === "anki" ? (
-            <ServiceCollection
-              service="anki"
-              title="Anki"
-              read={ankiState}
-              status={totalCards == null ? "Collection" : `${formatCount(totalCards)} cards`}
-              figure={collectionCounts && {value: collectionCounts.mature, label: "mature"}}
-              entrance={ankiEntrance}
-            >
-              {ankiData == null ? (
-                <SourceState read={ankiState} art={AnkiConnectionArt} loadingTitle="Checking Anki"
-                  loadingDetail="Checking collection access." loadingMinHeight={heights.deck} />
-              ) : collectionCounts == null ? (
-                <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
-              ) : (
-                <DeckChart
-                  name="anki"
-                  layers={[
-                    {key: "new", label: "New", count: collectionCounts.new, strength: 0.24},
-                    {key: "learning", label: "Learning", count: collectionCounts.learning, strength: 0.5},
-                    {key: "young", label: "Young", count: collectionCounts.young, strength: 0.74},
-                    {key: "mature", label: "Mature", count: collectionCounts.mature, strength: 1},
-                  ].map((layer) => ({...layer, text: formatCount(layer.count)}))}
-                  entrance={ankiEntrance}
-                />
-              )}
-            </ServiceCollection>
-          ) : (
-            <ServiceCollection
-              service="wanikani"
-              title="WaniKani"
-              read={wkState}
-              status={activeSubjects == null ? "Progress" : `${formatCount(activeSubjects)} active subjects`}
-              figure={
-                wkData && {
-                  value: wkData.level,
-                  label: wkData.maxLevelGranted > 0 ? `of ${wkData.maxLevelGranted} levels` : "level",
-                }
-              }
-              entrance={wkEntrance}
-            >
-              {wkData == null ? (
-                <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
-                  loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.deck} />
-              ) : activeSubjects == null ? (
-                <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
-              ) : (
-                <DeckChart
-                  name="wanikani"
-                  layers={active.map((stage, index) => ({
-                    ...stage,
-                    text: formatCount(stage.count),
-                    strength: 0.24 + (0.76 * index) / Math.max(1, active.length - 1),
-                  }))}
-                  entrance={wkEntrance}
-                />
-              )}
-            </ServiceCollection>
           )}
         </AnalyticsSection>
 
