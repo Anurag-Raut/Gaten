@@ -30,6 +30,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import Animated, {useReducedMotion} from "react-native-reanimated";
 import {KeyboardAvoidingView, useKeyboardState} from "react-native-keyboard-controller";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {
@@ -47,7 +48,7 @@ import {
   ProgressLine,
   SubHeader,
 } from "./review-ui";
-import {AnswerField, SubjectBadge, SubjectGlyph, TaskLabel} from "./wanikani-card-ui";
+import {AnswerField, cardEntering, SubjectBadge, SubjectGlyph, TaskLabel} from "./wanikani-card-ui";
 import {WANIKANI_FAILURE_LABELS} from "./wanikani-labels";
 import {reviewCue} from "./wanikani-cue";
 import {useJudgedAnswer} from "./useJudgedAnswer";
@@ -75,6 +76,7 @@ export function WaniKaniReview({
   onToggleWrapUp: () => void;
 }) {
   const {colors} = useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const [footerHeight, setFooterHeight] = useState(0);
   const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
@@ -146,13 +148,18 @@ export function WaniKaniReview({
           keyboardShouldPersistTaps="handled"
         >
           <View style={[styles.reviewContent, {paddingHorizontal: contentInset}]}>
-            <SubjectBadge type={item.type} level={item.level} />
-            <View style={styles.hero}>
-              <SubjectGlyph subjectId={item.subjectId} characters={item.characters} />
-              <View style={styles.taskPillWrap}>
-                <TaskLabel task={reading ? "reading" : "meaning"} />
+            <Animated.View
+              key={`${session.index}:${session.part}`}
+              entering={reducedMotion ? undefined : cardEntering(true)}
+            >
+              <SubjectBadge type={item.type} level={item.level} />
+              <View style={styles.hero}>
+                <SubjectGlyph subjectId={item.subjectId} characters={item.characters} />
+                <View style={styles.taskPillWrap}>
+                  <TaskLabel task={reading ? "reading" : "meaning"} />
+                </View>
               </View>
-            </View>
+            </Animated.View>
             <AnswerField
               inputRef={inputRef}
               reading={reading}

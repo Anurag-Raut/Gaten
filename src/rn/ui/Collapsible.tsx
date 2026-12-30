@@ -7,9 +7,7 @@ import React, {useEffect, useState} from "react";
 import {View} from "react-native";
 import Animated, {useAnimatedStyle, useReducedMotion, useSharedValue, withTiming} from "react-native-reanimated";
 import {InkIcon} from "./InkIcon";
-import {PAGE_EASING_REANIMATED} from "./tokens";
-
-const TOGGLE_MS = 220;
+import {MOVE_MS, PAGE_EASING_REANIMATED} from "./tokens";
 
 /** Measures the full body while clipped, animates height changes, and hides closed controls from accessibility. */
 export function Collapsible({expanded, children}: {expanded: boolean; children: React.ReactNode}) {
@@ -19,7 +17,7 @@ export function Collapsible({expanded, children}: {expanded: boolean; children: 
   const opacity = useSharedValue(expanded ? 1 : 0);
 
   useEffect(() => {
-    const config = {duration: reducedMotion ? 0 : TOGGLE_MS, easing: PAGE_EASING_REANIMATED};
+    const config = {duration: reducedMotion ? 0 : MOVE_MS, easing: PAGE_EASING_REANIMATED};
     height.value = withTiming(expanded ? measuredHeight : 0, config);
     opacity.value = withTiming(expanded ? 1 : 0, config);
   }, [expanded, measuredHeight, reducedMotion, height, opacity]);
@@ -48,7 +46,7 @@ export function DisclosureChevron({expanded, color, size = 16}: {expanded: boole
   const progress = useSharedValue(expanded ? 1 : 0);
   useEffect(() => {
     progress.value = withTiming(expanded ? 1 : 0, {
-      duration: reducedMotion ? 0 : TOGGLE_MS,
+      duration: reducedMotion ? 0 : MOVE_MS,
       easing: PAGE_EASING_REANIMATED,
     });
   }, [expanded, reducedMotion, progress]);

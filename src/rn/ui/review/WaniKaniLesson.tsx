@@ -229,7 +229,7 @@ export function WaniKaniLesson({
               <View style={[styles.content, {paddingHorizontal: contentInset}]}>
                 <Animated.View style={swipe.subjectStyle}>
                   <Animated.View
-                    key={teaching ? session.teachIndex : "quiz"}
+                    key={teaching ? session.teachIndex : `quiz:${session.turn}`}
                     entering={swipe.entering}
                   >
                     <SubjectBadge type={item.type} level={item.level} />

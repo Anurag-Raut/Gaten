@@ -15,7 +15,8 @@
  */
 import React from "react";
 import {StyleSheet, Text, TextInput, View} from "react-native";
-import {KANJI_LETTERING, spacing, typeScale} from "../tokens";
+import {withTiming} from "react-native-reanimated";
+import {KANJI_LETTERING, MOVE_MS, PAGE_EASING_REANIMATED, spacing, typeScale} from "../tokens";
 import {useTheme} from "../theme";
 import {AnswerInput, AnswerShake} from "./review-ui";
 import {RADICAL_DRAWING_SIZE, RadicalDrawing} from "./WaniKaniRadical";
@@ -115,6 +116,24 @@ export function SubjectGlyph({subjectId, characters}: {subjectId: number; charac
  * one, or one that stops being editable, would hide the keyboard and bring it back between questions.
  * The submit handler consumes the key's action without blurring for the same reason.
  */
+/** How far to the side an arriving card starts. */
+const ENTER_TRAVEL = 40;
+
+/** The arrival of a card from the side it was asked for. */
+export function cardEntering(forward: boolean) {
+  return () => {
+    "worklet";
+    const timing = {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED};
+    return {
+      initialValues: {opacity: 0, transform: [{translateX: forward ? ENTER_TRAVEL : -ENTER_TRAVEL}]},
+      animations: {
+        opacity: withTiming(1, timing),
+        transform: [{translateX: withTiming(0, timing)}],
+      },
+    };
+  };
+}
+
 export function AnswerField({
   inputRef,
   reading,

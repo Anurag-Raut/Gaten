@@ -22,7 +22,8 @@ package com.gaten.app.rn
 internal class LookupSheetStateGate {
 
     private var latest: Any? = null
-    private var listening = false
+    var listening = false
+        private set
 
     /** A new session starts: nothing is remembered and JS is not listening yet. */
     fun attach() {

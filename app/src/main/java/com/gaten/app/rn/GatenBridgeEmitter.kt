@@ -38,6 +38,9 @@ object GatenBridgeEmitter {
      */
     const val LOOKUP_SHEET_STATE = "gaten.lookupSheetState"
 
+    /** Back was pressed over the RN sheet, which steps out of its search or page before it closes. */
+    const val LOOKUP_SHEET_BACK = "gaten.lookupSheetBack"
+
     /**
      * The floating-button preference changed, from the on-screen remove button or from a settings
      * write. The payload carries nothing; the Screen lookup page re-reads the preference, which is
@@ -97,6 +100,8 @@ object GatenBridgeEmitter {
     ) {
         emit(LOOKUP_SHEET_STATE, payload)
     }
+
+    fun emitLookupSheetBack() = emit(LOOKUP_SHEET_BACK, Arguments.createMap())
 
     /** Sends one model-download progress event; the module owns its payload and its rate. */
     fun emitRecognitionDownloadProgress(payload: com.facebook.react.bridge.WritableMap) {

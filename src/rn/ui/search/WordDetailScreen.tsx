@@ -660,11 +660,8 @@ export function AddToAnkiBar({
           key="add"
           fullWidth
           disabled={!enabled || deckSaving}
+          surfaceWhileDisabled={busy || celebrating}
           label={busy ? undefined : celebrating ? "Added ✓" : "Add to Anki"}
-          pressScale={{
-            from: colors.actionPrimary,
-            to: heldTone(colors.actionPrimary, colors.onActionPrimary),
-          }}
           leading={
             busy ? (
               <BusySpinner size={20} color={colors.onActionPrimary} />

@@ -329,15 +329,14 @@ function AnalyticsRoute({
 }
 
 /**
- * A pushed page enters from the trailing edge. The native stack drives this through
- * react-native-screens' own Android anim resources on the platform animator, so a push costs no
- * JS frames; the duration and curve are the platform's (300 ms), which is as close as the
- * platform gets to the design's 380 ms emphasized slide. `animationDuration` is deliberately
- * absent: on Android it is accepted and ignored.
+ * A pushed page glides over the one below, which moves back a quarter of the way and fades: the same
+ * move a review step makes. The native stack plays Android anim resources on the platform animator, so
+ * a push costs no JS frames. Their curve and duration are the app's own copies, in
+ * `app/src/main/res/anim/rns_ios_from_right_*.xml`, because Android ignores `animationDuration`.
  */
 const STACK_SCREEN_OPTIONS: NativeStackNavigationOptions = {
   headerShown: false,
-  animation: "slide_from_right",
+  animation: "ios_from_right",
 };
 
 /**

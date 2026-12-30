@@ -73,15 +73,14 @@ export const BOTTOM_BAR_HEIGHT = 63;
 export const PRESS_EASING: [number, number, number, number] = [0.4, 0, 0.2, 1];
 
 /**
- * The page slide: 260 ms on Material's emphasized curve (0.2, 0, 0, 1). It belongs to the review
- * step's swap (`StepTransition`) — the one slide this app times by hand, since the native stack's
- * push runs on the platform animator and has no Android duration knob (`animationDuration` is
- * documented iOS-only, and react-native-screens' Android anim resources are not configurable from
- * JS). 380 ms was the Compose design's number and read a beat slow in the hand; 260 ms is still a
- * slide an eye follows — the outgoing page is removed only once this and the wrap-height tween land —
- * and it keeps the app's hand-timed motion under the same 300 ms ceiling as everything else.
+ * How long a thing takes to move to its new place: a pushed page, a review step, a section that opens,
+ * a card that arrives. The page push runs on the platform animator, so its copy of this number is in
+ * `app/src/main/res/anim/rns_ios_from_right_*.xml`.
  */
-export const PAGE_SLIDE_DURATION_MS = 260;
+export const MOVE_MS = 280;
+
+/** How long content takes to leave before its replacement arrives, so the two never overlap. */
+export const FADE_MS = 120;
 
 /**
  * The curve again as a Reanimated easing, which is a different shape: `withTiming` wants the
