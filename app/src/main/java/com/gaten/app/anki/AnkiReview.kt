@@ -758,7 +758,8 @@ object AnkiReview {
                     CardLookup.Present(
                         QueuedCard(
                             type = it.nullableInt(CARD_TYPE_COLUMN),
-                            dueEpochSeconds = it.nullableLong(CARD_DUE_COLUMN)
+                            dueEpochSeconds = it.nullableLong(CARD_DUE_COLUMN),
+                            reps = it.nullableInt(CARD_REPS_COLUMN)
                         )
                     )
                 }
@@ -777,7 +778,8 @@ object AnkiReview {
                 if (cursor.moveToFirst()) {
                     QueuedCard(
                         type = cursor.nullableInt(CARD_TYPE_COLUMN),
-                        dueEpochSeconds = cursor.nullableLong(CARD_DUE_COLUMN)
+                        dueEpochSeconds = cursor.nullableLong(CARD_DUE_COLUMN),
+                        reps = cursor.nullableInt(CARD_REPS_COLUMN)
                     )
                 } else {
                     UNREADABLE_CARD
@@ -907,16 +909,18 @@ private val SCHEDULE_PROJECTION = arrayOf(
 /**
  * The card columns the due check reads. Their names are spelled out because the API library Gaten
  * compiles against predates them: AnkiDroid maps "type" to the card's type code — 0 new, 1 learning,
- * 2 review, 3 relearning — and "due" to its raw due value, which is a Unix second only for a
- * learning card.
+ * 2 review, 3 relearning — "due" to its raw due value, which is a Unix second only for a learning
+ * card, and "reps" to how many times the card has been rated.
  */
-private val DUE_PROJECTION = arrayOf(CARD_TYPE_COLUMN, CARD_DUE_COLUMN)
+private val DUE_PROJECTION = arrayOf(CARD_TYPE_COLUMN, CARD_DUE_COLUMN, CARD_REPS_COLUMN)
 
 private val CARD_EXISTS_PROJECTION = arrayOf(FlashCardsContract.Card.DECK_ID)
 
 private const val CARD_TYPE_COLUMN = "type"
 
 private const val CARD_DUE_COLUMN = "due"
+
+private const val CARD_REPS_COLUMN = "reps"
 
 /** The schedule URI's own columns for setting a card aside, also newer than the API library. */
 private const val BURY_COLUMN = "buried"
