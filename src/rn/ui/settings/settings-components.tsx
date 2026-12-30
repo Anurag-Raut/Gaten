@@ -356,7 +356,12 @@ export function SwitchRow({
 }) {
   const {colors} = useTheme();
   return (
-    <View
+    <PressableScale
+      // The row is a larger target for the switch, which stays the one control a screen reader finds.
+      accessible={false}
+      focusable={false}
+      disabled={disabled}
+      onPress={() => onValueChange(!value)}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -390,7 +395,7 @@ export function SwitchRow({
         }}
         thumbColor={disabled ? colors.onDisabled : value ? colors.accent : colors.iconSecondary}
       />
-    </View>
+    </PressableScale>
   );
 }
 

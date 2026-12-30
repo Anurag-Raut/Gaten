@@ -19,7 +19,10 @@ import {useTheme} from "./theme";
 import {
   BOTTOM_BAR_HEIGHT,
   CONTENT_COLUMN,
+  EXIT_EASING_REANIMATED,
   FLOATING_BAR_ELEVATION,
+  MOVE_MS,
+  PAGE_EASING_REANIMATED,
   shape,
   spacing,
   typeScale,
@@ -49,8 +52,8 @@ export function Snackbar({
     >
       <Animated.View
         key={animationKey}
-        entering={FadeInDown.duration(220)}
-        exiting={FadeOutDown.duration(160)}
+        entering={FadeInDown.duration(MOVE_MS).easing(PAGE_EASING_REANIMATED)}
+        exiting={FadeOutDown.duration(160).easing(EXIT_EASING_REANIMATED)}
         accessibilityLiveRegion="polite"
         style={[styles.bar, {backgroundColor: colors.bottom, borderColor: colors.outlineVariant}]}
       >

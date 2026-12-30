@@ -35,7 +35,6 @@ import {
   Animated,
   BackHandler,
   Easing,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -1575,14 +1574,14 @@ function KanjiButton({
   children: ReactNode;
 }) {
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={`${character}, open kanji details`}
       accessibilityState={{selected}}
       onPress={() => onPress(character)}
     >
       {children}
-    </Pressable>
+    </PressableScale>
   );
 }
 

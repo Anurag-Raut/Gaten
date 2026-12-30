@@ -1045,7 +1045,7 @@ export function CaptionStyleScreen({onClose}: {onClose: () => void}) {
         </RuledRows>
 
         <View style={{marginTop: spacing.xl, borderBottomWidth: 1, borderBottomColor: colors.outlineVariant}}>
-          <Pressable
+          <PressableScale
             accessibilityRole="button"
             accessibilityLabel="More options"
             accessibilityState={{expanded: moreOpen}}
@@ -1059,7 +1059,7 @@ export function CaptionStyleScreen({onClose}: {onClose: () => void}) {
           >
             <Text style={[typeScale.titleMedium, {color: colors.onSurface}]}>More options</Text>
             <DisclosureChevron expanded={moreOpen} size={15} color={colors.fine} />
-          </Pressable>
+          </PressableScale>
           <Collapsible expanded={moreOpen}>
             <View style={{paddingBottom: spacing.m}}>
               <Text style={[typeScale.labelMedium, {color: colors.onSurfaceVariant, marginTop: spacing.s}]}>

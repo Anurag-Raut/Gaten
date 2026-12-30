@@ -50,7 +50,7 @@ import {InkIcon} from "../InkIcon";
 import {Button, Icon} from "../components";
 import {PressableScale} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
-import {spacing, typeScale} from "../tokens";
+import {MOVE_MS, spacing, typeScale} from "../tokens";
 import {useTheme} from "../theme";
 import {AnkiServiceMark, ToriiServiceMark} from "../home/HomeArtwork";
 import type {AnkiReviewButtons} from "../../native/GatenAnki";
@@ -63,9 +63,6 @@ const INK_EASING = ReanimatedEasing.bezier(0.2, 0, 0, 1);
 /** How long a nested screen takes to arrive, and how far it travels: 8 dp, per the design. */
 const ENTER_MS = 200;
 const ENTER_TRAVEL = 8;
-
-/** How long the progress line takes to reach a new value. */
-const PROGRESS_MS = 180;
 
 /** How far the typed answer moves on a wrong answer, and how long each leg of the shake takes. */
 const SHAKE_TRAVEL = 10;
@@ -321,7 +318,7 @@ export function ProgressLine({value, height = 2}: {value: number; height?: numbe
   useEffect(() => {
     progress.value = reducedMotion
       ? clamped
-      : withTiming(clamped, {duration: PROGRESS_MS, easing: INK_EASING});
+      : withTiming(clamped, {duration: MOVE_MS, easing: INK_EASING});
   }, [clamped, progress, reducedMotion]);
 
   const fill = useAnimatedStyle(() => ({width: `${progress.value * 100}%`}));

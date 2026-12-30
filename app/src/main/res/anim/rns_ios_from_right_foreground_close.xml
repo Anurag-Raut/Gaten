@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Replaces the react-native-screens resource of this name, whose timing JS cannot set.
+     The duration is MOVE_MS in src/rn/ui/tokens.ts. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="280"
+    android:interpolator="@interpolator/page_easing"
+    android:shareInterpolator="true">
+    <translate android:fromXDelta="0%" android:toXDelta="100%" />
+</set>

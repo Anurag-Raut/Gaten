@@ -23,6 +23,7 @@ import {
   CONTENT_COLUMN,
   EXIT_EASING_REANIMATED,
   FLOATING_BAR_ELEVATION,
+  MOVE_MS,
   PAGE_EASING_REANIMATED,
   contentInsetFor,
   shape,
@@ -157,7 +158,7 @@ export function UpdateBanner({visible}: {visible: boolean}) {
           entering={
             reducedMotion
               ? undefined
-              : FadeInDown.duration(220).easing(PAGE_EASING_REANIMATED)
+              : FadeInDown.duration(MOVE_MS).easing(PAGE_EASING_REANIMATED)
           }
           exiting={
             reducedMotion

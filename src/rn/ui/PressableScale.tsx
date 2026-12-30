@@ -5,13 +5,14 @@
  */
 
 /**
- * Shared Ink press feedback: a quiet opacity change, a tick from the phone, with a visible keyboard
- * focus ring. The Anki action also scales down while held and returns to full size on release.
+ * Shared Ink press feedback: the control sinks a few pixels under the finger and settles back on
+ * release, with a tick from the phone and a visible keyboard focus ring.
  */
 import React, {useState} from "react";
 import {
   Pressable,
   type PressableProps,
+  StyleSheet,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -23,17 +24,21 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import * as GatenHaptics from "../native/GatenHaptics";
-import {PRESS_EASING_REANIMATED} from "./tokens";
+import {PAGE_EASING_REANIMATED, PRESS_EASING_REANIMATED} from "./tokens";
 import {useTheme} from "./theme";
 
-const PRESSED_OPACITY = 0.72;
-const PRESS_MS = 100;
-/** Held scale for the Anki action; release restores its full size. */
-const PRESSED_SCALE = 0.98;
+const PRESSED_OPACITY = 0.8;
+/** Down at once, back softly: the finger is answered first and the eye follows the return. */
+const PRESS_IN_MS = 90;
+const PRESS_OUT_MS = 240;
+/** How far the held edges draw in, so a wide row and a small button sink by the same amount. */
+const PRESS_DEPTH = 4;
+/** The most a control may shrink: an icon button would lose too much of its glyph to the depth alone. */
+const MIN_PRESSED_SCALE = 0.92;
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-/** A control that scales down and eases its fill from [from] to [to] while held. */
+/** A control that eases its fill from [from] to [to] while held. */
 export interface PressScale {
   /** The resting fill, so the colour eases back to it on release. */
   from: string;
@@ -79,7 +84,7 @@ interface PressableScaleProps extends Omit<PressableProps, "style"> {
   style?: StyleProp<ViewStyle>;
   /** Draw the accent focus ring; off for controls whose platform focus highlight is unwanted. */
   showFocusRing?: boolean;
-  /** Scale and fill feedback for the Anki action. */
+  /** Ease the fill as well while held. */
   pressScale?: PressScale;
 }
 
@@ -92,6 +97,7 @@ export function PressableScale({
   onPress,
   onPressIn,
   onPressOut,
+  onLayout,
   onFocus,
   onBlur,
   ...rest
@@ -99,44 +105,42 @@ export function PressableScale({
   const {colors} = useTheme();
   const [focused, setFocused] = useState(false);
   const reducedMotion = useReducedMotion();
-  const opacity = useSharedValue(1);
   const progress = useSharedValue(0);
+  const width = useSharedValue(0);
+  const restingOpacity = Number(StyleSheet.flatten(style)?.opacity ?? 1);
 
   const settle = (pressed: boolean) => {
-    const to = pressed ? PRESSED_OPACITY : 1;
-    opacity.value = reducedMotion ? to : withTiming(to, {
-      duration: PRESS_MS,
-      easing: PRESS_EASING_REANIMATED,
+    const next = pressed ? 1 : 0;
+    progress.value = reducedMotion ? next : withTiming(next, {
+      duration: pressed ? PRESS_IN_MS : PRESS_OUT_MS,
+      easing: pressed ? PRESS_EASING_REANIMATED : PAGE_EASING_REANIMATED,
     });
-    if (pressScale) {
-      const next = pressed ? 1 : 0;
-      progress.value = reducedMotion ? next : withTiming(next, {
-        duration: PRESS_MS,
-        easing: PRESS_EASING_REANIMATED,
-      });
-    }
   };
-  const pressStyle = useAnimatedStyle(() => ({
-    opacity: disabled ? 1 : opacity.value,
-    ...(pressScale == null
-      ? null
-      : {
-          transform: [{scale: disabled || reducedMotion ? 1 : 1 + progress.value * (PRESSED_SCALE - 1)}],
-          // Animated fills persist when omitted, so explicitly restore the disabled background.
-          backgroundColor: disabled
-            ? colors.disabled
-            : interpolateColor(
-                progress.value,
-                [0, 1],
-                [pressScale.from, pressScale.to],
-              ),
-        }),
-  }));
+  const pressStyle = useAnimatedStyle(() => {
+    const held = disabled ? 0 : progress.value;
+    const sunk = width.value === 0 ? 1 : Math.max(MIN_PRESSED_SCALE, 1 - (2 * PRESS_DEPTH) / width.value);
+    return {
+      opacity: restingOpacity * (1 - held * (1 - PRESSED_OPACITY)),
+      transform: [{scale: reducedMotion ? 1 : 1 - held * (1 - sunk)}],
+      ...(pressScale == null
+        ? null
+        : {
+            // Animated fills persist when omitted, so explicitly restore the disabled background.
+            backgroundColor: disabled
+              ? colors.disabled
+              : interpolateColor(progress.value, [0, 1], [pressScale.from, pressScale.to]),
+          }),
+    };
+  });
 
   return (
     <AnimatedPressable
       {...rest}
       disabled={disabled}
+      onLayout={(event) => {
+        width.value = event.nativeEvent.layout.width;
+        onLayout?.(event);
+      }}
       onPressIn={(event) => {
         settle(true);
         onPressIn?.(event);

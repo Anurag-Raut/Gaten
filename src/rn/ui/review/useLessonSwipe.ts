@@ -19,7 +19,7 @@ import {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import {PAGE_EASING_REANIMATED, PAGE_SLIDE_DURATION_MS} from "../tokens";
+import {MOVE_MS, PAGE_EASING_REANIMATED} from "../tokens";
 import {FREQUENT_SWIPE_ACTIVATE_X, FREQUENT_SWIPE_FAIL_Y} from "../search/frequentLookups";
 import type {WaniKaniLessonSession} from "./review-store";
 import {teachBack, teachDone, teachForward} from "./wanikani-lesson-steps";
@@ -38,7 +38,7 @@ const ENTER_TRAVEL = 40;
 function cardEntering(forward: boolean) {
   return () => {
     "worklet";
-    const timing = {duration: PAGE_SLIDE_DURATION_MS, easing: PAGE_EASING_REANIMATED};
+    const timing = {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED};
     return {
       initialValues: {opacity: 0, transform: [{translateX: forward ? ENTER_TRAVEL : -ENTER_TRAVEL}]},
       animations: {
@@ -102,7 +102,7 @@ export function useLessonSwipe({
       const commits =
         success && (left ? canNext : canBack) && (flung || Math.abs(travel) > width * COMMIT_SHARE);
       if (!commits) {
-        offset.value = withTiming(0, {duration: PAGE_SLIDE_DURATION_MS, easing: PAGE_EASING_REANIMATED});
+        offset.value = withTiming(0, {duration: MOVE_MS, easing: PAGE_EASING_REANIMATED});
         return;
       }
       const step = left ? onNext : onStepBack;

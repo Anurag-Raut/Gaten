@@ -33,7 +33,6 @@ import {
 } from "react-native";
 import {GestureHandlerRootView} from "react-native-gesture-handler";
 import Animated, {
-  Easing,
   FadeIn,
   FadeOut,
   SlideInDown,
@@ -47,7 +46,15 @@ import {SafeAreaProvider, useSafeAreaInsets} from "react-native-safe-area-contex
 import {IconButton} from "../components";
 import {PressableScale} from "../PressableScale";
 import {useTheme, ThemeProvider} from "../theme";
-import {MAX_CONTENT_WIDTH, shape, spacing, typeScale} from "../tokens";
+import {
+  EXIT_EASING_REANIMATED,
+  MAX_CONTENT_WIDTH,
+  MOVE_MS,
+  PAGE_EASING_REANIMATED,
+  shape,
+  spacing,
+  typeScale,
+} from "../tokens";
 import {
   SEARCH_LIST_CONTENT,
   SearchField,
@@ -147,8 +154,8 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
   // gives up native text entry on close, and the accessibility tree follows the visible layer.
   useEffect(() => {
     searchProgress.value = withTiming(searchOpen ? 1 : 0, {
-      duration: reducedMotion ? 0 : 240,
-      easing: Easing.bezier(0.2, 0, 0, 1),
+      duration: reducedMotion ? 0 : MOVE_MS,
+      easing: PAGE_EASING_REANIMATED,
     });
     if (searchOpen) {
       setSearchVisit((visit) => visit + 1);
@@ -435,8 +442,8 @@ function LookupSheetRoot({sessionId}: {sessionId?: string}) {
         onPress={onBackdropPress}
       />
       <Animated.View
-        entering={reducedMotion ? undefined : SlideInDown}
-        exiting={reducedMotion ? undefined : SlideOutDown}
+        entering={reducedMotion ? undefined : SlideInDown.duration(MOVE_MS).easing(PAGE_EASING_REANIMATED)}
+        exiting={reducedMotion ? undefined : SlideOutDown.duration(200).easing(EXIT_EASING_REANIMATED)}
         onLayout={(event) => {
           panelFrame.current = event.nativeEvent.layout;
         }}
