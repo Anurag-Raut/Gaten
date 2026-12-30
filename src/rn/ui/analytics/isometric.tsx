@@ -22,7 +22,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import {useTheme} from "../theme";
-import {MOVE_MS, PAGE_EASING_REANIMATED, spacing, typeScale} from "../tokens";
+import {MOVE_MS, PAGE_EASING_REANIMATED, typeScale} from "../tokens";
 import {activityCountCaption, formatCount, type HeatmapCell, type HeatmapGrid} from "./model";
 
 type Rgb = readonly [number, number, number];
@@ -444,106 +444,8 @@ export function IsometricHeatmap({
   );
 }
 
-const COLUMN_MAX_H = 92;
-const COLUMN_W = 38;
-const COLUMN_DX = 8;
-const COLUMN_DY = 9;
-const REST_TONE = 0.2;
-/** A column chart's height at font scale 1: the count, the tallest column and the label. */
-export const COLUMNS_HEIGHT = COLUMN_MAX_H + COLUMN_DY + 20 + 6 + 17 + 6;
-
-export interface ChartColumn {
-  key: string;
-  label: string;
-  value: number;
-  /** The value as the chart writes it. */
-  text: string;
-  /** The accent strength, 0 to 1. */
-  strength: number;
-  spoken?: string;
-}
-
-/** A few labelled columns on one floor, in the same light as the study landscape. */
-export function ColumnChart({
-  columns,
-  whole,
-  entrance,
-}: {
-  columns: ChartColumn[];
-  /** The value of a full column: what a column lacks of it is drawn as a pale block on top. */
-  whole?: number;
-  entrance: SharedValue<number>;
-}): React.JSX.Element {
-  const {colors, dark} = useTheme();
-  const palette = isometricPalette(colors.accent, colors.background, dark);
-  const peak = whole ?? Math.max(1, ...columns.map((column) => column.value));
-  const grow = useAnimatedStyle(() => ({transform: [{scaleY: Math.max(0.001, entrance.value)}]}));
-  const appear = useAnimatedStyle(() => ({opacity: entrance.value}));
-  return (
-    <View style={styles.columns}>
-      {columns.map((column) => {
-        const h = column.value <= 0 ? 0 : Math.max(3, (COLUMN_MAX_H * column.value) / peak);
-        const rest = whole == null || h === 0 ? 0 : COLUMN_MAX_H - h;
-        const height = h + rest + COLUMN_DY;
-        const paths = isoBlockPaths(0, height, COLUMN_W, h, COLUMN_DX, COLUMN_DY);
-        const shade = palette.tone(column.strength);
-        const restPaths = isoBlockPaths(0, height - h, COLUMN_W, rest, COLUMN_DX, COLUMN_DY);
-        const restShade = palette.tone(REST_TONE);
-        return (
-          <View
-            key={column.key}
-            accessible
-            accessibilityLabel={column.spoken ?? `${column.label}, ${column.text}`}
-            style={styles.column}
-          >
-            <Animated.Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={[typeScale.labelLarge, {color: colors.onSurface}, appear]}
-            >
-              {column.text}
-            </Animated.Text>
-            <Animated.View style={[styles.columnBlock, {height}, grow]}>
-              <Svg width={COLUMN_W + COLUMN_DX} height={height}>
-                {h === 0 ? (
-                  <Path d={isoFloorPath(0, height, COLUMN_W, COLUMN_DX, COLUMN_DY)} fill={palette.floor} />
-                ) : (
-                  <>
-                    <Path d={paths.side} fill={shade.side} />
-                    <Path d={paths.front} fill={shade.front} />
-                    {rest > 0 ? (
-                      <>
-                        <Path d={restPaths.side} fill={restShade.side} />
-                        <Path d={restPaths.front} fill={restShade.front} />
-                        <Path d={restPaths.top} fill={restShade.top} />
-                      </>
-                    ) : (
-                      <Path d={paths.top} fill={shade.top} />
-                    )}
-                  </>
-                )}
-              </Svg>
-            </Animated.View>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}
-            >
-              {column.label}
-            </Text>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   heatmap: {width: "100%", aspectRatio: ISOMETRIC_HEATMAP_ASPECT},
   blockRow: {position: "absolute", width: "100%", height: `${(ROW_H / VB_H) * 100}%`, transformOrigin: "bottom"},
   calloutLine: {position: "absolute", width: 1},
-  columns: {flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: spacing.xs},
-  column: {flex: 1, minWidth: 0, alignItems: "center", gap: 6},
-  columnBlock: {width: COLUMN_W + COLUMN_DX, transformOrigin: "bottom"},
 });

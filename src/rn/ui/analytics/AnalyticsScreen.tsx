@@ -46,14 +46,12 @@ import {
   type SourceTone,
 } from "./ink";
 import {
-  COLUMNS_HEIGHT,
-  ColumnChart,
   ISOMETRIC_HEATMAP_ASPECT,
   IsometricHeatmap,
   SOURCE_TONES,
   isometricPalette,
-  type ChartColumn,
 } from "./isometric";
+import {AccuracyCube, CountRow, DeckChart, LevelBoard, RidgeChart, solidHeights} from "./solids";
 import {ForecastChart} from "./wanikani-charts";
 import {useWaniKaniActivity} from "./useWaniKaniActivity";
 import {
@@ -425,17 +423,6 @@ function downstreamMessage(read: SourceRead<unknown>, empty: string): string {
   return empty;
 }
 
-/** Stages in the order a card passes them, each a step stronger than the one before. */
-function stageColumns(stages: {key: string; label: string; count: number}[]): ChartColumn[] {
-  return stages.map(({key, label, count}, index) => ({
-    key,
-    label,
-    value: count,
-    text: formatCount(count),
-    strength: 0.24 + (0.76 * index) / Math.max(1, stages.length - 1),
-  }));
-}
-
 /** One source's twelve weeks above the landscape, keyed by the tone its blocks wear. */
 function ActivityTotal({
   name,
@@ -538,10 +525,7 @@ export function AnalyticsScreen({
   const {colors, dark} = useTheme();
   const insets = useSafeAreaInsets();
   const {width, fontScale} = useWindowDimensions();
-  // Each loading slot is as tall as the numbers that replace it: its height at font scale 1, plus its
-  // text lines at the reader's own scale.
-  const columnsHeight = COLUMNS_HEIGHT + 26 * (fontScale - 1);
-  const metricChartHeight = 221 + 38 * (fontScale - 1);
+  const heights = solidHeights(width - 2 * contentInsetFor(width), fontScale);
   const focused = useIsFocused();
   const anki = useAnkiStats(focused);
   const wanikani = useWaniKaniStats();
@@ -797,17 +781,17 @@ export function AnalyticsScreen({
         >
           {ankiData == null ? (
             <SourceState read={ankiState} art={AnkiConnectionArt} loadingTitle="Checking Anki"
-              loadingDetail="Checking collection access." loadingMinHeight={columnsHeight} />
+              loadingDetail="Checking collection access." loadingMinHeight={heights.deck} />
           ) : collectionCounts == null ? (
             <InlineUnavailable>Anki would not answer the card-state searches.</InlineUnavailable>
           ) : (
-            <ColumnChart
-              columns={stageColumns([
-                {key: "new", label: "New", count: collectionCounts.new},
-                {key: "learning", label: "Learning", count: collectionCounts.learning},
-                {key: "young", label: "Young", count: collectionCounts.young},
-                {key: "mature", label: "Mature", count: collectionCounts.mature},
-              ])}
+            <DeckChart
+              layers={[
+                {key: "new", label: "New", count: collectionCounts.new, strength: 0.24},
+                {key: "learning", label: "Learning", count: collectionCounts.learning, strength: 0.5},
+                {key: "young", label: "Young", count: collectionCounts.young, strength: 0.74},
+                {key: "mature", label: "Mature", count: collectionCounts.mature, strength: 1},
+              ].map((layer) => ({...layer, text: formatCount(layer.count)}))}
               entrance={ankiEntrance}
             />
           )}
@@ -828,11 +812,16 @@ export function AnalyticsScreen({
         >
           {wkData == null ? (
             <SourceState read={wkState} art={WaniKaniConnectionArt} loadingTitle="Connecting"
-              loadingDetail="Checking your WaniKani account." loadingMinHeight={columnsHeight} />
+              loadingDetail="Checking your WaniKani account." loadingMinHeight={heights.board} />
           ) : activeSubjects == null ? (
             <InlineUnavailable>WaniKani answered no SRS stages.</InlineUnavailable>
           ) : (
-            <ColumnChart columns={stageColumns(active)} entrance={wkEntrance} />
+            <>
+              <LevelBoard level={wkData.level} levels={wkData.maxLevelGranted || 60} entrance={wkEntrance} />
+              <CountRow
+                figures={active.map((stage) => ({key: stage.key, label: stage.label, text: formatCount(stage.count)}))}
+              />
+            </>
           )}
         </ServiceSection>
 
@@ -876,7 +865,7 @@ export function AnalyticsScreen({
             <AnalyticsEmpty
               art={AccuracyArt}
               message={downstreamMessage(wkState, "Answer accuracy will appear here.")}
-              minHeight={wkState.state === "loading" ? metricChartHeight : undefined}
+              minHeight={wkState.state === "loading" ? heights.cube : undefined}
             />
           ) : overall == null ? (
             <InlineUnavailable>Accuracy unavailable.</InlineUnavailable>
@@ -900,19 +889,13 @@ export function AnalyticsScreen({
                   entrance={wkEntrance}
                 />
               </View>
-              <ColumnChart
-                whole={1}
-                columns={[
-                  {key: "meaning", name: "Meaning", strength: 1, ...meaning},
-                  {key: "reading", name: "Reading", strength: 1, ...reading},
-                  ...subjects.map((subject) => ({...subject, strength: SOURCE_TONES.anki})),
-                ].map(({key, name, strength, share, label}) => ({
-                  key,
-                  label: name,
-                  value: share ?? 0,
-                  text: label,
-                  strength,
-                }))}
+              <AccuracyCube
+                share={overall.share}
+                figures={[
+                  {key: "meaning", label: "Meaning", text: meaning.label},
+                  {key: "reading", label: "Reading", text: reading.label},
+                  ...subjects.map((subject) => ({key: subject.key, label: subject.name, text: subject.label})),
+                ]}
                 entrance={wkEntrance}
               />
             </>
@@ -928,7 +911,7 @@ export function AnalyticsScreen({
             <AnalyticsEmpty
               art={LevelProgressArt}
               message={downstreamMessage(wkState, "Your level history will appear here.")}
-              minHeight={wkState.state === "loading" ? metricChartHeight : undefined}
+              minHeight={wkState.state === "loading" ? heights.ridge : undefined}
             />
           ) : history == null ? (
             <InlineUnavailable>Level history unavailable.</InlineUnavailable>
@@ -956,13 +939,12 @@ export function AnalyticsScreen({
                 />
               </View>
               {levelRows.length > 0 ? (
-                <ColumnChart
-                  columns={levelRows.map((row) => ({
+                <RidgeChart
+                  points={levelRows.map((row) => ({
                     key: String(row.level),
                     label: row.current ? "So far" : `Level ${row.level}`,
                     value: row.days,
                     text: `${row.days.toFixed(1)}d`,
-                    strength: row.current ? 1 : 0.4,
                     spoken: `Level ${row.level}: ${row.days.toFixed(1)} days${row.current ? ", so far" : ""}`,
                   }))}
                   entrance={wkEntrance}
