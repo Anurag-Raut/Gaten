@@ -124,12 +124,14 @@ internal fun todayStudy(
     val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
     val reviewed = HashSet<Int>()
     ledger.filter { it.createdAt >= start }.mapTo(reviewed) { it.subjectId }
-    pending.filter { it.completedAt >= start }.mapTo(reviewed) { it.subjectId }
+    val (lessons, reviews) = pending.filter { it.completedAt >= start }.partition { it.lesson }
+    reviews.mapTo(reviewed) { it.subjectId }
     seen?.events.orEmpty().filter { it.at >= start }.mapTo(reviewed) { it.subjectId }
     return WaniKaniTodayStudy(
         date = today.toString(),
         reviewed = reviewed.size,
-        lessons = assignments.count { !it.hidden && it.startedAt >= start },
+        lessons = (assignments.filter { !it.hidden && it.startedAt >= start }.map { it.id } +
+            lessons.map { it.assignmentId }).distinct().size,
         synced = synced
     )
 }

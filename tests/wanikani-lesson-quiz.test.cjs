@@ -37,8 +37,9 @@ async function openQuiz(items, wk = {}) {
       cached: false, stale: false,
     }),
     readingAnswer: async (typed) => typed,
-    lessonsQueue: async () => ({status: 'available', items, batchSize: items.length}),
-    startLesson: async (id) => { starts.push(id); return {status: 'started'}; },
+    lessonsQueue: async (budget, except = []) =>
+      except.length > 0 ? {status: 'empty'} : {status: 'available', items, batchSize: items.length},
+    queueLessonStart: async (id) => { starts.push(id); return {status: 'queued'}; },
     saveLessonProgress: async (progress) => { saves.push(progress); return true; },
     ...wk,
   });
@@ -47,7 +48,13 @@ async function openQuiz(items, wk = {}) {
   await until(() => store.getState().step.kind === 'wkHome' && !store.getState().busy && !store.getState().step.refreshing, 'hub');
   store.startLessons();
   await until(() => store.getState().step.kind === 'wkLesson' && !store.getState().busy, 'lesson');
-  while (session(store).phase === 'teaching') store.lessonNext();
+  const real = Math.random;
+  Math.random = () => 0.9999; // keeps the quiz in subject order
+  try {
+    while (session(store).phase === 'teaching') store.lessonNext();
+  } finally {
+    Math.random = real;
+  }
   return {store, starts, saves, module: loaded};
 }
 
@@ -70,13 +77,20 @@ const right = (store) => answer(store, session(store).part === 'meaning' ? 'moun
 const wrong = (store) => answer(store, session(store).part === 'meaning' ? 'river' : 'かわ');
 
 test('a missed prompt moves two back, to the end when fewer remain, or stays when alone', () => {
-  assert.deepEqual(steps.requeueMissed(['a', 'b', 'c', 'd', 'e']), ['b', 'c', 'a', 'd', 'e']);
-  assert.deepEqual(steps.requeueMissed(['a', 'b']), ['b', 'a']);
-  assert.deepEqual(steps.requeueMissed(['a']), ['a']);
+  const requeue = (order) => steps.requeueMissed(
+    order.split(' ').map((name) => ({index: name.charCodeAt(0), part: name.length > 1 ? 'reading' : 'meaning'})),
+  ).map(({index, part}) => String.fromCharCode(index) + (part === 'reading' ? "'" : '')).join(' ');
+  assert.equal(requeue('a b c d e'), 'b c a d e');
+  assert.equal(requeue('a b'), 'b a');
+  assert.equal(requeue('a'), 'a');
+  assert.equal(requeue("a b a' c d"), "b a' c a d", 'not right after its own reading');
+  assert.equal(requeue("a b c a' d e"), "b c a' d a e", 'not right before its own reading');
+  assert.equal(requeue("a b c a'"), "b a c a'", 'sooner when every later place is beside it');
+  assert.equal(requeue("a b a'"), "b a' a", 'beside it when nothing else is left');
   assert.deepEqual(steps.requeueMissed([]), []);
 });
 
-test('the quiz starts as before: each subject meaning then reading, meaning alone without one', async () => {
+test('the quiz asks each subject its meaning and its reading, or the meaning alone without one', async () => {
   const {store} = await openQuiz([lessonItem(1), lessonItem(2, {type: 'radical', readings: []}), lessonItem(3, {type: 'kana_vocabulary', readings: []})]);
   assert.deepEqual(ids(session(store)), ['1:m', '1:r', '2:m', '3:m']);
 });
@@ -211,7 +225,7 @@ test('a record from before the queue resumes from its position', async () => {
 test('a pending start survives a restart as one to send again', async () => {
   const items = [lessonItem(1), lessonItem(2)];
   let settle;
-  const {store, saves, module} = await openQuiz(items, {startLesson: () => new Promise((r) => { settle = r; })});
+  const {store, saves, module} = await openQuiz(items, {queueLessonStart: () => new Promise((r) => { settle = r; })});
   await right(store);
   store.lessonEntry('やま');
   store.lessonCheck();
@@ -221,7 +235,7 @@ test('a pending start survives a restart as one to send again', async () => {
   assert.equal(restored.quizIndex, 0);
   assert.equal(restored.part, 'reading');
   assert.equal(module.savedLessonOf(restored).startPending, true);
-  settle({status: 'started'});
+  settle({status: 'queued'});
 });
 
 test('the hub counts the subjects still owed, in memory and from the device', async () => {
@@ -317,4 +331,123 @@ test('a non-kana entry that is not English keeps the plain refusal, and wrong ka
   await answer(store, 'のむ');
   assert.equal(session(store).phase, 'reviewed');
   assert.equal(session(store).incorrectReading, 1);
+});
+
+test('the quiz is shuffled, and never asks both parts of a subject in a row when it can avoid it', () => {
+  const batch = [1, 2, 3, 4, 5].map((id) => lessonItem(id, id === 3 ? {readings: []} : {}));
+  const key = (prompt) => `${prompt.index}:${prompt.part}`;
+  const all = steps.lessonQuizQueue(batch).map(key).sort();
+  const orders = new Set();
+  for (let run = 0; run < 200; run += 1) {
+    const queue = steps.shuffledLessonQuiz(batch);
+    assert.deepEqual(queue.map(key).sort(), all, 'every question once');
+    assert.ok(queue.every((prompt, at) => at === 0 || prompt.index !== queue[at - 1].index));
+    orders.add(queue.map(key).join());
+  }
+  assert.ok(orders.size > 100, 'no fixed pattern');
+  assert.equal(steps.shuffledLessonQuiz([lessonItem(1)]).length, 2, 'one subject still asks both');
+});
+
+test('the progress line fills once while learning, then again from empty while quizzed', async () => {
+  const items = [lessonItem(1), lessonItem(2)];
+  const at = (patch) => steps.lessonProgress({
+    batch: items, phase: 'teaching', teachIndex: 0, teachStep: 0,
+    done: items.map(() => ({meaning: false, reading: false})), ...patch,
+  });
+  assert.equal(at({}), 0);
+  assert.equal(at({teachStep: 1}), 0.25);
+  assert.equal(at({teachIndex: 1}), 0.5, 'one of two cards learned');
+  const {store} = await openQuiz(items);
+  assert.equal(steps.lessonProgress(session(store)), 0, 'the quiz starts from empty');
+  await right(store);
+  assert.equal(steps.lessonProgress(session(store)), 0.25);
+  await right(store);
+  assert.equal(steps.lessonProgress(session(store)), 0.5, 'one of two cards quizzed');
+});
+
+/** A quiz over subject 1 whose queue answers [batches] in turn for the batches after it. */
+async function openRun(batches, wk = {}) {
+  const reads = [];
+  const run = await openQuiz([lessonItem(1, {readings: []})], {
+    lessonsQueue: async (budget, except = []) => {
+      reads.push({budget, except});
+      const items = reads.length === 1 ? [lessonItem(1, {readings: []})] : batches[reads.length - 2];
+      return items == null ? {status: 'empty'} : {status: 'available', items, batchSize: 5};
+    },
+    ...wk,
+  });
+  return {...run, reads};
+}
+const kind = (store) => store.getState().step.kind;
+
+test('a finished batch runs straight on into the next one, read ahead during its quiz', async () => {
+  const {store, reads, starts} = await openRun([[lessonItem(2, {readings: []})]]);
+  await until(() => reads.length === 2, 'read ahead');
+  assert.deepEqual(reads[1], {budget: 14, except: [1001]}, 'the batch being quizzed is left out and spent');
+  const seen = [];
+  store.subscribe((state) => seen.push(state.step.kind));
+  store.lessonEntry('mountain');
+  store.lessonCheck();
+  await until(() => kind(store) === 'wkLesson' && session(store).batch[0].subjectId === 2, 'next batch');
+  assert.equal(session(store).phase, 'teaching');
+  assert.ok(!seen.includes('wkHome'), 'the hub is never shown between batches');
+  assert.deepEqual(starts, [1001]);
+  store.lessonNext();
+  store.lessonEntry('mountain');
+  store.lessonCheck();
+  await until(() => kind(store) === 'wkHome', 'the queue is empty');
+  assert.deepEqual(starts, [1001, 1002]);
+});
+
+test('the run ends at the daily goal, at the Apprentice pause, and when the next batch cannot be read', async () => {
+  const paused = {apprentice: 9, apprenticeLimit: 5, paused: true, batchSize: 5, saved: null};
+  for (const label of ['goal', 'pause', 'offline']) {
+    let done = false;
+    const {store} = await openRun(label === 'offline' ? [] : [[lessonItem(2, {readings: []})]], {
+      getLearningPreferences: async () => ({dailyLimit: label === 'goal' ? 1 : 15, learnedToday: Number(done)}),
+      lessonOverview: async () => (label === 'pause' && done ? paused : null),
+    });
+    done = true;
+    store.lessonEntry('mountain');
+    store.lessonCheck();
+    await until(() => kind(store) === 'wkHome', label);
+    assert.equal(store.getState().step.pausedLesson, null, label);
+  }
+});
+
+test('leaving while the next batch is still being read never brings the finished one back', async () => {
+  let answer;
+  const {store} = await openRun([], {
+    lessonsQueue: async (budget, except = []) => except.length === 0
+      ? {status: 'available', items: [lessonItem(1, {readings: []})], batchSize: 5}
+      : new Promise((resolve) => { answer = resolve; }),
+  });
+  await until(() => answer != null, 'read ahead');
+  store.lessonEntry('mountain');
+  store.lessonCheck();
+  await until(() => session(store).phase === 'starting' && idle(store), 'waiting');
+  store.openWaniKani();
+  await until(() => kind(store) === 'wkHome', 'hub');
+  assert.equal(store.getState().step.pausedLesson, null);
+  answer({status: 'available', items: [lessonItem(2)], batchSize: 5});
+  for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+  assert.equal(kind(store), 'wkHome');
+});
+
+test('a read-ahead that failed is tried once more when the batch is done', async () => {
+  let reads = 0;
+  const {store} = await openRun([], {
+    lessonsQueue: async (budget, except = []) => {
+      if (except.length === 0) return {status: 'available', items: [lessonItem(1, {readings: []})], batchSize: 5};
+      reads += 1;
+      return reads === 1
+        ? {status: 'failed', failure: 'OFFLINE'}
+        : {status: 'available', items: [lessonItem(2)], batchSize: 5};
+    },
+  });
+  await until(() => reads === 1, 'first try');
+  store.lessonEntry('mountain');
+  store.lessonCheck();
+  await until(() => kind(store) === 'wkLesson' && session(store).batch[0].subjectId === 2, 'next batch');
+  assert.equal(reads, 2);
 });

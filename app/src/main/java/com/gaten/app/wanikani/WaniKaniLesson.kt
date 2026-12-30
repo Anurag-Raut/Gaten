@@ -153,28 +153,6 @@ sealed interface WaniKaniLessonQueue {
     ) : WaniKaniLessonQueue
 }
 
-/** What starting a lesson answered. The same outcomes a finished review has, for the same reasons. */
-sealed interface WaniKaniLessonStart {
-
-    /** WaniKani moved the assignment out of the lessons queue: the subject is now in reviews. */
-    data object Started : WaniKaniLessonStart
-
-    /** No token is configured. */
-    data object NeedsToken : WaniKaniLessonStart
-
-    /** WaniKani rejected the stored token: the user has to reconnect. */
-    data object AuthRejected : WaniKaniLessonStart
-
-    /**
-     * The lesson was not started: [failure] says why, and [retryAfterSeconds] how long to wait when
-     * WaniKani asked for one. A start that failed is never retried on our own.
-     */
-    data class Unreachable(
-        val failure: WaniKaniFailure,
-        val retryAfterSeconds: Long? = null
-    ) : WaniKaniLessonStart
-}
-
 /** What asking to resume an unfinished batch answered. */
 sealed interface WaniKaniLessonResume {
 
