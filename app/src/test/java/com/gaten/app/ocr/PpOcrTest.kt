@@ -124,9 +124,21 @@ class PpOcrTest {
         // The names are the paths PpOcrEngine opens inside the pack; the sizes are what
         // PpOcrPack.completeDir checks, so a wrong number would either read a half-delivered pack as
         // installed or never accept a complete one.
-        assertEquals(listOf("rec.onnx", "dict.txt"), files.map { it.name })
-        assertEquals(76_757_745L, files.first { it.name == PpOcrModel.MODEL_FILE }.size)
+        assertEquals(listOf("rec.onnx", "rec.onnx.data", "dict.txt"), files.map { it.name })
+        assertEquals(138_214L, files.first { it.name == PpOcrModel.MODEL_FILE }.size)
+        assertEquals(76_750_080L, files.first { it.name == PpOcrModel.MODEL_DATA_FILE }.size)
         assertEquals(75_943L, files.first { it.name == PpOcrModel.DICT_FILE }.size)
+
+        // Legacy monolithic layout stays pinned for packs delivered before external-data splitting.
+        assertEquals(listOf("rec.onnx", "dict.txt"), PpOcrModel.legacyFiles.map { it.name })
+        assertEquals(76_757_745L, PpOcrModel.legacyFiles.first { it.name == PpOcrModel.MODEL_FILE }.size)
+        assertEquals(75_943L, PpOcrModel.legacyFiles.first { it.name == PpOcrModel.DICT_FILE }.size)
+
+        // Detector split and legacy layouts.
+        assertEquals(listOf("det.onnx", "det.onnx.data"), PpOcrModel.detectorFiles.map { it.name })
+        assertEquals(110_048L, PpOcrModel.detectorFiles.first { it.name == PpOcrModel.DET_FILE }.size)
+        assertEquals(62_074_880L, PpOcrModel.detectorFiles.first { it.name == PpOcrModel.DET_DATA_FILE }.size)
+        assertEquals(62_032_837L, PpOcrModel.legacyDetectorFile.size)
 
         // And the size the settings screen advertises as the download is exactly their sum.
         assertEquals(PpOcrModel.Engine.MEDIUM.approximateDownloadBytes, files.sumOf { it.size })

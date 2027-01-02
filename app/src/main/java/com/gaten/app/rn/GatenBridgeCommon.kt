@@ -34,15 +34,10 @@ internal fun rejectFailure(promise: Promise, failure: AnkiReviewFailure, detail:
  */
 internal object GatenDictStore {
     private val mutex = Mutex()
-    private var repository: JmdictRepository? = null
     private var examples: ExampleRepository? = null
 
-    suspend fun repository(context: Context): JmdictRepository {
-        repository?.let { return it }
-        return mutex.withLock {
-            repository ?: JmdictRepository.open(context.applicationContext).also { repository = it }
-        }
-    }
+    suspend fun repository(context: Context): JmdictRepository =
+        JmdictRepository.shared(context)
 
     /**
      * The app's one open [ExampleRepository], extracted from the bundled Tanaka Corpus on first use

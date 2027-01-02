@@ -58,10 +58,10 @@ internal data class PpOcrPackState(
 }
 
 /**
- * Google Play's fast-follow asset pack for the optional PP-OCRv6 Medium model.
+ * Google Play's on-demand asset pack for the optional PP-OCRv6 Medium model.
  *
- * On a Play install the `:ppocr` pack carries `pp-ocr/medium/rec.onnx` and `dict.txt`; Play fetches
- * it after install — without the reader opening Settings — and verifies every byte of the transfer,
+ * On a Play install the `:ppocr` pack carries `pp-ocr/medium/rec.onnx`, `dict.txt`, and optional
+ * `det.onnx`; Play fetches it when the user requests it and verifies every byte of the transfer,
  * so [PpOcrModel] hands ONNX Runtime files straight out of the pack's directory. This is the model's
  * only delivery path: a build Play did not install (a sideloaded APK, an image without Play) has no
  * pack to read and, per [PpOcrModel.download], cannot install the engine at all.
@@ -69,8 +69,8 @@ internal data class PpOcrPackState(
  * Play reports a fetch as soon as it has *accepted* it: `fetch()` resolving means "the request is
  * queued", not "the files are on disk". Completion is the pack reaching [AssetPackStatus.COMPLETED],
  * which is why a state listener is registered before anything is requested or queried, and why
- * [isTransferring] reads the live state rather than an in-module flag — a fast-follow download can
- * start before this process exists and outlive it, so only Play knows whether one is running.
+ * [isTransferring] reads the live state rather than an in-module flag — an on-demand download can
+ * outlive this process or predate a new module instance, so only Play knows whether one is running.
  */
 internal object PpOcrPack {
     private const val TAG = "GatenOcr"
@@ -272,8 +272,8 @@ internal object PpOcrPack {
 
     /**
      * True when the app was installed from Google Play, the only channel that can deliver the pack.
-     * Read from the package manager rather than asked of Play Core, so a sideloaded build goes
-     * straight to the in-app downloader instead of waiting on a pack that cannot exist.
+     * Read from the package manager rather than asked of Play Core, so a sideloaded build fails
+     * fast instead of waiting on a pack that cannot exist.
      */
     fun isPlayInstall(context: Context): Boolean = PlayInstall.isPlayInstall(context) { e ->
         Log.w(TAG, "Could not read the installer of ${context.packageName}", e)

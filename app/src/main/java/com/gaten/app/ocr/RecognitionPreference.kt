@@ -13,7 +13,7 @@ import android.content.Context
  *
  * [ML_KIT] is the default and always available: its Japanese recognizer is bundled, so a fresh
  * install reads with nothing to download. [PP_MEDIUM] is the optional engine — an explicit install
- * in Settings that works offline afterwards (Google Play's fast-follow asset pack on a Play install,
+ * in Settings that works offline afterwards (Google Play's on-demand asset pack on a Play install,
  * the in-app downloader otherwise) — so the mode can be selected before its model is installed, and
  * a selected engine that is missing, fails, or returns nothing usable falls back to ML Kit at read
  * time. It is the recommended engine: it suits ordinary screen and novel text. The mode is the

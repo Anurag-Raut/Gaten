@@ -193,32 +193,28 @@ internal class CaptionLookupController(
 
     private suspend fun scanLineWords(lineText: String, charOffset: Int): Pair<List<ScannedWord>, Int?> {
         val repo = try {
-            JmdictRepository.open(service)
+            JmdictRepository.shared(service)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
-        return try {
-            val cache = HashMap<String, List<DictEntry>>()
-            val lookup: (String) -> List<DictEntry> = { term ->
-                cache.getOrPut(term) { repo?.lookup(term).orEmpty() }
-            }
-            val start = charOffset.coerceIn(0, (lineText.length - 1).coerceAtLeast(0))
-            val end = (start + 1).coerceAtMost(lineText.length)
-            val tapped = WordScanner.scanLine(lineText, start, end, lookup)
-            val all = WordScanner.scan(lineText, lookup)
-            val combined = if (tapped.isNotEmpty()) {
-                (tapped + all).distinctBy { it.surface to it.start }
-            } else {
-                all
-            }
-            val words = combined.map { it.copy(context = lineText) }
-            val touched = if (tapped.isNotEmpty()) 0 else null
-            words to touched
-        } finally {
-            repo?.close()
+        val cache = HashMap<String, List<DictEntry>>()
+        val lookup: (String) -> List<DictEntry> = { term ->
+            cache.getOrPut(term) { repo?.lookup(term).orEmpty() }
         }
+        val start = charOffset.coerceIn(0, (lineText.length - 1).coerceAtLeast(0))
+        val end = (start + 1).coerceAtMost(lineText.length)
+        val tapped = WordScanner.scanLine(lineText, start, end, lookup)
+        val all = WordScanner.scan(lineText, lookup)
+        val combined = if (tapped.isNotEmpty()) {
+            (tapped + all).distinctBy { it.surface to it.start }
+        } else {
+            all
+        }
+        val words = combined.map { it.copy(context = lineText) }
+        val touched = if (tapped.isNotEmpty()) 0 else null
+        return words to touched
     }
 
     private fun showLookupWindow(lineText: String, words: List<ScannedWord>, touched: Int?) {

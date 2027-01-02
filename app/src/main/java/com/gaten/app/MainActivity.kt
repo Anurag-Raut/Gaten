@@ -82,7 +82,7 @@ class MainActivity : ReactActivity() {
     override fun onResume() {
         super.onResume()
         ReactHostLifecycle.onActivityResumed(this)
-        // Play's fast-follow download keeps running while Gaten is in the background; re-reading its
+        // Play's on-demand download keeps running while Gaten is in the background; re-reading its
         // state here is what lets a settings screen opened later report the truth immediately.
         PpOcrPack.refresh(this)
     }

@@ -38,7 +38,7 @@
          client, is cached on the device, and is never sent anywhere else.
 
          The OCR model no longer downloads anything in-app. On a Play install the optional PP-OCRv6
-         Medium model arrives through Google Play's own fast-follow asset pack (ocr/PpOcrPack.kt),
+         Medium model arrives through Google Play's own on-demand asset pack (ocr/PpOcrPack.kt),
          which Play fetches and verifies; Gaten only reads the installed files, and an install Play
          did not make cannot get the engine at all — so this permission is not used by the OCR path.
 

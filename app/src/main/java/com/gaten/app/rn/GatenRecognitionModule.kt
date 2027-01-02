@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The text recognition settings bridge: the selected mode, install state for every engine (the
  * bundled ML Kit and the optional PP-OCRv6 Medium), and the explicit download that asks Google Play
  * for the optional engine's asset pack. The bundled ML Kit has no download, and PP-OCRv6 Medium ships
- * no weights in the APK: on a Play install it arrives through Play's `ppocr` fast-follow asset pack,
+ * no weights in the APK: on a Play install it arrives through Play's `ppocr` on-demand asset pack,
  * and on an install Play did not make it cannot be installed at all.
  *
  * Every call that touches storage runs on [Dispatchers.IO]. The reader confirms the download in the
@@ -64,7 +64,7 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
 
     init {
         GatenBridgeEmitter.attach(reactContext)
-        // Watch Play's pack state for the life of the module. A fast-follow transfer can start, and
+        // Watch Play's pack state for the life of the module. An on-demand transfer can keep running, and
         // finish, while no screen is listening; progress and the completion's auto-select are native
         // decisions, not something a mounted screen has to be present for.
         scope.launch { observePack() }
@@ -212,7 +212,7 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
     private fun onPackState(context: Context, state: PpOcrPackState) {
         when {
             state.isActivelyTransferring -> {
-                // A fast-follow transfer can predate the module; opening here is what makes its
+                // An on-demand transfer can predate the module; opening here is what makes its
                 // completion eligible for auto-select without any screen having requested it.
                 RecognitionPreference.beginDownloadWindow(context)
                 reportProgress(state)
@@ -291,7 +291,7 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
 
     private suspend fun settings(context: Context): WritableMap {
         // Awaited, not fired and forgotten: this read is what the settings screen shows, and a
-        // refresh that resolved after it would report a live fast-follow transfer as not
+        // refresh that resolved after it would report a live on-demand transfer as not
         // downloading — a claim the JS side never re-checks on its own.
         PpOcrPack.refreshNow(context)
         val map = Arguments.createMap()
@@ -309,7 +309,7 @@ class GatenRecognitionModule(reactContext: ReactApplicationContext) :
         }
         map.putArray("engines", engines)
         // In-flight work comes from two places: a request this module is running, and Play's own
-        // fast-follow transfer, which can have started before this module existed and outlives the
+        // on-demand transfer, which can have started before this module existed and outlives the
         // process. Both are reported, so a settings screen opened mid-transfer still shows the
         // engine downloading instead of offering a second Download.
         val inFlight = LinkedHashSet<String>()

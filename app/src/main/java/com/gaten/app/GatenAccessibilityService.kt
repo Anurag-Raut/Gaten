@@ -32,6 +32,7 @@ import android.widget.Toast
 import com.gaten.app.captions.CaptionProjectionActivity
 import com.gaten.app.captions.LiveCaptionService
 import com.gaten.app.data.BitmapRepository
+import com.gaten.app.dict.SentenceFurigana
 import com.gaten.app.lifecycle.CaptureToken
 import com.gaten.app.lifecycle.DisplayGeometry
 import com.gaten.app.lifecycle.DisplayOrientation
@@ -564,8 +565,9 @@ class GatenAccessibilityService : AccessibilityService() {
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
         if (!low) return
-        Log.d(TAG, "Trim memory level $level: releasing the OCR models")
+        Log.d(TAG, "Trim memory level $level: releasing the OCR models and Kuromoji tokenizer")
         OcrModels.releaseNow()
+        SentenceFurigana.release()
     }
 
     /**

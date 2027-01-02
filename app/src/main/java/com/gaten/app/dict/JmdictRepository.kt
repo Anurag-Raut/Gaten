@@ -10,6 +10,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.gaten.app.data.BundledDatabase
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * One dictionary entry, as stored by the compressed JMdict database bundled in `assets/db`.
@@ -41,6 +43,9 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
         private const val ASSET_PATH = "db/jmdict.sqlite"
         private const val DB_FILE_NAME = "jmdict.sqlite"
 
+        private const val ENTRY_COLUMNS =
+            "e.id, e.kanji, e.kana, e.gloss, p.text AS pos, e.common"
+
         /**
          * Ranks matches for one surface form. `common` first, then kana-only headwords, then the
          * JMdict id.
@@ -51,21 +56,23 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
          * emulator. Kanji queries are unaffected, since all their matches have a kanji form.
          */
         private const val LOOKUP_SQL =
-            "SELECT e.* FROM terms t JOIN entries e ON e.id = t.entry_id " +
+            "SELECT $ENTRY_COLUMNS FROM terms t JOIN entries e ON e.id = t.entry_id " +
+                "JOIN pos p ON p.id = e.pos " +
                 "WHERE t.term = ? ORDER BY t.common DESC, (e.kanji = '') DESC, e.id ASC LIMIT ?"
 
         /**
          * The terms that start with a query, for the search screen's suggestions.
          *
-         * The predicate is a range on the term, not `LIKE 'prefix%'`: `idx_terms_term` is a BINARY
-         * index and SQLite's `LIKE` is not, so `LIKE` could not use it and would scan the whole
-         * table, while `term >= ? AND term < ?` is that index's own range scan — the planner reads
-         * the range in term order and the LIMIT stops it early, with no sort. The bound comes from
+         * The predicate is a range on the term, not `LIKE 'prefix%'`: `terms` is a `WITHOUT ROWID`
+         * table keyed by `(term, entry_id, is_kanji)` with a BINARY collation, and SQLite's `LIKE`
+         * is not, so `term >= ? AND term < ?` scans the primary-key range in term order and the
+         * LIMIT stops it early, with no sort. The bound comes from
          * [DictionarySearch.prefixUpperBound]. Wildcards are therefore literal, which is also what a
          * reader typing `%` or `_` means.
          */
         private const val PREFIX_SQL =
-            "SELECT e.* FROM terms t JOIN entries e ON e.id = t.entry_id " +
+            "SELECT $ENTRY_COLUMNS FROM terms t JOIN entries e ON e.id = t.entry_id " +
+                "JOIN pos p ON p.id = e.pos " +
                 "WHERE t.term >= ? AND t.term < ? ORDER BY t.term ASC LIMIT ?"
 
         /** Rows read per entry wanted: one entry can hold several terms inside the range. */
@@ -74,29 +81,44 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
         /**
          * The entries one collapsed reading reaches — the romaji fallback behind the exact matches.
          *
-         * `loose` holds one row per reading, already folded by [DictionarySearch.looseForm] at build
-         * time, so this is an equality on that column and uses `idx_loose_reading`'s B-tree. Ranking
-         * mirrors [LOOKUP_SQL] over the reading's own `common` flag: the same entry offered by the
-         * exact pass and this one comes back in the same place. The table is one row per reading, so
-         * one entry can appear several times (ラーメン, らーめん and らあめん are all らめん); the
-         * caller's dedupe keeps the first.
+         * `loose` omits kana rows already stored identically in `terms` with `is_kanji = 0`, so the
+         * query unions both `WITHOUT ROWID` tables on their leading key. Ranking mirrors [LOOKUP_SQL]
+         * over the reading's own `common` flag; the caller's dedupe keeps the first hit per entry.
          */
         private const val LOOSE_SQL =
-            "SELECT e.* FROM loose l JOIN entries e ON e.id = l.entry_id " +
-                "WHERE l.reading = ? ORDER BY l.common DESC, (e.kanji = '') DESC, e.id ASC LIMIT ?"
+            "SELECT $ENTRY_COLUMNS FROM (" +
+                "SELECT entry_id, common FROM loose WHERE reading = ?1 " +
+                "UNION ALL " +
+                "SELECT entry_id, common FROM terms WHERE term = ?1 AND is_kanji = 0" +
+                ") l JOIN entries e ON e.id = l.entry_id " +
+                "JOIN pos p ON p.id = e.pos " +
+                "ORDER BY l.common DESC, (e.kanji = '') DESC, e.id ASC LIMIT ?2"
 
         private const val ENGLISH_SQL =
-            "SELECT e.* FROM gloss_fts JOIN entries e ON e.id = gloss_fts.docid " +
+            "SELECT $ENTRY_COLUMNS FROM gloss_fts JOIN entries e ON e.id = gloss_fts.docid " +
+                "JOIN pos p ON p.id = e.pos " +
                 "WHERE gloss_fts MATCH ? ORDER BY e.common DESC, LENGTH(e.gloss) ASC, e.id ASC LIMIT ?"
 
         /**
          * Proper nouns: JMdict carries almost none of them (池袋, 新宿, 秋葉原 are all absent), so
-         * JMnedict name rows live in their own compact table. `term` is its primary key, which is
-         * why a name match needs no dedupe pass.
+         * JMnedict name rows live in their own compact table keyed by `(term, seq)`.
          */
-        // Column order matters: [lookup] reads column 0 as the kind and column 1 as the gloss, and
-        // the table is `names(term, rank, kind, gloss)`.
-        private const val NAME_LOOKUP_SQL = "SELECT kind, gloss FROM names WHERE term = ?"
+        // Column order matters: [lookup] reads column 0 as the kind and column 1 as the gloss.
+        private const val NAME_LOOKUP_SQL =
+            "SELECT k.text, n.gloss FROM names n JOIN name_kinds k ON k.id = n.kind " +
+                "WHERE n.term = ? ORDER BY n.seq ASC"
+
+        private val sharedMutex = Mutex()
+
+        @Volatile
+        private var sharedInstance: JmdictRepository? = null
+
+        suspend fun shared(context: Context): JmdictRepository {
+            sharedInstance?.let { return it }
+            return sharedMutex.withLock {
+                sharedInstance ?: open(context.applicationContext).also { sharedInstance = it }
+            }
+        }
 
         /**
          * Copies `assets/db/jmdict.sqlite` to `context.filesDir` if needed (idempotent, safe under
@@ -246,8 +268,8 @@ class JmdictRepository private constructor(private val db: SQLiteDatabase) {
 }
 
 /**
- * One `entries` row as a [DictEntry]. Both entry queries select `e.*`, so the columns are read by
- * name and the joins above can change shape without this breaking.
+ * One `entries` row as a [DictEntry]. Every entry query selects [ENTRY_COLUMNS], so the columns are
+ * read by name and the joins above can change shape without this breaking.
  */
 private fun Cursor.readEntry(): DictEntry {
     val kanji = splitJoined(getColumnIndexOrThrow("kanji"), " ")

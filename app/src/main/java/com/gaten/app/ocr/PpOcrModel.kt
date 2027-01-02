@@ -18,8 +18,8 @@ import java.io.File
  * A line recogniser, plus an optional detector ([PpOcrDetector]): the boxes come from the PP-OCRv6
  * detector when the pack carries it, and from ML Kit (see [ScreenTextScanner]) otherwise. Nothing
  * here captures. The weights ship in neither the APK nor
- * the base module; on a Play install they arrive through the `ppocr` fast-follow asset pack
- * ([PpOcrPack]) — Play fetches it after install, without the reader opening Settings, and verifies
+ * the base module; on a Play install they arrive through the `ppocr` on-demand asset pack
+ * ([PpOcrPack]) — Play fetches it when the user requests it and verifies
  * the transfer itself — and [PpOcrEngine] then reads the files straight out of the pack's directory.
  *
  * That is the only delivery path. Gaten never downloads the model itself: an install Google Play did
@@ -45,17 +45,19 @@ object PpOcrModel {
         val revision: String,
         val approximateDownloadBytes: Long
     ) {
-        MEDIUM("medium", "Enhanced", "ppocrv6-medium-ja-v1-9ff69cbf", 76_833_688L)
+        MEDIUM("medium", "Enhanced", "ppocrv6-medium-ja-v1-9ff69cbf", 76_964_237L)
     }
 
     /** One file the pack carries: its name, and the exact size a complete pack holds. */
     internal data class PackFile(val name: String, val size: Long)
 
     internal const val MODEL_FILE = "rec.onnx"
+    internal const val MODEL_DATA_FILE = "rec.onnx.data"
     internal const val DICT_FILE = "dict.txt"
 
     /** The optional DB text detector, beside the recogniser under the pack's `pp-ocr/medium` directory. */
     internal const val DET_FILE = "det.onnx"
+    internal const val DET_DATA_FILE = "det.onnx.data"
 
     // Gaten release ocr-model-ppocrv6-medium-ja-v1: PaddlePaddle/PP-OCRv6_medium_rec_safetensors @
     // 024cad6a831de75c2c3c26e711ba8c4a82ccd24b fine-tuned with 249 JMdict kanji appended to the
@@ -70,6 +72,12 @@ object PpOcrModel {
      * its own to lean on and does not re-verify them.
      */
     internal val files = listOf(
+        PackFile(MODEL_FILE, 138_214L),
+        PackFile(MODEL_DATA_FILE, 76_750_080L),
+        PackFile(DICT_FILE, 75_943L)
+    )
+
+    internal val legacyFiles = listOf(
         PackFile(MODEL_FILE, 76_757_745L),
         PackFile(DICT_FILE, 75_943L)
     )
@@ -79,23 +87,38 @@ object PpOcrModel {
     /**
      * The detector, kept apart from [files] on purpose: [isInstalled] means "the recogniser can read",
      * and a pack that carries only the recogniser and its dictionary must keep reading, with ML Kit
-     * still finding the lines. [PpOcrDetector] runs only when [isDetectorInstalled] says this file is
-     * there at its pinned size as well.
+     * still finding the lines. [PpOcrDetector] runs only when [isDetectorInstalled] says these files
+     * are there at their pinned sizes as well.
      */
-    internal val detectorFile = PackFile(DET_FILE, 62_032_837L)
+    internal val detectorFiles = listOf(
+        PackFile(DET_FILE, 110_048L),
+        PackFile(DET_DATA_FILE, 62_074_880L)
+    )
+
+    internal val legacyDetectorFile = PackFile(DET_FILE, 62_032_837L)
 
     /** The pack's directory when it holds a complete copy, else null — there is no other copy. */
-    internal fun dir(context: Context): File? = PpOcrPack.completeDir(context, files)
+    internal fun dir(context: Context): File? =
+        PpOcrPack.completeDir(context, files) ?: PpOcrPack.completeDir(context, legacyFiles)
 
     /** The ONNX recogniser, or null when the pack is not installed. */
     internal fun modelFile(context: Context): File? = dir(context)?.let { File(it, MODEL_FILE) }
+
+    /** The external weights file for the recogniser, or null on legacy monolithic packs. */
+    internal fun modelDataFile(context: Context): File? =
+        dir(context)?.let { File(it, MODEL_DATA_FILE).takeIf(File::isFile) }
 
     /** The character dictionary, or null when the pack is not installed. */
     internal fun dictFile(context: Context): File? = dir(context)?.let { File(it, DICT_FILE) }
 
     /** The ONNX detector, or null when the pack does not carry it complete. Independent of [dir]. */
     internal fun detFile(context: Context): File? =
-        PpOcrPack.completeDir(context, listOf(detectorFile))?.let { File(it, DET_FILE) }
+        (PpOcrPack.completeDir(context, detectorFiles) ?: PpOcrPack.completeDir(context, listOf(legacyDetectorFile)))
+            ?.let { File(it, DET_FILE) }
+
+    /** The external weights file for the detector, or null on legacy monolithic packs. */
+    internal fun detDataFile(context: Context): File? =
+        detFile(context)?.let { File(it.parentFile, DET_DATA_FILE).takeIf(File::isFile) }
 
     /**
      * True when the detector is on disk. Says nothing about the recogniser: a detector is only useful
@@ -117,6 +140,7 @@ object PpOcrModel {
      * null activity leaves that prompt to Play's own notification.
      */
     suspend fun download(context: Context, engine: Engine, activity: Activity? = null) {
+        if (isInstalled(context)) return
         if (PpOcrPack.ensureInstalled(context, files, activity)) return
         throw DownloadException(
             "Gaten was not installed by Google Play, so ${engine.displayName} cannot be downloaded here."
