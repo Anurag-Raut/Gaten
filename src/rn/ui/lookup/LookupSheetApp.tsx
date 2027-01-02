@@ -709,9 +709,6 @@ function EntryDetail({
   // The chosen reference decides whether the kanji tiles have anywhere to go and what they say.
   const kanjiReference = useKanjiReferenceSource();
   const exportState = anki.exportFor(entry.id);
-  const entryScroll = useRef<ScrollView>(null);
-  // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
-  const ankiBarPresent = anki.ankiStatus === "ready";
   return (
     <View style={styles.entryRoot}>
       <View style={[styles.toolbarInner, {borderBottomColor: colors.outlineVariant}]}>
@@ -753,17 +750,22 @@ function EntryDetail({
         </Text>
       )}
       <ScrollView
-        ref={entryScroll}
         style={styles.entryScroll}
         contentContainerStyle={[
           styles.entryContent,
-          // The in-flow bar supplies the last gap when it draws; when Anki is unavailable the
-          // scroller pads for the screen edge itself.
-          {paddingBottom: ankiBarPresent ? 0 : insets.bottom + spacing.xl},
+          {paddingBottom: insets.bottom + spacing.xl},
         ]}
         showsVerticalScrollIndicator={false}
       >
         <HeadwordSection hit={entry} lookupCount={lookupCount} />
+        <AddToAnkiBar
+          entry={entry}
+          anki={anki}
+          exportState={exportState}
+          sentenceContext={sentenceContext}
+          onOpenCustomizer={onOpenCustomizer}
+          inlineConfirm
+        />
         {/* Keyed by entry so another word starts with its lists collapsed. */}
         <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
         <OtherSpellingsRow
@@ -785,16 +787,6 @@ function EntryDetail({
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
         <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} />
-        {/* The Anki action ends the entry's content in both orientations, so the reader scrolls to
-            it with the entry it belongs to, drawn as the entry's own last section. */}
-        <AddToAnkiBar
-          entry={entry}
-          anki={anki}
-          exportState={exportState}
-          sentenceContext={sentenceContext}
-          onOpenCustomizer={onOpenCustomizer}
-          onInlineConfirmLayout={() => entryScroll.current?.scrollToEnd()}
-        />
       </ScrollView>
     </View>
   );

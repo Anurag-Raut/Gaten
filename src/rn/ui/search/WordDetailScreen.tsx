@@ -262,7 +262,7 @@ export function SearchWordScreen({
             ) : undefined
           }
         />
-        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} position="top" />
+        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
         <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
@@ -506,20 +506,17 @@ export function AddToAnkiBar({
   exportState,
   sentenceContext,
   onOpenCustomizer,
-  onInlineConfirmLayout,
-  position = "bottom",
+  inlineConfirm = false,
 }: {
   entry: SearchResult;
   anki: AnkiExport;
   exportState: ExportState;
   sentenceContext?: AnkiCardSentenceContext;
   onOpenCustomizer?: () => void;
-  onInlineConfirmLayout?: () => void;
-  /** Top placement sits right under the headword with a closing rule; bottom stays the sheet footer. */
-  position?: "top" | "bottom";
+  /** Render the removal confirmation inline instead of in a dialog (used inside the overlay sheet). */
+  inlineConfirm?: boolean;
 }) {
   const {colors} = useTheme();
-  const insets = useSafeAreaInsets();
   const {fontScale} = useWindowDimensions();
   const [deckOpen, setDeckOpen] = useState(false);
   const [decks, setDecks] = useState<AnkiDeckResult[] | null>(null);
@@ -548,7 +545,6 @@ export function AddToAnkiBar({
   const celebrating = anki.celebrating === entry.id;
   const removable = removing || (exportState.kind === "done" && !celebrating);
   const confirm = exportState.kind === "done" ? exportState.confirm : undefined;
-  const inline = onInlineConfirmLayout != null;
   const deckLocked = deckSaving || busy || confirm != null;
   const stackedActions = fontScale >= 1.4;
 
@@ -599,15 +595,8 @@ export function AddToAnkiBar({
     }
   };
 
-  const topPlaced = position === "top";
   return (
-    <View
-      style={
-        topPlaced
-          ? [styles.ankiTopSection, {borderBottomColor: colors.outlineVariant}]
-          : {paddingBottom: insets.bottom + spacing.xl}
-      }
-    >
+    <View style={[styles.ankiTopSection, {borderBottomColor: colors.outlineVariant}]}>
       {/* The callers already inset this content: Word details pads its scroller by the page inset,
           and the lookup sheet's entry content carries the same inset inside its capped panel. The
           section adds no horizontal padding of its own, so its rule, rows and action share the one
@@ -714,16 +703,14 @@ export function AddToAnkiBar({
             {capturedSentence}
           </Text>
         )}
-        {confirm != null && inline ? (
-          <View onLayout={onInlineConfirmLayout}>
-            <RemoveFromAnkiConfirm
-              inline
-              plan={confirm}
-              onCancel={() => anki.cancelRemoval(entry.id)}
-              onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
-            />
-          </View>
-        ) : removable && topPlaced ? (
+        {confirm != null && inlineConfirm ? (
+          <RemoveFromAnkiConfirm
+            inline
+            plan={confirm}
+            onCancel={() => anki.cancelRemoval(entry.id)}
+            onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
+          />
+        ) : removable ? (
           <View style={styles.inAnkiRow}>
             <View style={styles.inAnkiBadge}>
               <Icon name="check" size={18} color={colors.accent} />
@@ -758,21 +745,6 @@ export function AddToAnkiBar({
               </PressableScale>
             )}
           </View>
-        ) : removable ? (
-          <Button
-            key="remove"
-            fullWidth
-            variant="destructive"
-            disabled={removing || deckSaving}
-            surfaceWhileDisabled={removing}
-            label={removing ? undefined : "Remove from Anki"}
-            accessibilityLabel={removing ? "Contacting Anki" : "Remove from Anki"}
-            accessibilityHint="Asks before deleting the card and its review history"
-            leading={(ink) =>
-              removing ? <BusySpinner size={20} color={ink} /> : <Icon name="delete" size={18} color={ink} />
-            }
-            onPress={() => void anki.requestRemoval(entry, exportContext)}
-          />
         ) : enabled && !busy && !celebrating ? (
           <View style={{flexDirection: stackedActions ? "column" : "row", gap: spacing.s}}>
             <Button
@@ -817,7 +789,7 @@ export function AddToAnkiBar({
           onPress={() => void anki.addToAnki(entry, exportContext)}
         />
         )}
-        {confirm != null && !inline && (
+        {confirm != null && !inlineConfirm && (
           <RemoveFromAnkiConfirm
             plan={confirm}
             onCancel={() => anki.cancelRemoval(entry.id)}
