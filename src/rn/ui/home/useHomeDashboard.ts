@@ -16,7 +16,7 @@ import type {WaniKaniFailure} from "../../native/GatenWaniKani";
 import {loadAnkiDecks, useAnkiDecks, type AnkiDecksState} from "../anki/useAnkiDecks";
 import {useWaniKaniStats} from "../analytics/useWaniKaniStats";
 import {primeRecentLookupHits} from "../search/searchStore";
-import {buildAnkiCard} from "../search/useAnkiExport";
+import {buildAnkiCard, refreshAnkiStatus} from "../search/useAnkiExport";
 import {FREQUENT_CANDIDATES, selectFrequent} from "../search/frequentLookups";
 import {useWaniKaniActivity} from "../analytics/useWaniKaniActivity";
 import {STUDY_DAYS, resolveHomeStreak, type HomeStreakState} from "./streak";
@@ -260,6 +260,7 @@ export function useHomeDashboard(focused: boolean): HomeDashboardData {
    */
   const loadServices = useCallback(() => {
     void loadAnkiDecks();
+    void refreshAnkiStatus();
     loadStudyDays();
   }, [loadStudyDays]);
 
