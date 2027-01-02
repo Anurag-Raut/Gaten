@@ -73,6 +73,7 @@ import {
   OtherSpellingsRow,
   WordKanjiSection,
 } from "../search/WordDetailScreen";
+import {AnkiHeaderActionButton} from "../search/AnkiActionButton";
 import {MeaningSection} from "../reference/ReferenceSenses";
 import {SearchKanjiScreen, SearchRadicalScreen, SearchVocabularyScreen} from "../search/ReferenceScreen";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
@@ -714,6 +715,13 @@ function EntryDetail({
       <View style={[styles.toolbarInner, {borderBottomColor: colors.outlineVariant}]}>
         <IconButton name="search" accessibilityLabel="Search dictionary" onPress={onSearch} />
         <View style={styles.spacer} />
+        <AnkiHeaderActionButton
+          entry={entry}
+          anki={anki}
+          exportState={exportState}
+          sentenceContext={sentenceContext}
+          compact
+        />
         <IconButton name="refresh" accessibilityLabel="Select again" onPress={onSelectAgain} />
         <IconButton name="close" accessibilityLabel="Close lookup" onPress={onClose} />
       </View>
@@ -758,14 +766,6 @@ function EntryDetail({
         showsVerticalScrollIndicator={false}
       >
         <HeadwordSection hit={entry} lookupCount={lookupCount} />
-        <AddToAnkiBar
-          entry={entry}
-          anki={anki}
-          exportState={exportState}
-          sentenceContext={sentenceContext}
-          onOpenCustomizer={onOpenCustomizer}
-          inlineConfirm
-        />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             flat
@@ -787,6 +787,14 @@ function EntryDetail({
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
         <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} />
+        <AddToAnkiBar
+          entry={entry}
+          anki={anki}
+          exportState={exportState}
+          sentenceContext={sentenceContext}
+          onOpenCustomizer={onOpenCustomizer}
+          inlineConfirm
+        />
       </ScrollView>
     </View>
   );

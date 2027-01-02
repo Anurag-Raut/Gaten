@@ -25,7 +25,7 @@ import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
 import {KanjiPillList, VocabularyPillList} from "../reference/KanjiPillList";
 import {MeaningSection} from "../reference/ReferenceSenses";
-import {PressableScale, heldTone} from "../PressableScale";
+import {PressableScale} from "../PressableScale";
 import {ScreenHeader} from "../ScreenHeader";
 import {kanjiReferenceLabel, showKanjiStrip, useKanjiReferenceSource} from "../kanjiReference";
 import {useTheme} from "../theme";
@@ -45,6 +45,13 @@ import {useWaniKaniVocabulary} from "../wanikani/useWaniKaniVocabulary";
 import {RemoveFromAnkiConfirm} from "./RemoveFromAnkiConfirm";
 import {AnkiCardCustomizer, type AnkiCardSentenceContext} from "./AnkiCardCustomizer";
 import {useAnkiExport, type AnkiExport, type ExportContext, type ExportState} from "./useAnkiExport";
+import {
+  AnkiCardIcon,
+  AnkiHeaderActionButton,
+  AnkiPrimaryActionButton,
+  CustomizeSlidersIcon,
+  resolveAnkiButtonPhase,
+} from "./AnkiActionButton";
 import {LookupCountLine} from "./LookupRows";
 import type {WordOrigin} from "../navigation";
 
@@ -237,7 +244,10 @@ export function SearchWordScreen({
 
   return (
     <View style={[styles.root, {backgroundColor: colors.background}]}>
-      <WordAppBar onBack={onBack} />
+      <WordAppBar
+        onBack={onBack}
+        trailing={<AnkiHeaderActionButton entry={hit} anki={anki} exportState={exportState} />}
+      />
       <ScrollView
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
@@ -262,7 +272,6 @@ export function SearchWordScreen({
             ) : undefined
           }
         />
-        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
@@ -276,16 +285,17 @@ export function SearchWordScreen({
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
         <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         <ExampleSentencesSection term={displayHeadword(hit)} />
+        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
       </ScrollView>
     </View>
   );
 }
 
-function WordAppBar({onBack}: {onBack: () => void}) {
+function WordAppBar({onBack, trailing}: {onBack: () => void; trailing?: React.ReactNode}) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{paddingTop: insets.top}}>
-      <ScreenHeader title="Word details" onBack={onBack} bordered />
+      <ScreenHeader title="Word details" onBack={onBack} trailing={trailing} bordered />
     </View>
   );
 }
@@ -595,8 +605,10 @@ export function AddToAnkiBar({
     }
   };
 
+  const buttonPhase = resolveAnkiButtonPhase(exportState, anki, entry.id, deckSaving);
+
   return (
-    <View style={[styles.ankiTopSection, {borderBottomColor: colors.outlineVariant}]}>
+    <View style={styles.ankiFooterSection}>
       {/* The callers already inset this content: Word details pads its scroller by the page inset,
           and the lookup sheet's entry content carries the same inset inside its capped panel. The
           section adds no horizontal padding of its own, so its rule, rows and action share the one
@@ -713,7 +725,7 @@ export function AddToAnkiBar({
         ) : removable ? (
           <View style={styles.inAnkiRow}>
             <View style={styles.inAnkiBadge}>
-              <Icon name="check" size={18} color={colors.accent} />
+              <AnkiCardIcon variant="done" size={18} color={colors.accent} />
               <Text style={[typeScale.labelLarge, {color: colors.accent}]}>In Anki</Text>
             </View>
             {removing ? (
@@ -745,49 +757,33 @@ export function AddToAnkiBar({
               </PressableScale>
             )}
           </View>
-        ) : enabled && !busy && !celebrating ? (
+        ) : enabled || busy || celebrating ? (
           <View style={{flexDirection: stackedActions ? "column" : "row", gap: spacing.s}}>
             <Button
               key="customize"
               variant="outlined"
               fullWidth={stackedActions}
-              disabled={deckSaving}
+              disabled={deckSaving || busy || celebrating}
               label="Customize"
+              leading={(ink) => <CustomizeSlidersIcon size={17} color={ink} />}
               onPress={() => {
                 if (onOpenCustomizer) onOpenCustomizer();
                 else setCustomizerOpen(true);
               }}
             />
-            <Button
-              key="add"
+            <AnkiPrimaryActionButton
+              phase={buttonPhase}
               fullWidth={stackedActions}
               style={stackedActions ? undefined : styles.addFlex}
-              disabled={deckSaving}
-              label="Add to Anki"
-              pressScale={{
-                from: colors.actionPrimary,
-                to: heldTone(colors.actionPrimary, colors.onActionPrimary),
-              }}
-              leading={<Icon name="add" size={18} color={colors.onActionPrimary} />}
               onPress={() => void anki.addToAnki(entry, exportContext)}
             />
           </View>
         ) : (
-        <Button
-          key="add"
-          fullWidth
-          disabled={!enabled || deckSaving}
-          surfaceWhileDisabled={busy || celebrating}
-          label={busy ? undefined : celebrating ? "Added ✓" : "Add to Anki"}
-          leading={
-            busy ? (
-              <BusySpinner size={20} color={colors.onActionPrimary} />
-            ) : enabled ? (
-              <Icon name="add" size={18} color={colors.onActionPrimary} />
-            ) : null
-          }
-          onPress={() => void anki.addToAnki(entry, exportContext)}
-        />
+          <AnkiPrimaryActionButton
+            phase={buttonPhase}
+            fullWidth
+            onPress={() => void anki.addToAnki(entry, exportContext)}
+          />
         )}
         {confirm != null && !inlineConfirm && (
           <RemoveFromAnkiConfirm
@@ -864,7 +860,7 @@ const styles = StyleSheet.create({
   // The section's own rhythm is the detail rows' (`detailRowContent`): the same 58 dp box with the
   // same vertical padding, so the deck row does not carry air the rows above it do not.
   ankiContent: {...CONTENT_COLUMN, gap: spacing.s},
-  ankiTopSection: {paddingBottom: spacing.l, borderBottomWidth: 1},
+  ankiFooterSection: {paddingTop: spacing.xs},
   inAnkiRow: {
     minHeight: 48,
     flexDirection: "row",
