@@ -263,8 +263,6 @@ export function SearchWordScreen({
           }
         />
         <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
-        <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
-        <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             label={kanjiReferenceLabel(kanjiReference)}
@@ -275,6 +273,8 @@ export function SearchWordScreen({
             onOpenVocabulary={onOpenVocabulary}
           />
         )}
+        <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
+        <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         <ExampleSentencesSection term={displayHeadword(hit)} />
       </ScrollView>
     </View>
