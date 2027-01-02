@@ -201,6 +201,21 @@ class SentenceFuriganaTest {
     }
 
     @Test
+    fun preservesReadingsAndPositionsAcrossMixedText() {
+        val emptyLookup: (String) -> List<DictEntry> = { emptyList() }
+        val sentence = "API・東京と大阪で食べる！"
+        val spans = SentenceFurigana.annotate(sentence, emptyLookup)
+        assertEquals(
+            listOf(
+                FuriganaSpan(4, 6, "とうきょう"),
+                FuriganaSpan(7, 9, "おおさか"),
+                FuriganaSpan(10, 11, "た")
+            ),
+            spans
+        )
+    }
+
+    @Test
     fun reinitializesTokenizerAfterRelease() {
         val emptyLookup: (String) -> List<DictEntry> = { emptyList() }
         val sentence = "今日は学校へ行く"

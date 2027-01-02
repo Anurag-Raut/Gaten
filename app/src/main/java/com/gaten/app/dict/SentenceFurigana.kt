@@ -1,6 +1,14 @@
 package com.gaten.app.dict
 
+import com.atilika.kuromoji.dict.CharacterDefinitions
+import com.atilika.kuromoji.dict.ConnectionCosts
+import com.atilika.kuromoji.dict.InsertedDictionary
+import com.atilika.kuromoji.dict.TokenInfoDictionary
+import com.atilika.kuromoji.dict.UnknownDictionary
 import com.atilika.kuromoji.ipadic.Tokenizer
+import com.atilika.kuromoji.trie.DoubleArrayTrie
+import com.atilika.kuromoji.util.ResourceResolver
+import com.atilika.kuromoji.util.SimpleResourceResolver
 
 data class FuriganaSpan(
     val start: Int,
@@ -14,10 +22,36 @@ object SentenceFurigana {
     @Volatile
     private var tokenizer: Tokenizer? = null
 
+    private class PrunedTokenizerBuilder : Tokenizer.Builder() {
+        override fun loadDictionaries() {
+            penalties = mutableListOf(2, 3000, 7, 1700)
+            val fallback = SimpleResourceResolver(Tokenizer::class.java)
+            val classLoader = SentenceFurigana::class.java.classLoader
+            resolver = ResourceResolver { resourceName ->
+                classLoader?.getResourceAsStream("com/gaten/app/kuromoji/$resourceName")
+                    ?: fallback.resolve(resourceName)
+            }
+            try {
+                doubleArrayTrie = DoubleArrayTrie.newInstance(resolver)
+                connectionCosts = ConnectionCosts.newInstance(resolver)
+                tokenInfoDictionary = TokenInfoDictionary.newInstance(resolver)
+                characterDefinitions = CharacterDefinitions.newInstance(resolver)
+                unknownDictionary = UnknownDictionary.newInstance(
+                    resolver,
+                    characterDefinitions,
+                    totalFeatures
+                )
+                insertedDictionary = InsertedDictionary(totalFeatures)
+            } catch (e: Exception) {
+                throw RuntimeException("Could not load dictionaries.", e)
+            }
+        }
+    }
+
     private fun tokenizer(): Tokenizer {
         tokenizer?.let { return it }
         return synchronized(tokenizerLock) {
-            tokenizer ?: Tokenizer().also { tokenizer = it }
+            tokenizer ?: PrunedTokenizerBuilder().build().also { tokenizer = it }
         }
     }
 
@@ -38,7 +72,12 @@ object SentenceFurigana {
         var unknownEnd = -1
 
         for (token in tokens) {
-            val reading: String? = token.reading
+            val reading: String? = if (token.isKnown) {
+                val features = token.allFeaturesArray
+                if (features.size == 1) features[0] else token.reading
+            } else {
+                null
+            }
             if (!reading.isNullOrBlank() && reading != "*") {
                 if (unknownStart >= 0) {
                     spans.addAll(
