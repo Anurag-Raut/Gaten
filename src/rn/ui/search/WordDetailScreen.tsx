@@ -209,7 +209,7 @@ export function SearchWordScreen({
           name="delete"
           accessibilityLabel={`Remove ${headword} from Looked up often`}
           disabled={hidingFrequent}
-          color={colors.onSurfaceVariant}
+          color={colors.error}
           onPress={handleRemoveFromFrequent}
         />
       </View>
