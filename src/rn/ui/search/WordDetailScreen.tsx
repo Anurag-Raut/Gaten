@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {useFocusEffect} from "@react-navigation/native";
-import {Button, Icon, distinctIdeographs} from "../components";
+import {Button, Icon, IconButton, distinctIdeographs} from "../components";
 import {Collapsible, DisclosureChevron} from "../Collapsible";
 import {ExampleSentencesBody, useExampleSentences} from "../reference/ReferenceExamples";
 import {KanjiPillList, VocabularyPillList} from "../reference/KanjiPillList";
@@ -88,6 +88,19 @@ export function SearchWordScreen({
   // Which reference a tap opens. RTK needs no account, so its tiles show even when no token is
   // stored; WaniKani's still need one, exactly as before.
   const kanjiReference = useKanjiReferenceSource();
+  const [hidingFrequent, setHidingFrequent] = useState(false);
+
+  const handleRemoveFromFrequent = useCallback(() => {
+    if (!hit || hidingFrequent) return;
+    setHidingFrequent(true);
+    void GatenDict.hideFromFrequent(hit.id).then(
+      () => onBack(),
+      (error: unknown) => {
+        console.warn("Could not hide the word from the frequent list", error);
+        setHidingFrequent(false);
+      },
+    );
+  }, [hit, hidingFrequent, onBack]);
 
   // Save a lookup and refresh Anki's duplicate state whenever the reader returns to this entry.
   useFocusEffect(
@@ -157,9 +170,54 @@ export function SearchWordScreen({
     );
   }
 
+  const headword = displayHeadword(hit);
+  const headerBusy =
+    exportState.kind === "busy" ||
+    exportState.kind === "checking" ||
+    exportState.kind === "removing";
+  const headerTrailing =
+    origin === "home" ? (
+      <View style={styles.headerActions}>
+        {ankiBarPresent ? (
+          headerBusy ? (
+            <View
+              accessible
+              accessibilityLabel={`Adding ${headword} to Anki`}
+              accessibilityState={{busy: true}}
+              style={styles.headerActionSlot}
+            >
+              <BusySpinner size={20} color={colors.accent} />
+            </View>
+          ) : exportState.kind === "done" ? (
+            <IconButton
+              name="check"
+              accessibilityLabel={`${headword} is in Anki`}
+              disabled
+              color={colors.accent}
+              onPress={() => {}}
+            />
+          ) : (
+            <IconButton
+              name="add"
+              accessibilityLabel={`Add ${headword} to Anki`}
+              color={colors.accent}
+              onPress={() => void anki.addToAnki(hit)}
+            />
+          )
+        ) : null}
+        <IconButton
+          name="delete"
+          accessibilityLabel={`Remove ${headword} from Looked up often`}
+          disabled={hidingFrequent}
+          color={colors.onSurfaceVariant}
+          onPress={handleRemoveFromFrequent}
+        />
+      </View>
+    ) : undefined;
+
   return (
     <View style={[styles.root, {backgroundColor: colors.background}]}>
-      <WordAppBar onBack={onBack} />
+      <WordAppBar onBack={onBack} trailing={headerTrailing} />
       <ScrollView
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
@@ -197,11 +255,17 @@ export function SearchWordScreen({
   );
 }
 
-function WordAppBar({onBack}: {onBack: () => void}) {
+function WordAppBar({
+  onBack,
+  trailing,
+}: {
+  onBack: () => void;
+  trailing?: React.ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{paddingTop: insets.top}}>
-      <ScreenHeader title="Word details" onBack={onBack} bordered />
+      <ScreenHeader title="Word details" onBack={onBack} trailing={trailing} bordered />
     </View>
   );
 }
@@ -752,4 +816,6 @@ const styles = StyleSheet.create({
   deckNote: {paddingVertical: spacing.s, paddingHorizontal: spacing.s},
   capturedSentence: {paddingBottom: spacing.xs},
   addFlex: {flex: 1},
+  headerActions: {flexDirection: "row", alignItems: "center"},
+  headerActionSlot: {width: 48, height: 48, alignItems: "center", justifyContent: "center"},
 });

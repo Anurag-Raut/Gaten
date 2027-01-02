@@ -20,11 +20,12 @@ import {
   withTiming,
 } from "react-native-reanimated";
 import {MOVE_MS, PAGE_EASING_REANIMATED} from "../tokens";
-import {FREQUENT_SWIPE_ACTIVATE_X, FREQUENT_SWIPE_FAIL_Y} from "../search/frequentLookups";
 import type {WaniKaniLessonSession} from "./review-store";
 import {cardEntering} from "./wanikani-card-ui";
 import {teachBack, teachDone, teachForward} from "./wanikani-lesson-steps";
 
+const SWIPE_ACTIVATE_X = 12;
+const SWIPE_FAIL_Y = 10;
 /** The share of the width, or the speed in dp/s, that turns a drag into a step. */
 const COMMIT_SHARE = 0.25;
 const COMMIT_VELOCITY = 600;
@@ -68,8 +69,8 @@ export function useLessonSwipe({
 
   const gesture = Gesture.Pan()
     .enabled(teaching)
-    .activeOffsetX([-FREQUENT_SWIPE_ACTIVATE_X, FREQUENT_SWIPE_ACTIVATE_X])
-    .failOffsetY([-FREQUENT_SWIPE_FAIL_Y, FREQUENT_SWIPE_FAIL_Y])
+    .activeOffsetX([-SWIPE_ACTIVATE_X, SWIPE_ACTIVATE_X])
+    .failOffsetY([-SWIPE_FAIL_Y, SWIPE_FAIL_Y])
     .onStart((event) => {
       start.value = event.translationX;
     })
