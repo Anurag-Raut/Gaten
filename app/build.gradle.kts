@@ -120,10 +120,16 @@ android {
 
     packaging {
         jniLibs {
-            excludes += setOf("lib/x86/libonnxruntime.so")
+            excludes += setOf("lib/x86/libonnxruntime.so", "lib/x86/libonnxruntime4j_jni.so")
         }
         resources {
-            excludes += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md")
+            excludes += setOf(
+                "META-INF/CONTRIBUTORS.md",
+                "META-INF/LICENSE.md",
+                "com/atilika/kuromoji/ipadic/tokenInfoDictionary.bin",
+                "com/atilika/kuromoji/ipadic/tokenInfoFeaturesMap.bin",
+                "com/atilika/kuromoji/ipadic/tokenInfoPartOfSpeechMap.bin",
+            )
         }
     }
 
@@ -297,10 +303,49 @@ val verifyRtkAsset by tasks.registering {
     }
 }
 
+val kuromojiIpadicJar by configurations.creating {
+    isTransitive = false
+}
+
+val prunedKuromojiResourcesDir = layout.buildDirectory.dir("generated/kuromoji-resources")
+val pruneKuromojiDictionary by tasks.registering {
+    val script = rootProject.layout.projectDirectory.file("tools/prune_kuromoji_dict.py")
+    inputs.files(kuromojiIpadicJar)
+    inputs.file(script)
+    outputs.dir(prunedKuromojiResourcesDir)
+    description = "Prunes Kuromoji IPADIC tokenInfo files to keep only readings."
+    doLast {
+        val jar = kuromojiIpadicJar.singleFile
+        val outDir = prunedKuromojiResourcesDir.get().dir("com/gaten/app/kuromoji").asFile
+        val process = ProcessBuilder(
+            "python3",
+            script.asFile.absolutePath,
+            jar.absolutePath,
+            outDir.absolutePath,
+        )
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        if (exitCode != 0) {
+            error("prune_kuromoji_dict.py failed (exit $exitCode): $output")
+        }
+    }
+}
+
+android.sourceSets.getByName("main").resources.srcDir(prunedKuromojiResourcesDir)
+
+tasks.matching {
+    it.name.endsWith("JavaRes") || it.name.endsWith("JavaResource")
+}.configureEach {
+    dependsOn(pruneKuromojiDictionary)
+}
+
 tasks.named("preBuild") {
     dependsOn(verifyDictionaryAsset)
     dependsOn(verifyExamplesAsset)
     dependsOn(verifyRtkAsset)
+    dependsOn(pruneKuromojiDictionary)
 }
 
 // The optional PP-OCRv6 Medium model is not bundled: a Play install gets it from the `:ppocr`
@@ -360,10 +405,10 @@ dependencies {
     // pages, nothing here.
     implementation("com.github.ankidroid:Anki-Android:api-v1.1.0")
 
-    // ONNX Runtime Mobile, for the optional PP-OCRv6 crop engine (ocr/PpOcrEngine.kt). The library
-    // asks for INTERNET in its manifest; no weights are bundled — the model arrives from Play's
-    // on-demand asset pack and is verified by Play (ocr/PpOcrPack.kt, ocr/PpOcrModel.kt).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    // ONNX Runtime Mobile, for the optional PP-OCRv6 crop engine (ocr/PpOcrEngine.kt). Pinned to
+    // 1.22.0 (16 KB aligned, opset 22, ~18.2 MB arm64 vs 34.2 MB in 1.31.0); no weights are bundled
+    // — the model arrives from Play's on-demand asset pack and is verified by Play (ocr/PpOcrPack.kt).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     // Play Asset Delivery, for the `:ppocr` on-demand pack that carries the optional PP-OCRv6
     // Medium model on a Play install (ocr/PpOcrPack.kt). Its API is a no-op where the pack does not
@@ -375,4 +420,5 @@ dependencies {
     implementation(libs.play.app.update)
 
     implementation(libs.kuromoji.ipadic)
+    kuromojiIpadicJar(libs.kuromoji.ipadic)
 }
