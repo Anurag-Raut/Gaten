@@ -223,6 +223,6 @@ const styles = StyleSheet.create({
     paddingRight: 10,
     borderRadius: 999,
   },
-  countChipFlush: {marginTop: 0},
+  countChipFlush: {marginTop: 0, alignSelf: "center"},
   countText: {fontVariant: ["tabular-nums"]},
 });
