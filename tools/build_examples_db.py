@@ -53,7 +53,7 @@ SOURCE_URL = "http://ftp.edrdg.org/pub/Nihongo/examples.utf.gz"
 ARCHIVE_FILENAME = "examples.utf.gz"
 #: SHA-256 of the downloaded corpus, pinned so corruption (or a silent upstream swap) is caught.
 #: The corpus is a living file, so an upstream update is a deliberate, reviewable change here.
-ARCHIVE_SHA256 = "c1283036f130e0459bcc3df7ff245d09dc789210671dfd5bd07b549069ed37a9"
+ARCHIVE_SHA256 = "152289858ce15a831aee7fe946426e0be26791b4795b59991d48f1c681cd5cb8"
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSET_PATH = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "db", "examples.pack")

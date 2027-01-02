@@ -104,7 +104,7 @@ android {
         }
     }
 
-    // The PP-OCRv6 Medium fast-follow asset pack (`:ppocr`), which carries the optional recogniser
+    // The PP-OCRv6 Medium on-demand asset pack (`:ppocr`), which carries the optional recogniser
     // on a Play install. Only a bundle can carry an asset pack, so it is declared only for the
     // bundle build — the same condition that puts `:ppocr` in the build graph at all
     // (settings.gradle.kts). An APK build therefore produces no pack and never touches the model.
@@ -195,7 +195,7 @@ androidComponents {
 // before the current schema — the lookup LEFT JOINs tables an older file never wrote. The builder
 // stamps `PRAGMA user_version` with the schema version (tools/build_jmdict_db.py, SCHEMA_VERSION)
 // and SQLite keeps it at bytes 60-63 of the file header, so reading those 64 bytes is enough.
-val dictionarySchemaVersion = 5
+val dictionarySchemaVersion = 6
 val verifyDictionaryAsset by tasks.registering {
     val asset = layout.projectDirectory.file("src/main/assets/db/jmdict.sqlite")
     description = "Fails the build when the generated JMdict asset is missing or of another schema version."
@@ -304,9 +304,9 @@ tasks.named("preBuild") {
 }
 
 // The optional PP-OCRv6 Medium model is not bundled: a Play install gets it from the `:ppocr`
-// fast-follow asset pack (ocr/PpOcrPack.kt), and every other install downloads it from the pinned
-// upstream sources (ocr/PpOcrModel.kt). A stale `src/main/assets/manga-ocr` copy is excluded from
-// packaging by the `androidResources.ignoreAssetsPattern` entry in the `android {}` block above.
+// on-demand asset pack (ocr/PpOcrPack.kt), and every other install cannot download it. A stale
+// `src/main/assets/manga-ocr` copy is excluded from packaging by the
+// `androidResources.ignoreAssetsPattern` entry in the `android {}` block above.
 
 dependencies {
     // ReactActivity (via ReactActivityDelegate) requires an AppCompat theme; the RN bridge
@@ -362,14 +362,13 @@ dependencies {
 
     // ONNX Runtime Mobile, for the optional PP-OCRv6 crop engine (ocr/PpOcrEngine.kt). The library
     // asks for INTERNET in its manifest; no weights are bundled — the model arrives from Play's
-    // fast-follow asset pack or the in-app downloader, and is verified either way (ocr/PpOcrPack.kt,
-    // ocr/PpOcrModel.kt).
+    // on-demand asset pack and is verified by Play (ocr/PpOcrPack.kt, ocr/PpOcrModel.kt).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
 
-    // Play Asset Delivery, for the `:ppocr` fast-follow pack that carries the optional PP-OCRv6
+    // Play Asset Delivery, for the `:ppocr` on-demand pack that carries the optional PP-OCRv6
     // Medium model on a Play install (ocr/PpOcrPack.kt). Its API is a no-op where the pack does not
-    // exist — a sideloaded APK, a device without Play — and the in-app downloader is used instead,
-    // so the library ships in every build rather than only the bundle.
+    // exist — a sideloaded APK, a device without Play — so the library ships in every build rather
+    // than only the bundle.
     implementation(libs.play.asset.delivery)
 
     // Play In-App Updates (update/InAppUpdates.kt). Only a Play install ever asks it anything.
