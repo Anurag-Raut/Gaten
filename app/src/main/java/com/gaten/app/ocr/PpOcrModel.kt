@@ -18,8 +18,8 @@ import java.io.File
  * A line recogniser, plus an optional detector ([PpOcrDetector]): the boxes come from the PP-OCRv6
  * detector when the pack carries it, and from ML Kit (see [ScreenTextScanner]) otherwise. Nothing
  * here captures. The weights ship in neither the APK nor
- * the base module; on a Play install they arrive through the `ppocr` fast-follow asset pack
- * ([PpOcrPack]) — Play fetches it after install, without the reader opening Settings, and verifies
+ * the base module; on a Play install they arrive through the `ppocr` on-demand asset pack
+ * ([PpOcrPack]) — Play fetches it when the user requests it and verifies
  * the transfer itself — and [PpOcrEngine] then reads the files straight out of the pack's directory.
  *
  * That is the only delivery path. Gaten never downloads the model itself: an install Google Play did

@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import org.gradle.api.artifacts.ConfigurablePublishArtifact
 
 /**
- * The `ppocr` fast-follow asset pack: the optional PP-OCRv6 Medium recognition model, its
+ * The `ppocr` on-demand asset pack: the optional PP-OCRv6 Medium recognition model, its
  * dictionary and the optional PP-OCRv6 Medium detector, delivered by Google Play instead of an
  * in-app download.
  *
@@ -30,9 +30,9 @@ plugins {
 assetPack {
     packName.set("ppocr")
     dynamicDelivery {
-        // Delivered right after install, in the background: the model is what the "Recommended"
-        // engine needs, but nothing at launch depends on it, so the app must not wait for it.
-        deliveryType.set("fast-follow")
+        // Downloaded only when the user requests it: the model is optional and nothing at launch
+        // depends on it, so Play must not fetch it automatically after install.
+        deliveryType.set("on-demand")
     }
 }
 
