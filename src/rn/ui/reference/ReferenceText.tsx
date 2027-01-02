@@ -70,6 +70,16 @@ const sectionStyles = StyleSheet.create({
   },
 });
 
+/** Where a page came from, above its first section, when nothing around the page already says it. */
+export function ReferenceSourceLabel({ children }: { children: string }) {
+  const { colors } = useTheme();
+  return (
+    <Text style={[typeScale.labelLarge, { color: colors.onSurfaceVariant, marginTop: spacing.xs }]}>
+      {children}
+    </Text>
+  );
+}
+
 /** The value a section states — a meaning or a reading — in the reader's accent colour, as every surface does. */
 export function ReferenceValue({
   children,

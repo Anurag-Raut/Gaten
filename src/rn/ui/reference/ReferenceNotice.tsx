@@ -6,7 +6,7 @@
 
 /**
  * A reference page with no page to show: what happened, and — when something can be done about it —
- * the one action that can. A plain line of prose with the action under it, the way the rest of the
+ * the actions that can. A plain line of prose with the actions under it, the way the rest of the
  * app states a state that needs something from the reader: no card and no badge, because none of it
  * is content and it must not read as a panel inside the page.
  */
@@ -18,18 +18,20 @@ import { CONTENT_COLUMN, spacing, typeScale } from "../tokens";
 
 export function ReferenceNotice({
   message,
-  action,
+  actions = [],
 }: {
   message: string;
-  action?: { label: string; onPress: () => void };
+  actions?: readonly { label: string; onPress: () => void }[];
 }) {
   const { colors } = useTheme();
   return (
     <View style={styles.notice}>
       <Text style={[typeScale.bodyMedium, { color: colors.onSurfaceVariant }]}>{message}</Text>
-      {action != null && (
-        <View style={styles.action}>
-          <Button variant="outlined" label={action.label} onPress={action.onPress} />
+      {actions.length > 0 && (
+        <View style={styles.actions}>
+          {actions.map(({ label, onPress }) => (
+            <Button key={label} variant="outlined" label={label} onPress={onPress} />
+          ))}
         </View>
       )}
     </View>
@@ -38,5 +40,5 @@ export function ReferenceNotice({
 
 const styles = StyleSheet.create({
   notice: { ...CONTENT_COLUMN, marginTop: spacing.s, marginBottom: spacing.l },
-  action: { marginTop: spacing.m, alignSelf: "flex-start" },
+  actions: { marginTop: spacing.m, flexDirection: "row", flexWrap: "wrap", gap: spacing.s },
 });

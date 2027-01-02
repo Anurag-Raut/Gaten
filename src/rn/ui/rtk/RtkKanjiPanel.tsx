@@ -24,7 +24,12 @@ import {Collapsible} from "../Collapsible";
 import {IconButton} from "../components";
 import {ReferenceExpandToggle} from "../reference/ReferenceExpandToggle";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
-import {FIRST_SECTION_GAP, ReferenceSection, ReferenceValue} from "../reference/ReferenceText";
+import {
+  FIRST_SECTION_GAP,
+  ReferenceSection,
+  ReferenceSourceLabel,
+  ReferenceValue,
+} from "../reference/ReferenceText";
 import {capitaliseGloss} from "../search/meaningList";
 import {useTheme} from "../theme";
 import {
@@ -53,6 +58,10 @@ export interface RtkKanjiPanelProps {
    * loading blocks; a page on its own background keeps their rounding.
    */
   flat?: boolean;
+  /** Name the source on an embedded page too: the strip above it names the other reference. */
+  showSource?: boolean;
+  /** Opens WaniKani's page in this one's place; absent when WaniKani cannot be offered. */
+  onFallback?: () => void;
 }
 
 /** Only a page on kanji.koohii.com is opened; the native side already dropped anything else. */
@@ -77,6 +86,8 @@ export function RtkKanjiPanel({
   compact = false,
   embedded = false,
   flat = false,
+  showSource = false,
+  onFallback,
 }: RtkKanjiPanelProps) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
@@ -103,23 +114,32 @@ export function RtkKanjiPanel({
     };
   }, [character]);
 
+  const fallbackActions =
+    onFallback != null ? [{label: "Show WaniKani", onPress: onFallback}] : [];
+
   const body = (
     <View
       style={[styles.content, {paddingHorizontal: embedded ? 0 : contentInsetFor(width)}]}
     >
       {current == null && <RtkSkeleton flat={flat} />}
       {current?.failed === true && (
-        <ReferenceNotice message="Could not read the Remembering the Kanji data on this device." />
+        <ReferenceNotice
+          message="Could not read the Remembering the Kanji data on this device."
+          actions={fallbackActions}
+        />
       )}
       {current?.result?.status === "notAvailable" && (
-        <ReferenceNotice message="Not available in Remembering the Kanji." />
+        <ReferenceNotice
+          message="Not available in Remembering the Kanji."
+          actions={fallbackActions}
+        />
       )}
       {current?.result?.status === "available" && (
         // Keyed by character so a kanji opened over another starts with its stories collapsed.
         <EntryContent
           key={current.result.entry.character}
           entry={current.result.entry}
-          embedded={embedded}
+          showSource={!embedded || showSource}
         />
       )}
     </View>
@@ -166,7 +186,7 @@ export function RtkKanjiPanel({
   );
 }
 
-function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: boolean}) {
+function EntryContent({entry, showSource}: {entry: GatenRtk.RtkEntry; showSource: boolean}) {
   const {colors} = useTheme();
   const [expanded, setExpanded] = useState(false);
   const [first, ...others] = entry.mnemonics;
@@ -175,18 +195,8 @@ function EntryContent({entry, embedded}: {entry: GatenRtk.RtkEntry; embedded: bo
   return (
     <View style={CONTENT_COLUMN}>
       {/* The source is part of the heading's own block: it says where this page came from. In the
-          Anki answer the surrounding strip already says it, so the line is not said twice. */}
-      {!embedded && (
-        <Text
-          style={[
-            typeScale.labelLarge,
-            styles.sourceLabel,
-            {color: colors.onSurfaceVariant},
-          ]}
-        >
-          Remembering the Kanji
-        </Text>
-      )}
+          Anki answer the surrounding strip already says it, unless this page is the fallback. */}
+      {showSource && <ReferenceSourceLabel>Remembering the Kanji</ReferenceSourceLabel>}
       <ReferenceSection title="Keyword" topGap={FIRST_SECTION_GAP}>
         <ReferenceValue>{capitaliseGloss(entry.keyword)}</ReferenceValue>
       </ReferenceSection>
@@ -341,7 +351,6 @@ const styles = StyleSheet.create({
   // The character wears the shared glyph role and the one kanji lettering weight; the keyword below
   // it is a meaning, not a character, and is drawn as the shared accent value.
   heroGlyph: {...typeScale.displaySmall, ...KANJI_LETTERING},
-  sourceLabel: {marginTop: spacing.xs},
   story: {gap: spacing.xs},
   // The skeleton keeps the block rhythm the loaded sections replace.
   sectionBlock: {paddingVertical: spacing.s, gap: spacing.xs},

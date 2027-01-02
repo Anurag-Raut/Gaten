@@ -193,7 +193,8 @@ One concept has one component, in `src/rn/ui/reference/`, on every surface that 
 | Kanji of a word | `KanjiPillList` (pill, meaning, WaniKani progress pips) |
 | Pills and their wrapping row | `ReferenceTile`, `ReferenceTileGroup` |
 | Example sentences and their loading / empty / failed states | `ReferenceExampleList`, `ExampleSentencesBody`, `useExampleSentences` |
-| Captioned section, state with no page | `ReferenceSection` (optional trailing count), `ReferenceNotice` |
+| Captioned section, state with no page | `ReferenceSection` (optional trailing count), `ReferenceNotice` (outlined actions in one wrapping row) |
+| Kanji page from the chosen reference | `KanjiReferencePanel`: if that reference has no mnemonic, its notice offers the other one, which opens in place under a `ReferenceSourceLabel` |
 
 A page's first captioned section uses `FIRST_SECTION_GAP` (8 dp); later ones keep 24 dp. Section
 boundaries on Word details and the lookup sheet are 1 dp `outlineVariant` rules with 16 dp padding.

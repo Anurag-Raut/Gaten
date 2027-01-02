@@ -64,7 +64,7 @@ import {
   ProviderSetupHelpTrigger,
 } from "./review/provider-setup-help";
 import {WaniKaniPanel} from "./wanikani/WaniKaniPanel";
-import {RtkKanjiPanel} from "./rtk/RtkKanjiPanel";
+import {KanjiReferencePanel} from "./reference/KanjiReferencePanel";
 import {KanjiPillList, VocabularyPillList} from "./reference/KanjiPillList";
 import {MeaningSection} from "./reference/ReferenceSenses";
 import {
@@ -1060,26 +1060,15 @@ function AnkiSession({
                         onSettings={onOpenSettings}
                         reloadKey={referenceReload}
                       />
-                    ) : expandedKanji != null && kanjiReference === "rtk" ? (
-                      // RTK has no radicals, so there is no level below its page to open.
-                      <RtkKanjiPanel
+                    ) : expandedKanji != null ? (
+                      <KanjiReferencePanel
                         character={expandedKanji}
-                        showBack={false}
                         scrollable={false}
                         embedded
-                      />
-                    ) : expandedKanji != null ? (
-                      <>
-                        <WaniKaniPanel
-                          target={{kind: "kanji", character: expandedKanji}}
-                          showBack={false}
-                          scrollable={false}
-                          compact={false}
-                          embedded
-                          onRadical={onRadical}
-                          onSettings={onOpenSettings}
-                          reloadKey={referenceReload}
-                        />
+                        onRadical={onRadical}
+                        onSettings={onOpenSettings}
+                        reloadKey={referenceReload}
+                      >
                         {/* One level deeper: the radical is a page opened inside the kanji's
                             page, so the kanji panel above stands still while it reveals. */}
                         <View style={styles.radicalSlot}>
@@ -1103,7 +1092,7 @@ function AnkiSession({
                             )}
                           </DetailsReveal>
                         </View>
-                      </>
+                      </KanjiReferencePanel>
                     ) : null}
                   </View>
                 )}
