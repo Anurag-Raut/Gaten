@@ -8,6 +8,8 @@
 package com.gaten.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.util.Log
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.PackageList
@@ -18,9 +20,11 @@ import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.runtime.ReactHostImpl
 import com.gaten.app.anki.AnkiMediaCache
 import com.gaten.app.captions.LegacySpeechCleanup
+import com.gaten.app.dict.SentenceFurigana
 import com.gaten.app.rn.GatenBridgePackage
 import com.gaten.app.rn.GatenScrollPackage
 import com.gaten.app.ui.theme.LauncherIcon
+import java.io.File
 
 /**
  * The application class React requires: it owns the [ReactHost] the activity renders through and
@@ -78,5 +82,45 @@ class MainApplication : Application(), ReactApplication {
         // Rewrites a stored "enhanced" speech mode to Standard and frees the removed Enhanced
         // engine's Play asset pack; once, off the main thread, best effort.
         LegacySpeechCleanup.start(this)
+        cleanupLegacyDatabaseFiles()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val low = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (low) {
+            SentenceFurigana.release()
+        }
+    }
+
+    private fun cleanupLegacyDatabaseFiles() {
+        val appContext = applicationContext
+        try {
+            Thread({
+                val dir = appContext.filesDir
+                for (name in LEGACY_DB_FILES) {
+                    try {
+                        File(dir, name).takeIf { it.exists() }?.delete()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Could not delete legacy DB file $name", t)
+                    }
+                }
+            }, TAG).apply { isDaemon = true }.start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not start legacy DB cleanup", t)
+        }
+    }
+
+    companion object {
+        private const val TAG = "GatenLegacyDbCleanup"
+        private val LEGACY_DB_FILES = listOf(
+            "examples.sqlite",
+            "examples.sqlite.tmp",
+            "rtk.sqlite",
+            "rtk.sqlite.tmp",
+        )
     }
 }

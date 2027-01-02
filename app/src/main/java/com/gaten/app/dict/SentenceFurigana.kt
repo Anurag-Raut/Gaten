@@ -10,14 +10,29 @@ data class FuriganaSpan(
 
 object SentenceFurigana {
     private const val MAX_WORDS = 256
-    private val tokenizer: Tokenizer by lazy { Tokenizer() }
+    private val tokenizerLock = Any()
+    @Volatile
+    private var tokenizer: Tokenizer? = null
+
+    private fun tokenizer(): Tokenizer {
+        tokenizer?.let { return it }
+        return synchronized(tokenizerLock) {
+            tokenizer ?: Tokenizer().also { tokenizer = it }
+        }
+    }
+
+    fun release() {
+        synchronized(tokenizerLock) {
+            tokenizer = null
+        }
+    }
 
     fun annotate(
         text: String,
         lookup: (String) -> List<DictEntry>
     ): List<FuriganaSpan> {
         if (text.isEmpty()) return emptyList()
-        val tokens = tokenizer.tokenize(text)
+        val tokens = tokenizer().tokenize(text)
         val spans = ArrayList<FuriganaSpan>()
         var unknownStart = -1
         var unknownEnd = -1

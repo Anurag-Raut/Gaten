@@ -199,4 +199,14 @@ class SentenceFuriganaTest {
             spans
         )
     }
+
+    @Test
+    fun reinitializesTokenizerAfterRelease() {
+        val emptyLookup: (String) -> List<DictEntry> = { emptyList() }
+        val sentence = "今日は学校へ行く"
+        val beforeRelease = SentenceFurigana.annotate(sentence, emptyLookup)
+        SentenceFurigana.release()
+        val afterRelease = SentenceFurigana.annotate(sentence, emptyLookup)
+        assertEquals(beforeRelease, afterRelease)
+    }
 }
