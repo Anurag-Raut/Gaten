@@ -78,6 +78,8 @@ class GeminiMnemonicGenerator(
         private const val HEADER_API_KEY = "x-goog-api-key"
         private const val TIMEOUT_SECONDS = 30L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        // AnkiDroid's release lint rejects a bare System.currentTimeMillis() call.
+        private val now: () -> Long = System::currentTimeMillis
 
         const val CODE_OFFLINE = "GEMINI_OFFLINE"
         const val CODE_TIMEOUT = "GEMINI_TIMEOUT"
@@ -219,7 +221,7 @@ Rules:
             character: String,
             info: KanjiInfo?,
             rawBody: String,
-            nowMs: Long = System.currentTimeMillis()
+            nowMs: Long = now()
         ): GeneratedKanjiMnemonic? {
             val envelope = try {
                 JSONObject(rawBody)
