@@ -76,6 +76,17 @@ jobs:
         if: steps.rtk-cache.outputs.cache-hit != 'true'
         run: python3 tools/build_rtk_db.py
 
+      - name: Cache the generated kanji database
+        id: kanji-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/db/kanji.sqlite
+          key: kanji-${{ hashFiles('tools/build_kanji_db.py') }}
+
+      - name: Build the kanji database
+        if: steps.kanji-cache.outputs.cache-hit != 'true'
+        run: python3 tools/build_kanji_db.py
+
       - name: Build signed APKs and Play bundle
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/upload-key.jks

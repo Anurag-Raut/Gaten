@@ -282,10 +282,41 @@ val verifyRtkAsset by tasks.registering {
     }
 }
 
+// The kanji breakdown and readings asset is generated the same way
+// (tools/build_kanji_db.py), so the same two mistakes are caught.
+val kanjiSchemaVersion = 1
+val verifyKanjiAsset by tasks.registering {
+    val asset = layout.projectDirectory.file("src/main/assets/db/kanji.sqlite")
+    description = "Fails the build when the generated kanji breakdown asset is missing or of another schema version."
+    doLast {
+        val file = asset.asFile
+        if (!file.isFile) {
+            error("Missing app/src/main/assets/db/kanji.sqlite — generate it with: python3 tools/build_kanji_db.py")
+        }
+        val header = ByteArray(64)
+        val read = file.inputStream().use { input -> input.read(header) }
+        val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+        val version = if (read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)) {
+            ((header[60].toLong() and 0xFF) shl 24) or ((header[61].toLong() and 0xFF) shl 16) or
+                ((header[62].toLong() and 0xFF) shl 8) or (header[63].toLong() and 0xFF)
+        } else {
+            -1L
+        }
+        if (version != kanjiSchemaVersion.toLong()) {
+            error(
+                "app/src/main/assets/db/kanji.sqlite is of schema version $version, " +
+                    "this build needs $kanjiSchemaVersion — regenerate it with: " +
+                    "python3 tools/build_kanji_db.py"
+            )
+        }
+    }
+}
+
 tasks.named("preBuild") {
     dependsOn(verifyDictionaryAsset)
     dependsOn(verifyExamplesAsset)
     dependsOn(verifyRtkAsset)
+    dependsOn(verifyKanjiAsset)
 }
 
 // The optional PP-OCRv6 Medium model is not bundled: a Play install gets it from the `:ppocr`

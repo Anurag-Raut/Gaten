@@ -34,6 +34,9 @@ app/src/main/assets/db/examples.sqlite
 # redistribution rights have not been cleared (docs/jp-prototype/rtk/DATA.md).
 app/src/main/assets/db/rtk.sqlite
 
+# Generated kanji breakdown and readings reference: build it with tools/build_kanji_db.py.
+app/src/main/assets/db/kanji.sqlite
+
 # Stale manga-ocr weights: the reader no longer carries that engine, and nothing fetches these. The
 # entry just keeps an old ~117 MB local copy out of history; the build also excludes the directory
 # from packaging (app/build.gradle.kts, androidResources.ignoreAssetsPattern).

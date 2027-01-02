@@ -109,7 +109,11 @@ python3 tools/build_examples_db.py
 #    pinned). See the redistribution checkpoint in docs/jp-prototype/rtk/DATA.md.
 python3 tools/build_rtk_db.py
 
-# 4. Install the JavaScript dependencies.
+# 4. Generate the kanji breakdown and readings asset (stdlib only; downloads pinned KANJIDIC2 and
+#    KanjiVG releases, SHA-256 verified).
+python3 tools/build_kanji_db.py
+
+# 5. Install the JavaScript dependencies.
 npm install
 
 # 5. Build the debug APK (debug builds load JS from Metro: run `npm start` before launching).
@@ -181,7 +185,7 @@ Kanji do not have to go through WaniKani. **Settings → Study → Kanji referen
 
 Remembering the Kanji needs no account, token, network connection, or additional download. It works the first time the app is opened. A kanji page shows the RTK keyword, Heisig's story, the Heisig primitive comment when the dataset carries one, and the first Kanji Koohii community mnemonic with its author and date. **View other stories** expands the rest in place. The source prose keeps its emphasis. A kanji that the dataset does not carry says **Not available in Remembering the Kanji** instead of showing an empty page.
 
-**When the chosen reference has no mnemonic.** The kanji page keeps its notice and offers the other reference in one tap. With WaniKani chosen, **Show Remembering the Kanji** appears if the dataset has the kanji. This includes a kanji above the account's level, a missing or rejected token, and a failed request. With Remembering the Kanji chosen, **Show WaniKani** appears if a WaniKani account is connected. The other page opens in the same place with its source named above it. The tap applies to that kanji only and does not change the setting. The page it opens offers no further reference.
+**When the chosen reference has no mnemonic.** The kanji page keeps its notice, shows an offline **Component breakdown** from the bundled KanjiVG and KANJIDIC2 database, and offers one-tap fallbacks. With WaniKani chosen, **Show Remembering the Kanji** appears if the dataset has the kanji. This includes a kanji above the account's level, a missing or rejected token, and a failed request. With Remembering the Kanji chosen, **Show WaniKani** appears if a WaniKani account is connected. For missing kanji (never for level-restricted WaniKani kanji), the page also offers **Generate with Gemini** (or **Show Gemini mnemonic** once saved). Gemini uses your own API key (configured under **Settings → Study → Kanji reference** or in place on the kanji page; shared with Live captions), grounds the prompt on the bundled KanjiVG breakdown and KANJIDIC2 meanings and readings, renders under a **Generated with Gemini** source label, and saves the result on the device for offline reading. None of these actions changes the saved reference setting.
 
 The dataset covers 2,991 kanji from the [Remembering the Kanji stories extract](https://github.com/Arthur944/remembering-the-kanji-stories). 2,182 carry a Heisig story, 132 carry a primitive comment, and every row has at least one community story. `tools/build_rtk_db.py` pins one `final.csv` revision by commit and SHA-256. It builds an indexed SQLite asset and records the provenance in `docs/jp-prototype/rtk/DATA.md`. Gaten generates the asset at build time and gitignores it. It never commits the asset because it repackages third-party prose whose redistribution rights are **not** cleared. Clearing those rights is a stated release checkpoint before a store build may bundle it.
 

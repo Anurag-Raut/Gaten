@@ -12,12 +12,14 @@ import {spacing, typeScale} from "./tokens";
 export function GeminiApiKeyDialog({
   saving,
   error,
+  privacyNote = GEMINI_API_KEY_PRIVACY_NOTE,
   onClearError,
   onCancel,
   onSave,
 }: {
   saving: boolean;
   error: string | null;
+  privacyNote?: string;
   onClearError?: () => void;
   onCancel: () => void;
   onSave: (apiKey: string) => void;
@@ -94,7 +96,7 @@ export function GeminiApiKeyDialog({
           />
         </View>
         <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
-          {GEMINI_API_KEY_PRIVACY_NOTE}
+          {privacyNote}
         </Text>
         {error != null && (
           <Text

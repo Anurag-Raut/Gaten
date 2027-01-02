@@ -22,6 +22,7 @@ import * as GatenRtk from "../../native/GatenRtk";
 import type {RtkLookupResult, RtkMnemonic} from "../../native/GatenRtk";
 import {Collapsible} from "../Collapsible";
 import {IconButton} from "../components";
+import {KanjiBreakdownSection} from "../reference/KanjiBreakdownSection";
 import {ReferenceExpandToggle} from "../reference/ReferenceExpandToggle";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
 import {
@@ -62,6 +63,8 @@ export interface RtkKanjiPanelProps {
   showSource?: boolean;
   /** Opens WaniKani's page in this one's place; absent when WaniKani cannot be offered. */
   onFallback?: () => void;
+  /** Opens on-demand Gemini mnemonic generation when RTK has no entry. */
+  geminiAction?: {label: string; onPress: () => void};
 }
 
 /** Only a page on kanji.koohii.com is opened; the native side already dropped anything else. */
@@ -88,6 +91,7 @@ export function RtkKanjiPanel({
   flat = false,
   showSource = false,
   onFallback,
+  geminiAction,
 }: RtkKanjiPanelProps) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
@@ -114,8 +118,10 @@ export function RtkKanjiPanel({
     };
   }, [character]);
 
-  const fallbackActions =
-    onFallback != null ? [{label: "Show WaniKani", onPress: onFallback}] : [];
+  const fallbackActions = [
+    ...(onFallback != null ? [{label: "Show WaniKani", onPress: onFallback}] : []),
+    ...(geminiAction != null ? [geminiAction] : []),
+  ];
 
   const body = (
     <View
@@ -123,16 +129,26 @@ export function RtkKanjiPanel({
     >
       {current == null && <RtkSkeleton flat={flat} />}
       {current?.failed === true && (
-        <ReferenceNotice
-          message="Could not read the Remembering the Kanji data on this device."
-          actions={fallbackActions}
-        />
+        <>
+          <ReferenceNotice
+            message="Could not read the Remembering the Kanji data on this device."
+            actions={fallbackActions}
+          />
+          <View style={CONTENT_COLUMN}>
+            <KanjiBreakdownSection character={character} flat={flat} />
+          </View>
+        </>
       )}
       {current?.result?.status === "notAvailable" && (
-        <ReferenceNotice
-          message="Not available in Remembering the Kanji."
-          actions={fallbackActions}
-        />
+        <>
+          <ReferenceNotice
+            message="Not available in Remembering the Kanji."
+            actions={fallbackActions}
+          />
+          <View style={CONTENT_COLUMN}>
+            <KanjiBreakdownSection character={character} flat={flat} />
+          </View>
+        </>
       )}
       {current?.result?.status === "available" && (
         // Keyed by character so a kanji opened over another starts with its stories collapsed.
@@ -140,6 +156,7 @@ export function RtkKanjiPanel({
           key={current.result.entry.character}
           entry={current.result.entry}
           showSource={!embedded || showSource}
+          flat={flat}
         />
       )}
     </View>
@@ -186,7 +203,15 @@ export function RtkKanjiPanel({
   );
 }
 
-function EntryContent({entry, showSource}: {entry: GatenRtk.RtkEntry; showSource: boolean}) {
+function EntryContent({
+  entry,
+  showSource,
+  flat,
+}: {
+  entry: GatenRtk.RtkEntry;
+  showSource: boolean;
+  flat: boolean;
+}) {
   const {colors} = useTheme();
   const [expanded, setExpanded] = useState(false);
   const [first, ...others] = entry.mnemonics;
@@ -238,6 +263,7 @@ function EntryContent({entry, showSource}: {entry: GatenRtk.RtkEntry; showSource
           )}
         </ReferenceSection>
       )}
+      <KanjiBreakdownSection character={entry.character} flat={flat} />
     </View>
   );
 }

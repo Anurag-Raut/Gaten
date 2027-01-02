@@ -6,16 +6,17 @@
 
 /**
  * A kanji's page from the reference chosen in Settings. When that reference has no mnemonic for the
- * kanji, its notice offers the other reference, which then takes the page's place. The swap belongs
- * to this kanji only and is never stored; the page it opens offers nothing back, so two references
- * that both lack a kanji cannot send the reader in a circle.
+ * kanji, its notice offers the other reference (if available) and on-demand Gemini generation.
+ * Neither action changes the saved reference setting, and opening a fallback never loops back.
  */
 import React, {useEffect, useState} from "react";
+import * as GatenKanji from "../../native/GatenKanji";
 import * as GatenRtk from "../../native/GatenRtk";
 import * as GatenWaniKani from "../../native/GatenWaniKani";
 import {useKanjiReferenceSource} from "../kanjiReference";
 import {RtkKanjiPanel} from "../rtk/RtkKanjiPanel";
 import {WaniKaniPanel} from "../wanikani/WaniKaniPanel";
+import {GeminiKanjiPanel} from "./GeminiKanjiPanel";
 
 export function KanjiReferencePanel({
   character,
@@ -45,7 +46,8 @@ export function KanjiReferencePanel({
   const source = useKanjiReferenceSource();
   const pageKey = `${source}:${character}`;
   const [offeredFor, setOfferedFor] = useState<string | null>(null);
-  const [swappedFor, setSwappedFor] = useState<string | null>(null);
+  const [cachedFor, setCachedFor] = useState<string | null>(null);
+  const [view, setView] = useState<{key: string; mode: "other" | "gemini"} | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,14 +60,40 @@ export function KanjiReferencePanel({
       .then((canAnswer) => {
         if (!cancelled) setOfferedFor(canAnswer ? pageKey : null);
       });
+    void GatenKanji.getCachedMnemonic(character)
+      .then((result) => {
+        if (!cancelled) setCachedFor(result.status === "available" ? pageKey : null);
+      })
+      .catch(() => {
+        if (!cancelled) setCachedFor(null);
+      });
     return () => {
       cancelled = true;
     };
   }, [source, character, pageKey, reloadKey]);
 
-  const swapped = swappedFor === pageKey;
+  const activeMode = view?.key === pageKey ? view.mode : null;
+  if (activeMode === "gemini") {
+    return (
+      <GeminiKanjiPanel
+        character={character}
+        showBack={showBack}
+        onBack={onBack}
+        scrollable={scrollable}
+        embedded={embedded}
+        flat={flat}
+        onGenerated={() => setCachedFor(pageKey)}
+      />
+    );
+  }
+
+  const swapped = activeMode === "other";
   const onFallback =
-    !swapped && offeredFor === pageKey ? () => setSwappedFor(pageKey) : undefined;
+    !swapped && offeredFor === pageKey ? () => setView({key: pageKey, mode: "other"}) : undefined;
+  const geminiAction = {
+    label: cachedFor === pageKey ? "Show Gemini mnemonic" : "Generate with Gemini",
+    onPress: () => setView({key: pageKey, mode: "gemini"}),
+  };
   const shared = {
     showBack,
     onBack,
@@ -74,6 +102,7 @@ export function KanjiReferencePanel({
     flat,
     showSource: swapped,
     onFallback,
+    geminiAction,
   };
 
   if ((source === "rtk") !== swapped) {

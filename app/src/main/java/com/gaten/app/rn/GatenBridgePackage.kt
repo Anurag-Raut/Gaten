@@ -24,6 +24,7 @@ class GatenBridgePackage : ReactPackage {
             GatenAnkiModule(reactContext),
             GatenWaniKaniModule(reactContext),
             GatenRtkModule(reactContext),
+            GatenKanjiModule(reactContext),
             GatenThemeModule(reactContext),
             GatenHapticsModule(reactContext),
             GatenAppInfoModule(reactContext),
