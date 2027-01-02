@@ -52,6 +52,7 @@ android {
         // "<dir>name" matches a directory name in aapt's ignore pattern. The existing pattern
         // (AGP's own defaults, if any) is kept.
         ignoreAssetsPattern = listOfNotNull(ignoreAssetsPattern, "<dir>manga-ocr").joinToString(":")
+        noCompress += "pack"
     }
 
     buildTypes {
@@ -222,60 +223,74 @@ val verifyDictionaryAsset by tasks.registering {
     }
 }
 
-// The Tanaka Corpus example asset is generated the same way (tools/build_examples_db.py), so the
-// same two mistakes are caught: a missing file, and one from another schema version.
-val examplesSchemaVersion = 1
+// The Tanaka Corpus example asset is generated the same way (tools/build_examples_db.py) as a
+// BlockPack file, so the same mistakes are caught: a missing file, bad header, or wrong schema.
+val examplesSchemaVersion = 2
 val verifyExamplesAsset by tasks.registering {
-    val asset = layout.projectDirectory.file("src/main/assets/db/examples.sqlite")
+    val asset = layout.projectDirectory.file("src/main/assets/db/examples.pack")
     description = "Fails the build when the generated example-sentence asset is missing or of another schema version."
     doLast {
         val file = asset.asFile
         if (!file.isFile) {
-            error("Missing app/src/main/assets/db/examples.sqlite — generate it with: python3 tools/build_examples_db.py")
+            error("Missing app/src/main/assets/db/examples.pack — generate it with: python3 tools/build_examples_db.py")
         }
-        val header = ByteArray(64)
+        val header = ByteArray(32)
         val read = file.inputStream().use { input -> input.read(header) }
-        val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-        val version = if (read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)) {
-            ((header[60].toLong() and 0xFF) shl 24) or ((header[61].toLong() and 0xFF) shl 16) or
-                ((header[62].toLong() and 0xFF) shl 8) or (header[63].toLong() and 0xFF)
+        val magic = "GATENPK\u0000".toByteArray(Charsets.US_ASCII)
+        val validMagic = read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)
+        val formatVersion = if (validMagic) {
+            (header[8].toLong() and 0xFF) or ((header[9].toLong() and 0xFF) shl 8) or
+                ((header[10].toLong() and 0xFF) shl 16) or ((header[11].toLong() and 0xFF) shl 24)
         } else {
             -1L
         }
-        if (version != examplesSchemaVersion.toLong()) {
+        val schemaVersion = if (validMagic) {
+            (header[12].toLong() and 0xFF) or ((header[13].toLong() and 0xFF) shl 8) or
+                ((header[14].toLong() and 0xFF) shl 16) or ((header[15].toLong() and 0xFF) shl 24)
+        } else {
+            -1L
+        }
+        if (!validMagic || formatVersion != 1L || schemaVersion != examplesSchemaVersion.toLong()) {
             error(
-                "app/src/main/assets/db/examples.sqlite is of schema version $version, " +
-                    "this build needs $examplesSchemaVersion — regenerate it with: " +
+                "app/src/main/assets/db/examples.pack has format $formatVersion / schema $schemaVersion, " +
+                    "this build needs format 1 / schema $examplesSchemaVersion — regenerate it with: " +
                     "python3 tools/build_examples_db.py"
             )
         }
     }
 }
 
-// The Remembering the Kanji reference asset is generated the same way
-// (tools/build_rtk_db.py), so the same two mistakes are caught.
-val rtkSchemaVersion = 1
+// The Remembering the Kanji reference asset is generated the same way (tools/build_rtk_db.py)
+// as a BlockPack file, so the same checks apply.
+val rtkSchemaVersion = 2
 val verifyRtkAsset by tasks.registering {
-    val asset = layout.projectDirectory.file("src/main/assets/db/rtk.sqlite")
+    val asset = layout.projectDirectory.file("src/main/assets/db/rtk.pack")
     description = "Fails the build when the generated RTK asset is missing or of another schema version."
     doLast {
         val file = asset.asFile
         if (!file.isFile) {
-            error("Missing app/src/main/assets/db/rtk.sqlite — generate it with: python3 tools/build_rtk_db.py")
+            error("Missing app/src/main/assets/db/rtk.pack — generate it with: python3 tools/build_rtk_db.py")
         }
-        val header = ByteArray(64)
+        val header = ByteArray(32)
         val read = file.inputStream().use { input -> input.read(header) }
-        val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-        val version = if (read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)) {
-            ((header[60].toLong() and 0xFF) shl 24) or ((header[61].toLong() and 0xFF) shl 16) or
-                ((header[62].toLong() and 0xFF) shl 8) or (header[63].toLong() and 0xFF)
+        val magic = "GATENPK\u0000".toByteArray(Charsets.US_ASCII)
+        val validMagic = read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)
+        val formatVersion = if (validMagic) {
+            (header[8].toLong() and 0xFF) or ((header[9].toLong() and 0xFF) shl 8) or
+                ((header[10].toLong() and 0xFF) shl 16) or ((header[11].toLong() and 0xFF) shl 24)
         } else {
             -1L
         }
-        if (version != rtkSchemaVersion.toLong()) {
+        val schemaVersion = if (validMagic) {
+            (header[12].toLong() and 0xFF) or ((header[13].toLong() and 0xFF) shl 8) or
+                ((header[14].toLong() and 0xFF) shl 16) or ((header[15].toLong() and 0xFF) shl 24)
+        } else {
+            -1L
+        }
+        if (!validMagic || formatVersion != 1L || schemaVersion != rtkSchemaVersion.toLong()) {
             error(
-                "app/src/main/assets/db/rtk.sqlite is of schema version $version, " +
-                    "this build needs $rtkSchemaVersion — regenerate it with: " +
+                "app/src/main/assets/db/rtk.pack has format $formatVersion / schema $schemaVersion, " +
+                    "this build needs format 1 / schema $rtkSchemaVersion — regenerate it with: " +
                     "python3 tools/build_rtk_db.py"
             )
         }

@@ -4,7 +4,7 @@
 
 Downloads the Tanaka Corpus (`examples.utf.gz`, the example-sentence file published with JMdict by
 the Electronic Dictionary Research and Development Group), verifies its SHA-256, and converts it
-into a compact SQLite database at `app/src/main/assets/db/examples.sqlite`.
+into a block-compressed BlockPack file at `app/src/main/assets/db/examples.pack`.
 
 Every source line is a Japanese sentence, its English translation, and a word-level annotation of
 the sentence:
@@ -18,25 +18,32 @@ card can be answered from either its expression or its reading. Single-kana toke
 auxiliaries, so they are left out; that keeps the index to content words without needing a
 hand-maintained stop list.
 
-The database ships uncompressed as `assets/db/examples.sqlite`, the same convention the dictionary
-asset follows (AGP expands `.gz` assets during asset merge, so the packaged name is the plain one).
-`ExampleRepository` copies it verbatim on first use.
+Sentences are sorted shortest-first (`(len(japanese), corpus_id)`) and assigned 0-based `rank`s.
+Two sorted groups live in the same BlockPack (flushed separately so blocks never mix):
+  - `0x00 || be32(rank)` -> `le16(len(jp_utf8)) || jp_utf8 || en_utf8` (16 KiB raw blocks)
+  - `0x01 || term_utf8` -> unsigned LEB128 delta-encoded sorted ranks (8 KiB raw blocks)
 
-Stdlib only (gzip, sqlite3, hashlib, urllib) — no pip installs.
+The `.pack` file is stored uncompressed in the APK (`noCompress += "pack"`) and read directly via
+`AssetFileDescriptor` + `FileChannel` with zero copying to `filesDir`.
+
+Stdlib only (gzip, hashlib, os, re, shutil, struct, sys, tempfile, urllib, zlib) — no pip installs.
 
 Usage:
     python3 tools/build_examples_db.py
 """
 
+import bisect
+from collections import defaultdict
 import gzip
 import hashlib
 import os
 import re
 import shutil
-import sqlite3
+import struct
 import sys
 import tempfile
 import urllib.request
+import zlib
 
 # ---------------------------------------------------------------------------
 # Frozen source
@@ -49,7 +56,7 @@ ARCHIVE_FILENAME = "examples.utf.gz"
 ARCHIVE_SHA256 = "c1283036f130e0459bcc3df7ff245d09dc789210671dfd5bd07b549069ed37a9"
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ASSET_PATH = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "db", "examples.sqlite")
+ASSET_PATH = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "db", "examples.pack")
 DATA_MD_PATH = os.path.join(REPO_ROOT, "docs", "jp-prototype", "dictionary", "EXAMPLES.md")
 DOWNLOAD_CACHE = os.path.join(tempfile.gettempdir(), "gaten-examples-build-cache")
 
@@ -58,30 +65,13 @@ LICENSE_LINE = (
     "(EDRDG), CC BY-SA 4.0"
 )
 
-SCHEMA_VERSION = 1
+PACK_MAGIC = b"GATENPK\x00"
+PACK_FORMAT_VERSION = 1
+HEADER_SIZE = 32
+SCHEMA_VERSION = 2
 
-SCHEMA = """
-CREATE TABLE sentences(
-  id       INTEGER PRIMARY KEY,
-  japanese TEXT NOT NULL,
-  english  TEXT NOT NULL
-);
-CREATE TABLE sentence_terms(
-  term        TEXT NOT NULL,
-  sentence_id INTEGER NOT NULL
-);
-CREATE INDEX idx_sentence_terms ON sentence_terms(term);
-"""
-
-#: The query the device runs: an exact term, shortest sentence first (a short example reads as an
-#: example; a long one reads as a paragraph). `ExampleRepository` holds the same statement.
-LOOKUP_SQL = """
-SELECT s.japanese, s.english
-FROM sentence_terms t JOIN sentences s ON s.id = t.sentence_id
-WHERE t.term = ?
-ORDER BY length(s.japanese) ASC, s.id ASC
-LIMIT ?
-"""
+SENTENCE_BLOCK_BYTES = 16384
+POSTING_BLOCK_BYTES = 8192
 
 #: Words a build must be able to answer. The corpus stores the dictionary form while the sentence
 #: shows the inflected one (食べる is indexed, 食べたい is displayed), so the probe is that the term
@@ -141,14 +131,7 @@ def download_archive():
 
 
 def sentence_terms(annotation):
-    """The content-word forms a sentence's `B:` line carries, as a set.
-
-    A token is `surface(reading)[sense]{inflection}`, `surface(#entryid)`, `surface{inflection}` or
-    just `surface`. The dictionary form is the surface before the first marker; a trailing `~` means
-    the corpus used it as a prefix (勘弁~ for 勘弁する) and is dropped. Both the form and its reading
-    are indexed. Tokens whose form is a single kana are particles or auxiliaries — indexing them
-    would put nearly every sentence under は/を/に — so they are left out.
-    """
+    """The content-word forms a sentence's `B:` line carries, as a set."""
     terms = set()
     for raw in TOKEN_SPLIT.split(annotation):
         token = raw.rstrip("~")
@@ -198,55 +181,236 @@ def parse_corpus(gz_path):
                 pending = None
 
 
-def build_sqlite(gz_path, db_path):
-    if os.path.exists(db_path):
-        os.remove(db_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute("PRAGMA journal_mode=OFF")
-        conn.execute("PRAGMA synchronous=OFF")
-        conn.executescript(SCHEMA)
-        sentence_count = 0
-        term_count = 0
-        for japanese, english, terms in parse_corpus(gz_path):
-            cursor = conn.execute(
-                "INSERT INTO sentences(japanese, english) VALUES(?,?)", (japanese, english)
-            )
-            sentence_id = cursor.lastrowid
-            conn.executemany(
-                "INSERT INTO sentence_terms(term, sentence_id) VALUES(?,?)",
-                [(term, sentence_id) for term in sorted(terms)],
-            )
-            sentence_count += 1
-            term_count += len(terms)
-            if sentence_count % 20000 == 0:
-                print(f"  {sentence_count} sentences…")
-        conn.commit()
-        # Rebuild the file compactly: the page churn from 1.2M index rows leaves the file ~2 MB
-        # larger than it needs to be, and the asset is copied verbatim to every device.
-        conn.execute("VACUUM")
-    finally:
-        conn.close()
-    return sentence_count, term_count
+def encode_varint(value):
+    out = bytearray()
+    while True:
+        b = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
 
 
-def set_user_version(db_path, version):
-    """Stamp the schema version as `user_version`, so a stale extracted copy is replaced."""
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute(f"PRAGMA user_version = {version}")
-        conn.commit()
-    finally:
-        conn.close()
+def encode_delta_varints(ranks):
+    out = bytearray()
+    prev = 0
+    for idx, rank in enumerate(ranks):
+        delta = rank if idx == 0 else rank - prev
+        assert delta >= 0
+        out.extend(encode_varint(delta))
+        prev = rank
+    return bytes(out)
 
 
-def probe(db_path):
-    """Run the probe lookups and return {probe: [rows]}; a probe with no rows fails the build."""
-    conn = sqlite3.connect(db_path)
-    try:
-        return {term: conn.execute(LOOKUP_SQL, (term, 3)).fetchall() for term in PROBES}
-    finally:
-        conn.close()
+def decode_delta_varints(data, limit):
+    ranks = []
+    pos = 0
+    prev = 0
+    while pos < len(data) and len(ranks) < limit:
+        value = 0
+        shift = 0
+        while True:
+            b = data[pos]
+            pos += 1
+            value |= (b & 0x7F) << shift
+            if (b & 0x80) == 0:
+                break
+            shift += 7
+        rank = value if not ranks else prev + value
+        ranks.append(rank)
+        prev = rank
+    return ranks
+
+
+class BlockPackWriter:
+    def __init__(self, fh, schema_version):
+        self.fh = fh
+        self.schema_version = schema_version
+        self.fh.write(b"\x00" * HEADER_SIZE)
+        self.index = []
+        self.buf = bytearray()
+        self.first_key = None
+        self.prev_key = None
+        self.current_target = 16384
+
+    def start_group(self, target_block_bytes):
+        self.flush()
+        self.current_target = target_block_bytes
+
+    def add(self, key, value):
+        assert len(key) <= 0xFFFF, f"key too long: {len(key)}"
+        assert len(value) <= 0xFFFFFFFF, f"value too long: {len(value)}"
+        if self.prev_key is not None:
+            assert key > self.prev_key, f"keys must be strictly ascending: {self.prev_key!r} >= {key!r}"
+        self.prev_key = key
+        record = struct.pack("<HI", len(key), len(value)) + key + value
+        if self.buf and len(self.buf) + len(record) > self.current_target:
+            self.flush()
+        if not self.buf:
+            self.first_key = key
+        self.buf.extend(record)
+
+    def flush(self):
+        if not self.buf:
+            return
+        offset = self.fh.tell()
+        assert offset < (1 << 32), f"block offset exceeds uint32: {offset}"
+        comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+        compressed = comp.compress(bytes(self.buf)) + comp.flush()
+        self.fh.write(compressed)
+        self.index.append((offset, self.first_key))
+        self.buf.clear()
+        self.first_key = None
+
+    def finish(self):
+        self.flush()
+        index_offset = self.fh.tell()
+        assert index_offset < (1 << 32), f"indexOffset exceeds uint32: {index_offset}"
+        index_bytes = bytearray()
+        for offset, first_key in self.index:
+            index_bytes.extend(struct.pack("<IH", offset, len(first_key)))
+            index_bytes.extend(first_key)
+        self.fh.write(index_bytes)
+        header = struct.pack(
+            "<8sIIQII",
+            PACK_MAGIC,
+            PACK_FORMAT_VERSION,
+            self.schema_version,
+            index_offset,
+            len(index_bytes),
+            len(self.index),
+        )
+        self.fh.seek(0)
+        self.fh.write(header)
+        return len(self.index)
+
+
+class BlockPackReader:
+    def __init__(self, path, expected_schema_version):
+        self.fh = open(path, "rb")
+        header = self.fh.read(HEADER_SIZE)
+        if len(header) != HEADER_SIZE:
+            raise ValueError("BlockPack header too short")
+        magic, fmt_ver, schema_ver, index_offset, index_len, block_count = struct.unpack(
+            "<8sIIQII", header
+        )
+        if magic != PACK_MAGIC:
+            raise ValueError(f"bad magic: {magic!r}")
+        if fmt_ver != PACK_FORMAT_VERSION:
+            raise ValueError(f"bad format version: {fmt_ver}")
+        if schema_ver != expected_schema_version:
+            raise ValueError(f"bad schema version: {schema_ver}")
+        self.fh.seek(index_offset)
+        raw_index = self.fh.read(index_len)
+        if len(raw_index) != index_len:
+            raise ValueError("truncated index")
+        self.offsets = []
+        self.first_keys = []
+        pos = 0
+        for _ in range(block_count):
+            offset, key_len = struct.unpack_from("<IH", raw_index, pos)
+            pos += 6
+            self.offsets.append(offset)
+            self.first_keys.append(raw_index[pos : pos + key_len])
+            pos += key_len
+        if pos != index_len:
+            raise ValueError("trailing index bytes")
+        self.offsets.append(index_offset)
+
+    def get(self, key):
+        idx = bisect.bisect_right(self.first_keys, key) - 1
+        if idx < 0:
+            return None
+        start = self.offsets[idx]
+        end = self.offsets[idx + 1]
+        self.fh.seek(start)
+        compressed = self.fh.read(end - start)
+        block = zlib.decompress(compressed, -15)
+        pos = 0
+        while pos < len(block):
+            key_len, val_len = struct.unpack_from("<HI", block, pos)
+            pos += 6
+            rec_key = block[pos : pos + key_len]
+            pos += key_len
+            if rec_key == key:
+                return block[pos : pos + val_len]
+            if rec_key > key:
+                return None
+            pos += val_len
+        return None
+
+    def close(self):
+        self.fh.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def build_pack(gz_path, pack_path):
+    sentences = []
+    for sentence_id, (japanese, english, terms) in enumerate(parse_corpus(gz_path), start=1):
+        sentences.append((len(japanese), sentence_id, japanese, english, terms))
+        if sentence_id % 20000 == 0:
+            print(f"  {sentence_id} sentences…")
+
+    sentences.sort(key=lambda item: (item[0], item[1]))
+
+    postings = defaultdict(list)
+    term_row_count = 0
+    for rank, (_, _, _, _, terms) in enumerate(sentences):
+        for term in terms:
+            postings[term].append(rank)
+            term_row_count += 1
+
+    with open(pack_path, "wb") as fh:
+        writer = BlockPackWriter(fh, SCHEMA_VERSION)
+        writer.start_group(SENTENCE_BLOCK_BYTES)
+        for rank, (_, _, japanese, english, _) in enumerate(sentences):
+            jp_bytes = japanese.encode("utf-8")
+            en_bytes = english.encode("utf-8")
+            assert len(jp_bytes) <= 65535, f"japanese UTF-8 too long: {len(jp_bytes)}"
+            key = b"\x00" + struct.pack(">I", rank)
+            value = struct.pack("<H", len(jp_bytes)) + jp_bytes + en_bytes
+            writer.add(key, value)
+
+        writer.start_group(POSTING_BLOCK_BYTES)
+        sorted_terms = sorted((term.encode("utf-8"), term) for term in postings)
+        for term_bytes, term in sorted_terms:
+            key = b"\x01" + term_bytes
+            value = encode_delta_varints(postings[term])
+            writer.add(key, value)
+
+        block_count = writer.finish()
+
+    return len(sentences), term_row_count, len(postings), block_count
+
+
+def probe(pack_path):
+    """Run the probe lookups and return {probe: [(japanese, english)]}; empty probe fails build."""
+    results = {}
+    with BlockPackReader(pack_path, SCHEMA_VERSION) as reader:
+        for term in PROBES:
+            raw_postings = reader.get(b"\x01" + term.encode("utf-8"))
+            if raw_postings is None:
+                results[term] = []
+                continue
+            ranks = decode_delta_varints(raw_postings, 3)
+            hits = []
+            for rank in ranks:
+                raw_sentence = reader.get(b"\x00" + struct.pack(">I", rank))
+                if raw_sentence is None:
+                    raise SystemExit(f"missing sentence rank {rank} for probe {term}")
+                jp_len = struct.unpack_from("<H", raw_sentence, 0)[0]
+                japanese = raw_sentence[2 : 2 + jp_len].decode("utf-8")
+                english = raw_sentence[2 + jp_len :].decode("utf-8")
+                hits.append((japanese, english))
+            results[term] = hits
+    return results
 
 
 def copy_asset(src, dst):
@@ -254,9 +418,10 @@ def copy_asset(src, dst):
     shutil.copyfile(src, dst)
 
 
-def write_data_md(db_path, sentence_count, term_count):
+def write_data_md(pack_path, sentence_count, term_row_count, distinct_terms, block_count):
     os.makedirs(os.path.dirname(DATA_MD_PATH), exist_ok=True)
-    size_mb = os.path.getsize(db_path) / (1024 * 1024)
+    size_bytes = os.path.getsize(pack_path)
+    size_mb = size_bytes / (1024 * 1024)
     lines = [
         "# Example-sentence data",
         "",
@@ -264,19 +429,22 @@ def write_data_md(db_path, sentence_count, term_count):
         "",
         f"- Source: `{SOURCE_URL}` (SHA-256 `{ARCHIVE_SHA256}`)",
         f"- Licence: {LICENSE_LINE}",
-        f"- Asset: `app/src/main/assets/db/examples.sqlite` ({size_mb:.1f} MB, schema v{SCHEMA_VERSION})",
+        f"- Asset: `app/src/main/assets/db/examples.pack` ({size_mb:.1f} MB / {size_bytes:,} bytes, format v{PACK_FORMAT_VERSION}, schema v{SCHEMA_VERSION})",
         f"- Sentences: {sentence_count:,}",
-        f"- Indexed word rows: {term_count:,}",
+        f"- Indexed word rows: {term_row_count:,}",
+        f"- Distinct terms: {distinct_terms:,}",
+        f"- Compressed blocks: {block_count:,}",
         "",
-        "The device queries `sentence_terms` by the card's expression or reading and joins the",
-        "sentence, shortest first. Nothing is fetched at runtime; the asset is the whole source.",
+        "Stored as an uncompressed BlockPack asset (`noCompress += \"pack\"`) and read directly from",
+        "the APK via `AssetFileDescriptor` + `FileChannel` with zero copying to `filesDir`.",
+        "Sentences are pre-sorted shortest first; postings store delta-varint ranks.",
         "",
         "## Probes",
         "",
         "| Word | First example |",
         "| --- | --- |",
     ]
-    rows = probe(db_path)
+    rows = probe(pack_path)
     for term in PROBES:
         hits = rows[term]
         if not hits:
@@ -292,19 +460,22 @@ def main():
     gz_path = download_archive()
     work_dir = tempfile.mkdtemp(prefix="gaten-examples-")
     try:
-        built = os.path.join(work_dir, "examples.sqlite")
-        sentence_count, term_count = build_sqlite(gz_path, built)
-        set_user_version(built, SCHEMA_VERSION)
+        built = os.path.join(work_dir, "examples.pack")
+        sentence_count, term_row_count, distinct_terms, block_count = build_pack(gz_path, built)
         rows = probe(built)
         for term in PROBES:
             if not rows[term]:
                 raise SystemExit(f"probe {term} has no rows")
         copy_asset(built, ASSET_PATH)
-        write_data_md(built, sentence_count, term_count)
+        write_data_md(built, sentence_count, term_row_count, distinct_terms, block_count)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
-    print(f"wrote {ASSET_PATH}")
-    print(f"{sentence_count:,} sentences, {term_count:,} indexed rows")
+    size_bytes = os.path.getsize(ASSET_PATH)
+    print(f"wrote {ASSET_PATH} ({size_bytes:,} bytes)")
+    print(
+        f"{sentence_count:,} sentences, {term_row_count:,} indexed rows, "
+        f"{distinct_terms:,} distinct terms, {block_count:,} blocks"
+    )
     print(f"licence: {LICENSE_LINE}")
 
 
