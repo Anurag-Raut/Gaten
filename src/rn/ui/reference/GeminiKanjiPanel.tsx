@@ -157,8 +157,8 @@ export function GeminiKanjiPanel({
           <ReferenceNotice
             message={
               flat
-                ? `Add a Gemini API key in Settings → Kanji reference to generate a mnemonic for ${character}.`
-                : `Add your Gemini API key to generate a mnemonic for ${character}.`
+                ? "Add a Gemini API key in Settings → Kanji reference to generate mnemonics here."
+                : "Add your Gemini API key to generate a mnemonic."
             }
             actions={
               flat

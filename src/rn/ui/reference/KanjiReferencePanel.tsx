@@ -90,8 +90,12 @@ export function KanjiReferencePanel({
   const swapped = activeMode === "other";
   const onFallback =
     !swapped && offeredFor === pageKey ? () => setView({key: pageKey, mode: "other"}) : undefined;
-  const geminiAction = {
-    label: cachedFor === pageKey ? "Show Gemini mnemonic" : "Generate with Gemini",
+  const cached = cachedFor === pageKey;
+  const geminiOption = {
+    title: cached ? "Gemini mnemonic" : "Generate with Gemini",
+    summary: cached
+      ? "Saved on this device · opens offline"
+      : "Create a meaning and reading mnemonic",
     onPress: () => setView({key: pageKey, mode: "gemini"}),
   };
   const shared = {
@@ -102,7 +106,7 @@ export function KanjiReferencePanel({
     flat,
     showSource: swapped,
     onFallback,
-    geminiAction,
+    geminiOption,
   };
 
   if ((source === "rtk") !== swapped) {

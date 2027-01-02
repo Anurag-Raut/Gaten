@@ -22,7 +22,12 @@ import * as GatenRtk from "../../native/GatenRtk";
 import type {RtkLookupResult, RtkMnemonic} from "../../native/GatenRtk";
 import {Collapsible} from "../Collapsible";
 import {IconButton} from "../components";
-import {KanjiBreakdownSection} from "../reference/KanjiBreakdownSection";
+import {
+  KanjiBreakdownSection,
+  KanjiFallbackOptionList,
+  KanjiFallbackView,
+  type KanjiFallbackOption,
+} from "../reference/KanjiBreakdownSection";
 import {ReferenceExpandToggle} from "../reference/ReferenceExpandToggle";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
 import {
@@ -64,7 +69,7 @@ export interface RtkKanjiPanelProps {
   /** Opens WaniKani's page in this one's place; absent when WaniKani cannot be offered. */
   onFallback?: () => void;
   /** Opens on-demand Gemini mnemonic generation when RTK has no entry. */
-  geminiAction?: {label: string; onPress: () => void};
+  geminiOption?: KanjiFallbackOption;
 }
 
 /** Only a page on kanji.koohii.com is opened; the native side already dropped anything else. */
@@ -91,7 +96,7 @@ export function RtkKanjiPanel({
   flat = false,
   showSource = false,
   onFallback,
-  geminiAction,
+  geminiOption,
 }: RtkKanjiPanelProps) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
@@ -118,9 +123,17 @@ export function RtkKanjiPanel({
     };
   }, [character]);
 
-  const fallbackActions = [
-    ...(onFallback != null ? [{label: "Show WaniKani", onPress: onFallback}] : []),
-    ...(geminiAction != null ? [geminiAction] : []),
+  const fallbackOptions: KanjiFallbackOption[] = [
+    ...(onFallback != null
+      ? [
+          {
+            title: "WaniKani",
+            summary: "Meaning, reading and radical mnemonics",
+            onPress: onFallback,
+          },
+        ]
+      : []),
+    ...(geminiOption != null ? [geminiOption] : []),
   ];
 
   const body = (
@@ -129,26 +142,19 @@ export function RtkKanjiPanel({
     >
       {current == null && <RtkSkeleton flat={flat} />}
       {current?.failed === true && (
-        <>
-          <ReferenceNotice
-            message="Could not read the Remembering the Kanji data on this device."
-            actions={fallbackActions}
-          />
-          <View style={CONTENT_COLUMN}>
-            <KanjiBreakdownSection character={character} flat={flat} />
-          </View>
-        </>
+        <View style={CONTENT_COLUMN}>
+          <ReferenceNotice message="Could not read the Remembering the Kanji data on this device." />
+          <KanjiFallbackOptionList options={fallbackOptions} />
+          <KanjiBreakdownSection character={character} flat={flat} />
+        </View>
       )}
       {current?.result?.status === "notAvailable" && (
-        <>
-          <ReferenceNotice
-            message="Not available in Remembering the Kanji."
-            actions={fallbackActions}
-          />
-          <View style={CONTENT_COLUMN}>
-            <KanjiBreakdownSection character={character} flat={flat} />
-          </View>
-        </>
+        <KanjiFallbackView
+          character={character}
+          status="Not in Remembering the Kanji"
+          options={fallbackOptions}
+          flat={flat}
+        />
       )}
       {current?.result?.status === "available" && (
         // Keyed by character so a kanji opened over another starts with its stories collapsed.
