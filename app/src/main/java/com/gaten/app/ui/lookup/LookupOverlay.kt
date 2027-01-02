@@ -521,18 +521,14 @@ fun LookupOverlay(
         )
     }
 
-    // Open the offline dictionary once and keep it warm for the whole overlay lifetime.
+    // Open the shared offline dictionary once and keep it warm across overlays.
     val repoState by produceState<RepoState>(RepoState.Loading, context) {
         value = try {
-            RepoState.Ready(JmdictRepository.open(context))
+            RepoState.Ready(JmdictRepository.shared(context))
         } catch (e: Exception) {
             Log.e(TAG, "Dictionary open failed", e)
             RepoState.Failed(e.message)
         }
-    }
-    val readyRepo = (repoState as? RepoState.Ready)?.repo
-    DisposableEffect(readyRepo) {
-        onDispose { readyRepo?.close() }
     }
 
     LaunchedEffect(Unit) { overlayState.targetState = true }

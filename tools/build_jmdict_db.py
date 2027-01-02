@@ -69,7 +69,7 @@ NAME_PROBES = ("池袋", "新宿", "秋葉原")
 # refused by the build rather than reaching a device whose queries expect something else — and a copy
 # already extracted into an installed app is replaced, because `JmdictRepository` compares the SQLite
 # header (which holds this field) with the packaged asset's.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: Longest stored name gloss; keeps the table at ~21 MB for ~624k terms.
 NAME_GLOSS_CHARS = 40
@@ -157,53 +157,73 @@ DOWNLOAD_CACHE = os.path.join(tempfile.gettempdir(), "jmdict-build-cache")
 LICENSE_LINE = "JMdict © Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0"
 
 SCHEMA = """
+CREATE TABLE pos(
+  id   INTEGER PRIMARY KEY,
+  text TEXT NOT NULL
+);
 CREATE TABLE entries(
   id     INTEGER PRIMARY KEY,
   kanji  TEXT NOT NULL DEFAULT '',
   kana   TEXT NOT NULL DEFAULT '',
   gloss  TEXT NOT NULL DEFAULT '',
-  pos    TEXT NOT NULL DEFAULT '',
+  pos    INTEGER NOT NULL DEFAULT 0,
   common INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE terms(
   term     TEXT NOT NULL,
   entry_id INTEGER NOT NULL,
   is_kanji INTEGER NOT NULL,
-  common   INTEGER NOT NULL
+  common   INTEGER NOT NULL,
+  PRIMARY KEY(term, entry_id, is_kanji)
+) WITHOUT ROWID;
+CREATE TABLE name_kinds(
+  id   INTEGER PRIMARY KEY,
+  text TEXT NOT NULL
 );
-CREATE INDEX idx_terms_term ON terms(term);
 CREATE TABLE names(
   term  TEXT NOT NULL,
-  rank  INTEGER NOT NULL,
-  kind  TEXT NOT NULL,
-  gloss TEXT NOT NULL
-);
-CREATE INDEX idx_names_term ON names(term);
+  seq   INTEGER NOT NULL,
+  kind  INTEGER NOT NULL,
+  gloss TEXT NOT NULL,
+  PRIMARY KEY(term, seq)
+) WITHOUT ROWID;
 CREATE TABLE loose(
   reading  TEXT NOT NULL,
   entry_id INTEGER NOT NULL,
-  common   INTEGER NOT NULL
+  common   INTEGER NOT NULL,
+  PRIMARY KEY(reading, entry_id)
+) WITHOUT ROWID;
+CREATE VIRTUAL TABLE gloss_fts USING fts4(
+  content='entries',
+  gloss,
+  tokenize=unicode61,
+  matchinfo=fts3
 );
-CREATE INDEX idx_loose_reading ON loose(reading);
-CREATE VIRTUAL TABLE gloss_fts USING fts4(content='entries', gloss, tokenize=unicode61);
 """
 
-NAME_LOOKUP_SQL = "SELECT kind, gloss FROM names WHERE term = ? ORDER BY rank ASC LIMIT 2"
+NAME_LOOKUP_SQL = (
+    "SELECT k.text, n.gloss FROM names n JOIN name_kinds k ON k.id = n.kind "
+    "WHERE n.term = ? ORDER BY n.seq ASC LIMIT 2"
+)
 
-# The app's romaji fallback: `DictionarySearch.lookupLoose` asks exactly this, so the probe below
-# exercises the query the device runs. `loose` is one row per reading, so the same entry can appear
-# once per reading that folds onto the probe — the app deduplicates by id.
 LOOSE_LOOKUP_SQL = """
-SELECT e.id, e.kanji, e.kana, e.gloss, e.pos, e.common
-FROM loose l JOIN entries e ON e.id = l.entry_id
-WHERE l.reading = ?
+SELECT e.id, e.kanji, e.kana, e.gloss, p.text, e.common
+FROM (
+  SELECT entry_id, common FROM loose WHERE reading = ?1
+  UNION ALL
+  SELECT entry_id, common FROM terms WHERE term = ?1 AND is_kanji = 0
+) l
+JOIN entries e ON e.id = l.entry_id
+JOIN pos p ON p.id = e.pos
 ORDER BY l.common DESC, (e.kanji = '') DESC, e.id ASC
 LIMIT 8
 """
 
 LOOKUP_SQL = """
-SELECT e.id, e.kanji, e.kana, e.gloss, e.pos, e.common
-FROM terms t JOIN entries e ON e.id = t.entry_id
+SELECT e.id, e.kanji, e.kana, e.gloss, p.text, e.common
+FROM terms t
+JOIN entries e ON e.id = t.entry_id
+JOIN pos p ON p.id = e.pos
 WHERE t.term = ?
 ORDER BY e.common DESC, e.id ASC
 LIMIT 8
@@ -422,7 +442,31 @@ def add_names(db_path, names_json_path):
             for form in kanji_forms:
                 rows.add((form, name_order(types, int(word["id"])), kind,
                           gloss[:NAME_GLOSS_CHARS]))
-        conn.executemany("INSERT INTO names(term, rank, kind, gloss) VALUES(?,?,?,?)", sorted(rows))
+        sorted_rows = sorted(rows)
+        kind_counts = {}
+        for _, _, kind, _ in sorted_rows:
+            kind_counts[kind] = kind_counts.get(kind, 0) + 1
+        kind_ids = {
+            kind: idx
+            for idx, (kind, _) in enumerate(
+                sorted(kind_counts.items(), key=lambda item: (-item[1], item[0]))
+            )
+        }
+        conn.executemany(
+            "INSERT INTO name_kinds(id, text) VALUES(?,?)",
+            [(idx, kind) for kind, idx in sorted(kind_ids.items(), key=lambda item: item[1])],
+        )
+        name_rows = []
+        prev_form = None
+        seq = 0
+        for form, _, kind, gloss in sorted_rows:
+            if form != prev_form:
+                prev_form = form
+                seq = 0
+            else:
+                seq += 1
+            name_rows.append((form, seq, kind_ids[kind], gloss))
+        conn.executemany("INSERT INTO names(term, seq, kind, gloss) VALUES(?,?,?,?)", name_rows)
         conn.commit()
     finally:
         conn.close()
@@ -459,38 +503,73 @@ def build_sqlite(json_path, db_path):
     words = data["words"]
     pos_map = data["tags"]
 
+    entries = []
+    pos_counts = {}
+    terms_map = {}
+    loose_map = {}
+    for entry_row, term_rows, loose_rows in build_rows(words, pos_map):
+        entries.append(entry_row)
+        pos_text = entry_row[4]
+        pos_counts[pos_text] = pos_counts.get(pos_text, 0) + 1
+        for term, entry_id, is_kanji, common in term_rows:
+            key = (term, entry_id, is_kanji)
+            prev = terms_map.get(key)
+            terms_map[key] = common if prev is None else max(prev, common)
+        for reading, entry_id, common in loose_rows:
+            key = (reading, entry_id)
+            prev = loose_map.get(key)
+            loose_map[key] = common if prev is None else max(prev, common)
+
+    pos_ids = {
+        text: idx
+        for idx, (text, _) in enumerate(
+            sorted(pos_counts.items(), key=lambda item: (-item[1], item[0]))
+        )
+    }
+    entry_rows = sorted(
+        (entry_id, kanji, kana, gloss, pos_ids[pos_text], common)
+        for entry_id, kanji, kana, gloss, pos_text, common in entries
+    )
+    term_rows_sorted = [
+        (term, entry_id, is_kanji, common)
+        for (term, entry_id, is_kanji), common in sorted(terms_map.items())
+    ]
+    loose_rows_sorted = [
+        (reading, entry_id, common)
+        for (reading, entry_id), common in sorted(loose_map.items())
+        if terms_map.get((reading, entry_id, 0)) != common
+    ]
+
     if os.path.exists(db_path):
         os.remove(db_path)
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("PRAGMA journal_mode=OFF")
         conn.execute("PRAGMA synchronous=OFF")
+        conn.execute("PRAGMA page_size = 4096")
         conn.executescript(SCHEMA)
-        entry_count = 0
-        term_count = 0
-        loose_count = 0
-        for entry_row, term_rows, loose_rows in build_rows(words, pos_map):
-            conn.execute(
-                "INSERT INTO entries(id, kanji, kana, gloss, pos, common) VALUES(?,?,?,?,?,?)",
-                entry_row,
-            )
-            conn.executemany(
-                "INSERT INTO terms(term, entry_id, is_kanji, common) VALUES(?,?,?,?)",
-                term_rows,
-            )
-            conn.executemany(
-                "INSERT INTO loose(reading, entry_id, common) VALUES(?,?,?)",
-                loose_rows,
-            )
-            entry_count += 1
-            term_count += len(term_rows)
-            loose_count += len(loose_rows)
+        conn.executemany(
+            "INSERT INTO pos(id, text) VALUES(?,?)",
+            [(idx, text) for text, idx in sorted(pos_ids.items(), key=lambda item: item[1])],
+        )
+        conn.executemany(
+            "INSERT INTO entries(id, kanji, kana, gloss, pos, common) VALUES(?,?,?,?,?,?)",
+            entry_rows,
+        )
+        conn.executemany(
+            "INSERT INTO terms(term, entry_id, is_kanji, common) VALUES(?,?,?,?)",
+            term_rows_sorted,
+        )
+        conn.executemany(
+            "INSERT INTO loose(reading, entry_id, common) VALUES(?,?,?)",
+            loose_rows_sorted,
+        )
         conn.execute("INSERT INTO gloss_fts(docid, gloss) SELECT id, gloss FROM entries")
         conn.execute("INSERT INTO gloss_fts(gloss_fts) VALUES('optimize')")
         conn.commit()
     finally:
         conn.close()
-    return entry_count, term_count, loose_count
+    return len(entry_rows), len(term_rows_sorted), len(loose_rows_sorted)
 
 
 def copy_asset(src, dst):
@@ -689,6 +768,11 @@ def main():
         print(f"names: {name_count}")
 
         set_user_version(db_path, SCHEMA_VERSION)
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("VACUUM")
+        finally:
+            conn.close()
 
         copy_asset(db_path, ASSET_PATH)
         asset_sha = sha256_file(ASSET_PATH)
