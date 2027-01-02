@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import org.gradle.api.artifacts.ConfigurablePublishArtifact
 
 /**
- * The `ppocr` fast-follow asset pack: the optional PP-OCRv6 Medium recognition model, its
+ * The `ppocr` on-demand asset pack: the optional PP-OCRv6 Medium recognition model, its
  * dictionary and the optional PP-OCRv6 Medium detector, delivered by Google Play instead of an
  * in-app download.
  *
@@ -30,9 +30,9 @@ plugins {
 assetPack {
     packName.set("ppocr")
     dynamicDelivery {
-        // Delivered right after install, in the background: the model is what the "Recommended"
-        // engine needs, but nothing at launch depends on it, so the app must not wait for it.
-        deliveryType.set("fast-follow")
+        // Downloaded only when the user requests it: the model is optional and nothing at launch
+        // depends on it, so Play must not fetch it automatically after install.
+        deliveryType.set("on-demand")
     }
 }
 
@@ -45,7 +45,20 @@ val packAssetPath = "pp-ocr/medium"
  * hashes are the ones recorded in docs/ocr-engines.md; the app trusts a pack file by size alone
  * because this task verified its hash here, at build time.
  */
-data class PinnedAsset(val name: String, val url: String, val sha256: String, val size: Long)
+data class SplitOutput(
+    val graphSize: Long,
+    val graphSha256: String,
+    val dataSize: Long,
+    val dataSha256: String
+)
+
+data class PinnedAsset(
+    val name: String,
+    val url: String,
+    val sha256: String,
+    val size: Long,
+    val split: SplitOutput? = null
+)
 
 /**
  * Gaten's PP-OCRv6 medium recogniser (PaddlePaddle's official model fine-tuned with the 249 JMdict
@@ -59,7 +72,13 @@ val pinnedAssets = listOf(
         name = "rec.onnx",
         url = "https://github.com/Anurag-Raut/Gaten/releases/download/ocr-model-ppocrv6-medium-ja-v1/" + "rec.onnx",
         sha256 = "9ff69cbfa76011081ec8074fc775133e82438a47563f5f052a61b815984b6d48",
-        size = 76_757_745L
+        size = 76_757_745L,
+        split = SplitOutput(
+            graphSize = 138_214L,
+            graphSha256 = "1c5e045d583aa8c25d9f41fb902871b9cec2aa47dbb10e60d3a7234b79f70d33",
+            dataSize = 76_750_080L,
+            dataSha256 = "af6a11d4c71abff45bdf2959766833d4c49f30ed0f9fed5b54b9080dc998fcb9"
+        )
     ),
     PinnedAsset(
         name = "dict.txt",
@@ -72,7 +91,13 @@ val pinnedAssets = listOf(
         url = "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/" +
             "61323801669c338b7891481ec7bac61ce31b576a/inference.onnx",
         sha256 = "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
-        size = 62_032_837L
+        size = 62_032_837L,
+        split = SplitOutput(
+            graphSize = 110_048L,
+            graphSha256 = "76fc50416079f5f9c16ccc2ef484fe31bb6378571a30144e299a29a22d2505fc",
+            dataSize = 62_074_880L,
+            dataSha256 = "2299003b479f3a03f73a44afd41cd8737d463da2883c91926a9a653304a6b454"
+        )
     )
 )
 
@@ -88,6 +113,7 @@ val pinnedAssets = listOf(
 val stagePpOcrAssets by tasks.registering {
     description = "Fetches and verifies the pinned PP-OCRv6 Medium model into the asset pack."
     val directory = layout.projectDirectory.dir("$packAssets/$packAssetPath")
+    val splitterScript = rootProject.layout.projectDirectory.file("tools/split_onnx_weights.py")
     outputs.dir(directory)
     outputs.upToDateWhen { false }
     doLast {
@@ -95,15 +121,42 @@ val stagePpOcrAssets by tasks.registering {
         target.mkdirs()
         for (asset in pinnedAssets) {
             val destination = File(target, asset.name)
-            if (destination.isFile && destination.length() == asset.size &&
-                sha256Of(destination) == asset.sha256
-            ) {
-                logger.lifecycle("ppocr: ${asset.name} is already staged and verified")
+            val split = asset.split
+            if (split == null) {
+                if (hasPinnedContent(destination, asset.size, asset.sha256)) {
+                    logger.lifecycle("ppocr: ${asset.name} is already staged and verified")
+                    continue
+                }
+                logger.lifecycle("ppocr: fetching ${asset.name} (${asset.size} bytes)")
+                fetchPinned(asset, destination)
+                logger.lifecycle("ppocr: staged and verified ${asset.name}")
                 continue
             }
-            logger.lifecycle("ppocr: fetching ${asset.name} (${asset.size} bytes)")
-            fetchPinned(asset, destination)
-            logger.lifecycle("ppocr: staged and verified ${asset.name}")
+
+            val dataDestination = File(target, "${asset.name}.data")
+            if (hasPinnedContent(destination, split.graphSize, split.graphSha256) &&
+                hasPinnedContent(dataDestination, split.dataSize, split.dataSha256)
+            ) {
+                logger.lifecycle("ppocr: ${asset.name} + ${dataDestination.name} are already staged and verified")
+                continue
+            }
+
+            val upstreamTemp = File(target, "${asset.name}.upstream.tmp")
+            try {
+                logger.lifecycle("ppocr: fetching ${asset.name} (${asset.size} bytes)")
+                fetchPinned(asset, upstreamTemp)
+                splitOnnx(splitterScript.asFile, upstreamTemp, destination)
+                if (!hasPinnedContent(destination, split.graphSize, split.graphSha256) ||
+                    !hasPinnedContent(dataDestination, split.dataSize, split.dataSha256)
+                ) {
+                    destination.delete()
+                    dataDestination.delete()
+                    throw GradleException("Split output mismatch for ${asset.name}")
+                }
+                logger.lifecycle("ppocr: staged and verified ${asset.name} + ${dataDestination.name}")
+            } finally {
+                upstreamTemp.delete()
+            }
         }
     }
 }
@@ -169,6 +222,21 @@ fun fetchPinned(asset: PinnedAsset, destination: File) {
     } catch (e: Throwable) {
         part.delete()
         throw e
+    }
+}
+
+fun hasPinnedContent(file: File, expectedSize: Long, expectedSha256: String): Boolean =
+    file.isFile && file.length() == expectedSize &&
+        sha256Of(file).equals(expectedSha256, ignoreCase = true)
+
+fun splitOnnx(script: File, source: File, destination: File) {
+    val process = ProcessBuilder("python3", script.absolutePath, source.absolutePath, destination.absolutePath)
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }
+    val exitCode = process.waitFor()
+    if (exitCode != 0) {
+        throw GradleException("Failed to split ${destination.name} (exit $exitCode): $output")
     }
 }
 

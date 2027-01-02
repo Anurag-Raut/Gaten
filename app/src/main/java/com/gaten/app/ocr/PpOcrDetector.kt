@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -141,7 +142,9 @@ object PpOcrDetector {
             close()
             return null
         }
-        val key = "${file.path}:${file.length()}:${file.lastModified()}"
+        val dataFile = File(file.parentFile, "${file.name}.data").takeIf { it.isFile }
+        val dataStamp = dataFile?.let { "${it.path}:${it.length()}:${it.lastModified()}" } ?: "none"
+        val key = "${file.path}:${file.length()}:${file.lastModified()}:$dataStamp"
         loaded?.let { if (it.key == key) return it }
         close()
 

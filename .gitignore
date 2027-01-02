@@ -28,11 +28,13 @@ app/src/main/assets/db/jmdict.sqlite
 
 # Generated example sentences: build it with tools/build_examples_db.py
 app/src/main/assets/db/examples.sqlite
+app/src/main/assets/db/examples.pack
 
 # Generated Remembering the Kanji reference: build it with tools/build_rtk_db.py.
 # Generated rather than committed because the bundled prose is third-party content whose
 # redistribution rights have not been cleared (docs/jp-prototype/rtk/DATA.md).
 app/src/main/assets/db/rtk.sqlite
+app/src/main/assets/db/rtk.pack
 
 # Stale manga-ocr weights: the reader no longer carries that engine, and nothing fetches these. The
 # entry just keeps an old ~117 MB local copy out of history; the build also excludes the directory

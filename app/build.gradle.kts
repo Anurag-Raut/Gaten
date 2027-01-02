@@ -52,6 +52,7 @@ android {
         // "<dir>name" matches a directory name in aapt's ignore pattern. The existing pattern
         // (AGP's own defaults, if any) is kept.
         ignoreAssetsPattern = listOfNotNull(ignoreAssetsPattern, "<dir>manga-ocr").joinToString(":")
+        noCompress += "pack"
     }
 
     buildTypes {
@@ -103,7 +104,7 @@ android {
         }
     }
 
-    // The PP-OCRv6 Medium fast-follow asset pack (`:ppocr`), which carries the optional recogniser
+    // The PP-OCRv6 Medium on-demand asset pack (`:ppocr`), which carries the optional recogniser
     // on a Play install. Only a bundle can carry an asset pack, so it is declared only for the
     // bundle build — the same condition that puts `:ppocr` in the build graph at all
     // (settings.gradle.kts). An APK build therefore produces no pack and never touches the model.
@@ -119,10 +120,16 @@ android {
 
     packaging {
         jniLibs {
-            excludes += setOf("lib/x86/libonnxruntime.so")
+            excludes += setOf("lib/x86/libonnxruntime.so", "lib/x86/libonnxruntime4j_jni.so")
         }
         resources {
-            excludes += setOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md")
+            excludes += setOf(
+                "META-INF/CONTRIBUTORS.md",
+                "META-INF/LICENSE.md",
+                "com/atilika/kuromoji/ipadic/tokenInfoDictionary.bin",
+                "com/atilika/kuromoji/ipadic/tokenInfoFeaturesMap.bin",
+                "com/atilika/kuromoji/ipadic/tokenInfoPartOfSpeechMap.bin",
+            )
         }
     }
 
@@ -194,7 +201,7 @@ androidComponents {
 // before the current schema — the lookup LEFT JOINs tables an older file never wrote. The builder
 // stamps `PRAGMA user_version` with the schema version (tools/build_jmdict_db.py, SCHEMA_VERSION)
 // and SQLite keeps it at bytes 60-63 of the file header, so reading those 64 bytes is enough.
-val dictionarySchemaVersion = 5
+val dictionarySchemaVersion = 6
 val verifyDictionaryAsset by tasks.registering {
     val asset = layout.projectDirectory.file("src/main/assets/db/jmdict.sqlite")
     description = "Fails the build when the generated JMdict asset is missing or of another schema version."
@@ -222,76 +229,129 @@ val verifyDictionaryAsset by tasks.registering {
     }
 }
 
-// The Tanaka Corpus example asset is generated the same way (tools/build_examples_db.py), so the
-// same two mistakes are caught: a missing file, and one from another schema version.
-val examplesSchemaVersion = 1
+// The Tanaka Corpus example asset is generated the same way (tools/build_examples_db.py) as a
+// BlockPack file, so the same mistakes are caught: a missing file, bad header, or wrong schema.
+val examplesSchemaVersion = 2
 val verifyExamplesAsset by tasks.registering {
-    val asset = layout.projectDirectory.file("src/main/assets/db/examples.sqlite")
+    val asset = layout.projectDirectory.file("src/main/assets/db/examples.pack")
     description = "Fails the build when the generated example-sentence asset is missing or of another schema version."
     doLast {
         val file = asset.asFile
         if (!file.isFile) {
-            error("Missing app/src/main/assets/db/examples.sqlite — generate it with: python3 tools/build_examples_db.py")
+            error("Missing app/src/main/assets/db/examples.pack — generate it with: python3 tools/build_examples_db.py")
         }
-        val header = ByteArray(64)
+        val header = ByteArray(32)
         val read = file.inputStream().use { input -> input.read(header) }
-        val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-        val version = if (read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)) {
-            ((header[60].toLong() and 0xFF) shl 24) or ((header[61].toLong() and 0xFF) shl 16) or
-                ((header[62].toLong() and 0xFF) shl 8) or (header[63].toLong() and 0xFF)
+        val magic = "GATENPK\u0000".toByteArray(Charsets.US_ASCII)
+        val validMagic = read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)
+        val formatVersion = if (validMagic) {
+            (header[8].toLong() and 0xFF) or ((header[9].toLong() and 0xFF) shl 8) or
+                ((header[10].toLong() and 0xFF) shl 16) or ((header[11].toLong() and 0xFF) shl 24)
         } else {
             -1L
         }
-        if (version != examplesSchemaVersion.toLong()) {
+        val schemaVersion = if (validMagic) {
+            (header[12].toLong() and 0xFF) or ((header[13].toLong() and 0xFF) shl 8) or
+                ((header[14].toLong() and 0xFF) shl 16) or ((header[15].toLong() and 0xFF) shl 24)
+        } else {
+            -1L
+        }
+        if (!validMagic || formatVersion != 1L || schemaVersion != examplesSchemaVersion.toLong()) {
             error(
-                "app/src/main/assets/db/examples.sqlite is of schema version $version, " +
-                    "this build needs $examplesSchemaVersion — regenerate it with: " +
+                "app/src/main/assets/db/examples.pack has format $formatVersion / schema $schemaVersion, " +
+                    "this build needs format 1 / schema $examplesSchemaVersion — regenerate it with: " +
                     "python3 tools/build_examples_db.py"
             )
         }
     }
 }
 
-// The Remembering the Kanji reference asset is generated the same way
-// (tools/build_rtk_db.py), so the same two mistakes are caught.
-val rtkSchemaVersion = 1
+// The Remembering the Kanji reference asset is generated the same way (tools/build_rtk_db.py)
+// as a BlockPack file, so the same checks apply.
+val rtkSchemaVersion = 2
 val verifyRtkAsset by tasks.registering {
-    val asset = layout.projectDirectory.file("src/main/assets/db/rtk.sqlite")
+    val asset = layout.projectDirectory.file("src/main/assets/db/rtk.pack")
     description = "Fails the build when the generated RTK asset is missing or of another schema version."
     doLast {
         val file = asset.asFile
         if (!file.isFile) {
-            error("Missing app/src/main/assets/db/rtk.sqlite — generate it with: python3 tools/build_rtk_db.py")
+            error("Missing app/src/main/assets/db/rtk.pack — generate it with: python3 tools/build_rtk_db.py")
         }
-        val header = ByteArray(64)
+        val header = ByteArray(32)
         val read = file.inputStream().use { input -> input.read(header) }
-        val magic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-        val version = if (read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)) {
-            ((header[60].toLong() and 0xFF) shl 24) or ((header[61].toLong() and 0xFF) shl 16) or
-                ((header[62].toLong() and 0xFF) shl 8) or (header[63].toLong() and 0xFF)
+        val magic = "GATENPK\u0000".toByteArray(Charsets.US_ASCII)
+        val validMagic = read == header.size && header.copyOfRange(0, magic.size).contentEquals(magic)
+        val formatVersion = if (validMagic) {
+            (header[8].toLong() and 0xFF) or ((header[9].toLong() and 0xFF) shl 8) or
+                ((header[10].toLong() and 0xFF) shl 16) or ((header[11].toLong() and 0xFF) shl 24)
         } else {
             -1L
         }
-        if (version != rtkSchemaVersion.toLong()) {
+        val schemaVersion = if (validMagic) {
+            (header[12].toLong() and 0xFF) or ((header[13].toLong() and 0xFF) shl 8) or
+                ((header[14].toLong() and 0xFF) shl 16) or ((header[15].toLong() and 0xFF) shl 24)
+        } else {
+            -1L
+        }
+        if (!validMagic || formatVersion != 1L || schemaVersion != rtkSchemaVersion.toLong()) {
             error(
-                "app/src/main/assets/db/rtk.sqlite is of schema version $version, " +
-                    "this build needs $rtkSchemaVersion — regenerate it with: " +
+                "app/src/main/assets/db/rtk.pack has format $formatVersion / schema $schemaVersion, " +
+                    "this build needs format 1 / schema $rtkSchemaVersion — regenerate it with: " +
                     "python3 tools/build_rtk_db.py"
             )
         }
     }
 }
 
+val kuromojiIpadicJar by configurations.creating {
+    isTransitive = false
+}
+
+val prunedKuromojiResourcesDir = layout.buildDirectory.dir("generated/kuromoji-resources")
+val pruneKuromojiDictionary by tasks.registering {
+    val script = rootProject.layout.projectDirectory.file("tools/prune_kuromoji_dict.py")
+    inputs.files(kuromojiIpadicJar)
+    inputs.file(script)
+    outputs.dir(prunedKuromojiResourcesDir)
+    description = "Prunes Kuromoji IPADIC tokenInfo files to keep only readings."
+    doLast {
+        val jar = kuromojiIpadicJar.singleFile
+        val outDir = prunedKuromojiResourcesDir.get().dir("com/gaten/app/kuromoji").asFile
+        val process = ProcessBuilder(
+            "python3",
+            script.asFile.absolutePath,
+            jar.absolutePath,
+            outDir.absolutePath,
+        )
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        if (exitCode != 0) {
+            error("prune_kuromoji_dict.py failed (exit $exitCode): $output")
+        }
+    }
+}
+
+android.sourceSets.getByName("main").resources.srcDir(prunedKuromojiResourcesDir)
+
+tasks.matching {
+    it.name.endsWith("JavaRes") || it.name.endsWith("JavaResource")
+}.configureEach {
+    dependsOn(pruneKuromojiDictionary)
+}
+
 tasks.named("preBuild") {
     dependsOn(verifyDictionaryAsset)
     dependsOn(verifyExamplesAsset)
     dependsOn(verifyRtkAsset)
+    dependsOn(pruneKuromojiDictionary)
 }
 
 // The optional PP-OCRv6 Medium model is not bundled: a Play install gets it from the `:ppocr`
-// fast-follow asset pack (ocr/PpOcrPack.kt), and every other install downloads it from the pinned
-// upstream sources (ocr/PpOcrModel.kt). A stale `src/main/assets/manga-ocr` copy is excluded from
-// packaging by the `androidResources.ignoreAssetsPattern` entry in the `android {}` block above.
+// on-demand asset pack (ocr/PpOcrPack.kt), and every other install cannot download it. A stale
+// `src/main/assets/manga-ocr` copy is excluded from packaging by the
+// `androidResources.ignoreAssetsPattern` entry in the `android {}` block above.
 
 dependencies {
     // ReactActivity (via ReactActivityDelegate) requires an AppCompat theme; the RN bridge
@@ -345,20 +405,20 @@ dependencies {
     // pages, nothing here.
     implementation("com.github.ankidroid:Anki-Android:api-v1.1.0")
 
-    // ONNX Runtime Mobile, for the optional PP-OCRv6 crop engine (ocr/PpOcrEngine.kt). The library
-    // asks for INTERNET in its manifest; no weights are bundled — the model arrives from Play's
-    // fast-follow asset pack or the in-app downloader, and is verified either way (ocr/PpOcrPack.kt,
-    // ocr/PpOcrModel.kt).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    // ONNX Runtime Mobile, for the optional PP-OCRv6 crop engine (ocr/PpOcrEngine.kt). Pinned to
+    // 1.22.0 (16 KB aligned, opset 22, ~18.2 MB arm64 vs 34.2 MB in 1.31.0); no weights are bundled
+    // — the model arrives from Play's on-demand asset pack and is verified by Play (ocr/PpOcrPack.kt).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
-    // Play Asset Delivery, for the `:ppocr` fast-follow pack that carries the optional PP-OCRv6
+    // Play Asset Delivery, for the `:ppocr` on-demand pack that carries the optional PP-OCRv6
     // Medium model on a Play install (ocr/PpOcrPack.kt). Its API is a no-op where the pack does not
-    // exist — a sideloaded APK, a device without Play — and the in-app downloader is used instead,
-    // so the library ships in every build rather than only the bundle.
+    // exist — a sideloaded APK, a device without Play — so the library ships in every build rather
+    // than only the bundle.
     implementation(libs.play.asset.delivery)
 
     // Play In-App Updates (update/InAppUpdates.kt). Only a Play install ever asks it anything.
     implementation(libs.play.app.update)
 
     implementation(libs.kuromoji.ipadic)
+    kuromojiIpadicJar(libs.kuromoji.ipadic)
 }

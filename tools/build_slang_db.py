@@ -77,8 +77,10 @@ LICENSE_LINE = (
 )
 
 LOOKUP_SQL = """
-SELECT e.id, e.kanji, e.kana, e.gloss, e.pos, e.common
-FROM terms t JOIN entries e ON e.id = t.entry_id
+SELECT e.id, e.kanji, e.kana, e.gloss, p.text, e.common
+FROM terms t
+JOIN entries e ON e.id = t.entry_id
+JOIN pos p ON p.id = e.pos
 WHERE t.term = ?
 ORDER BY e.common DESC, e.id ASC
 LIMIT 8
@@ -161,7 +163,7 @@ def string_glosses(gloss_list):
     return [g for g in gloss_list if isinstance(g, str)]
 
 
-def build_row(row, entry_id):
+def build_row(row, entry_id, pos_id):
     """Turn one term-bank row into (entry_row, term_rows) or None when it has no text.
 
     `primary` is the surface the panel shows: the expression when it carries kana/kanji,
@@ -190,7 +192,7 @@ def build_row(row, entry_id):
     else:
         kana = ""
 
-    entry_row = (entry_id, kanji, kana, gloss, SLANG_POS, 0)
+    entry_row = (entry_id, kanji, kana, gloss, pos_id, 0)
 
     # Headwords: the expression and, when it differs, the reading — one row per unique
     # (term, entry_id) so a repeated surface never doubles up.
@@ -214,21 +216,36 @@ def merge_slang(rows, db_path):
     try:
         conn.execute("PRAGMA journal_mode=OFF")
         conn.execute("PRAGMA synchronous=OFF")
-        # Idempotency: `pos` identifies slang entries wherever their ids land; the terms
-        # rows follow their entry ids. Both deletes run even when there is nothing to
-        # drop, so a re-run over a freshly built asset is a no-op.
-        cursor = conn.execute("DELETE FROM terms WHERE entry_id IN "
-                              "(SELECT id FROM entries WHERE pos LIKE 'slang%')")
-        removed_terms = cursor.rowcount
-        cursor = conn.execute("DELETE FROM entries WHERE pos LIKE 'slang%'")
-        removed_entries = cursor.rowcount
-        if removed_entries:
-            print(f"dropped previous slang rows: {removed_entries} entries, {removed_terms} terms")
+        slang_pos_ids = [
+            row[0] for row in conn.execute("SELECT id FROM pos WHERE text LIKE 'slang%'")
+        ]
+        if slang_pos_ids:
+            placeholders = ",".join("?" for _ in slang_pos_ids)
+            cursor = conn.execute(
+                f"DELETE FROM terms WHERE entry_id IN "
+                f"(SELECT id FROM entries WHERE pos IN ({placeholders}))",
+                slang_pos_ids,
+            )
+            removed_terms = cursor.rowcount
+            cursor = conn.execute(
+                f"DELETE FROM entries WHERE pos IN ({placeholders})",
+                slang_pos_ids,
+            )
+            removed_entries = cursor.rowcount
+            if removed_entries:
+                print(f"dropped previous slang rows: {removed_entries} entries, {removed_terms} terms")
+
+        existing = conn.execute("SELECT id FROM pos WHERE text = ?", (SLANG_POS,)).fetchone()
+        if existing is not None:
+            slang_pos_id = existing[0]
+        else:
+            slang_pos_id = conn.execute("SELECT COALESCE(MAX(id) + 1, 0) FROM pos").fetchone()[0]
+            conn.execute("INSERT INTO pos(id, text) VALUES(?, ?)", (slang_pos_id, SLANG_POS))
 
         entry_count = 0
         term_count = 0
         for index, row in enumerate(rows):
-            built = build_row(row, SLANG_ID_BASE + 1 + index)
+            built = build_row(row, SLANG_ID_BASE + 1 + index, slang_pos_id)
             if built is None:
                 continue
             entry_row, term_rows = built

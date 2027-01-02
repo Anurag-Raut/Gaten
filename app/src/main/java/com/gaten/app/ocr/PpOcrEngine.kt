@@ -156,7 +156,8 @@ object PpOcrEngine {
             return null
         }
 
-        val key = "${engine.id}:${stamp(modelFile)}:${stamp(dictFile)}"
+        val dataFile = File(modelFile.parentFile, "${modelFile.name}.data").takeIf { it.isFile }
+        val key = "${engine.id}:${stamp(modelFile)}:${dataFile?.let(::stamp) ?: "none"}:${stamp(dictFile)}"
         loaded?.let { if (it.key == key) return it }
         close()
 

@@ -7,13 +7,10 @@
 package com.gaten.app.dict
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import com.gaten.app.data.BlockPack
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 
 /** One example sentence: the Japanese line and its English translation, both from the corpus. */
@@ -23,109 +20,82 @@ data class SentenceExample(
 )
 
 /**
- * Read-only access to the Tanaka Corpus bundled with the app as `assets/db/examples.sqlite`.
- *
- * The asset is copied once to `filesDir/examples.sqlite` on first [open], through a temporary file
- * and a rename, guarded by a [Mutex] so concurrent callers extract exactly once. The copy is
- * replaced when the packaged asset changes, judged from the shared 100-byte SQLite header (page
- * size, page count and `user_version`) — the same convention [JmdictRepository] uses, so an app
- * update that ships a newer corpus is read instead of the previous copy.
+ * Read-only access to the Tanaka Corpus bundled uncompressed as `assets/db/examples.pack` and read
+ * directly from the APK through [BlockPack] (no copy to `filesDir`).
  */
-class ExampleRepository private constructor(private val db: SQLiteDatabase) {
+class ExampleRepository internal constructor(private val pack: BlockPack) {
 
     companion object {
-        private const val ASSET_PATH = "db/examples.sqlite"
-        private const val DB_FILE_NAME = "examples.sqlite"
-        private const val TEMP_FILE_NAME = "examples.sqlite.tmp"
+        private const val ASSET_PATH = "db/examples.pack"
+        internal const val SCHEMA_VERSION = 2
+        private const val LEGACY_DB_FILE_NAME = "examples.sqlite"
+        private const val LEGACY_TEMP_FILE_NAME = "examples.sqlite.tmp"
 
-        /** SQLite file header: 16-byte magic, page size at 16, database page count at 28. */
-        private const val SQLITE_HEADER_SIZE = 100
-        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
-
-        /**
-         * Sentences carrying an exact term, shortest first: a short line reads as an example, a
-         * long one as a paragraph. `length()` counts characters, so a 12-character sentence beats a
-         * 40-character one regardless of the translation's length.
-         */
-        private const val LOOKUP_SQL =
-            "SELECT s.japanese, s.english FROM sentence_terms t JOIN sentences s " +
-                "ON s.id = t.sentence_id WHERE t.term = ? " +
-                "ORDER BY length(s.japanese) ASC, s.id ASC LIMIT ?"
-
-        private val extractionMutex = Mutex()
-
-        /** Copies the bundled corpus out if needed and opens it read-only. */
+        /** Opens the bundled corpus directly from the APK and cleans up any legacy SQLite copy. */
         suspend fun open(context: Context): ExampleRepository = withContext(Dispatchers.IO) {
-            val target = File(context.filesDir, DB_FILE_NAME)
-            extractionMutex.withLock { ensureExtracted(context, target) }
-            ExampleRepository(
-                SQLiteDatabase.openDatabase(target.path, null, SQLiteDatabase.OPEN_READONLY)
-            )
+            deleteLegacyCopy(context.filesDir)
+            ExampleRepository(BlockPack.openAsset(context, ASSET_PATH, SCHEMA_VERSION))
         }
 
-        private fun matchesAsset(context: Context, file: File): Boolean {
-            val copied = readHeader(file) ?: return false
-            val packaged = try {
-                context.assets.open(ASSET_PATH).use { readHeader(it) }
-            } catch (e: IOException) {
-                null
-            } ?: return false
-            return copied.contentEquals(packaged)
+        private fun deleteLegacyCopy(filesDir: File) {
+            runCatching { File(filesDir, LEGACY_DB_FILE_NAME).delete() }
+            runCatching { File(filesDir, LEGACY_TEMP_FILE_NAME).delete() }
         }
 
-        private fun readHeader(file: File): ByteArray? = try {
-            file.inputStream().use { readHeader(it) }
-        } catch (e: IOException) {
-            null
+        internal fun termKey(term: String): ByteArray {
+            val termBytes = term.toByteArray(Charsets.UTF_8)
+            val key = ByteArray(1 + termBytes.size)
+            key[0] = 1
+            System.arraycopy(termBytes, 0, key, 1, termBytes.size)
+            return key
         }
 
-        private fun readHeader(input: java.io.InputStream): ByteArray? {
-            val header = ByteArray(SQLITE_HEADER_SIZE)
-            var read = 0
-            while (read < header.size) {
-                val n = input.read(header, read, header.size - read)
-                if (n <= 0) return null
-                read += n
-            }
-            return header
-        }
+        internal fun sentenceKey(rank: Int): ByteArray = byteArrayOf(
+            0,
+            (rank ushr 24).toByte(),
+            (rank ushr 16).toByte(),
+            (rank ushr 8).toByte(),
+            rank.toByte()
+        )
 
-        private fun ensureExtracted(context: Context, target: File) {
-            if (isUsableDatabase(target) && matchesAsset(context, target)) return
-
-            val temp = File(target.parentFile, TEMP_FILE_NAME)
-            try {
-                context.assets.open(ASSET_PATH).use { input ->
-                    FileOutputStream(temp).use { out -> input.copyTo(out) }
+        internal fun decodeDeltaVarints(bytes: ByteArray, limit: Int): IntArray {
+            if (bytes.isEmpty() || limit <= 0) return IntArray(0)
+            val ranks = ArrayList<Int>(minOf(limit, bytes.size))
+            var pos = 0
+            var prev = 0
+            while (pos < bytes.size && ranks.size < limit) {
+                var value = 0L
+                var shift = 0
+                while (true) {
+                    if (pos >= bytes.size || shift >= 35) {
+                        throw IOException("Malformed varint in examples postings")
+                    }
+                    val b = bytes[pos++].toInt() and 0xFF
+                    value = value or ((b and 0x7F).toLong() shl shift)
+                    if ((b and 0x80) == 0) break
+                    shift += 7
                 }
-                if (!temp.renameTo(target) && !(target.delete() && temp.renameTo(target))) {
-                    throw IOException("Could not move ${temp.path} to ${target.path}")
+                val rankLong = if (ranks.isEmpty()) value else (prev.toLong() and 0xFFFFFFFFL) + value
+                if (rankLong > 0xFFFFFFFFL) {
+                    throw IOException("Rank overflow in examples postings")
                 }
-            } finally {
-                if (temp.exists()) temp.delete()
+                prev = rankLong.toInt()
+                ranks.add(prev)
             }
+            return ranks.toIntArray()
         }
 
-        /** True when [file] is a complete SQLite database: correct magic and a matching length. */
-        private fun isUsableDatabase(file: File): Boolean {
-            if (!file.isFile || file.length() < SQLITE_HEADER_SIZE) return false
-            val header = ByteArray(SQLITE_HEADER_SIZE)
-            try {
-                file.inputStream().use { input ->
-                    if (input.read(header) != SQLITE_HEADER_SIZE) return false
-                }
-            } catch (e: IOException) {
-                return false
+        internal fun decodeSentence(bytes: ByteArray): SentenceExample {
+            if (bytes.size < 2) {
+                throw IOException("Malformed sentence record in examples.pack")
             }
-            if (!header.copyOfRange(0, SQLITE_MAGIC.size).contentEquals(SQLITE_MAGIC)) return false
-
-            val rawPageSize = ((header[16].toInt() and 0xFF) shl 8) or (header[17].toInt() and 0xFF)
-            val pageSize = if (rawPageSize == 1) 65536L else rawPageSize.toLong()
-            val pageCount = ((header[28].toLong() and 0xFF) shl 24) or
-                ((header[29].toLong() and 0xFF) shl 16) or
-                ((header[30].toLong() and 0xFF) shl 8) or
-                (header[31].toLong() and 0xFF)
-            return pageSize * pageCount == file.length()
+            val jpLen = BlockPack.readUInt16LE(bytes, 0)
+            if (2 + jpLen > bytes.size) {
+                throw IOException("Truncated sentence record in examples.pack")
+            }
+            val japanese = String(bytes, 2, jpLen, Charsets.UTF_8)
+            val english = String(bytes, 2 + jpLen, bytes.size - 2 - jpLen, Charsets.UTF_8)
+            return SentenceExample(japanese, english)
         }
     }
 
@@ -137,17 +107,18 @@ class ExampleRepository private constructor(private val db: SQLiteDatabase) {
      */
     fun lookup(term: String, limit: Int = 3): List<SentenceExample> {
         if (term.isEmpty() || limit <= 0) return emptyList()
-        val examples = ArrayList<SentenceExample>(limit)
-        db.rawQuery(LOOKUP_SQL, arrayOf(term, limit.toString())).use { cursor ->
-            while (cursor.moveToNext()) {
-                examples.add(SentenceExample(cursor.getString(0), cursor.getString(1)))
-            }
+        val postings = pack.get(termKey(term)) ?: return emptyList()
+        val ranks = decodeDeltaVarints(postings, limit)
+        val examples = ArrayList<SentenceExample>(ranks.size)
+        for (rank in ranks) {
+            val raw = pack.get(sentenceKey(rank)) ?: continue
+            examples.add(decodeSentence(raw))
         }
         return examples
     }
 
-    /** Releases the underlying read-only [SQLiteDatabase]. */
+    /** Releases the underlying [BlockPack]. */
     fun close() {
-        db.close()
+        pack.close()
     }
 }
