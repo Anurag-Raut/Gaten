@@ -164,7 +164,14 @@ export function TallyMark({count, size = 14}: {count: number; size?: number}) {
 }
 
 /** "4 lookups · 30 days" as a neutral chip under a headword, from the second lookup on. */
-export function LookupCountLine({count}: {count: number | null | undefined}) {
+export function LookupCountLine({
+  count,
+  flush = false,
+}: {
+  count: number | null | undefined;
+  /** Omit the chip's own top margin when a parent row positions it alongside an action. */
+  flush?: boolean;
+}) {
   const {colors} = useTheme();
   const text = lookupCountText(count);
   if (text == null || count == null) return null;
@@ -172,7 +179,11 @@ export function LookupCountLine({count}: {count: number | null | undefined}) {
     <View
       accessible
       accessibilityLabel={lookupCountLabel(count)}
-      style={[styles.countChip, {backgroundColor: colors.surfaceContainerHighest}]}
+      style={[
+        styles.countChip,
+        flush && styles.countChipFlush,
+        {backgroundColor: colors.surfaceContainerHighest},
+      ]}
     >
       <TallyMark count={count} size={13} />
       <Text style={[typeScale.labelMedium, styles.countText, {color: colors.onSurface}]}>{text}</Text>
@@ -212,5 +223,6 @@ const styles = StyleSheet.create({
     paddingRight: 10,
     borderRadius: 999,
   },
+  countChipFlush: {marginTop: 0, alignSelf: "center"},
   countText: {fontVariant: ["tabular-nums"]},
 });

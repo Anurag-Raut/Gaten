@@ -10,7 +10,7 @@
  * bottom (the lookup sheet reads the same way). The entry is resolved by id from the shared search
  * store so a restored route never carries stale result data.
  */
-import React, {useCallback, useMemo, useRef, useState} from "react";
+import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -75,8 +75,6 @@ export function SearchWordScreen({
   const hit = useMemo(() => hitFor(entryId), [state.hits, entryId]);
   const anki = useAnkiExport();
   const exportState = anki.exportFor(entryId);
-  // AddToAnkiBar draws nothing unless AnkiDroid is ready, and the in-flow case must not double its gap.
-  const ankiBarPresent = anki.ankiStatus === "ready";
   const recordedEntryId = useRef<number | null>(null);
   const countedEntryId = useRef<number | null>(null);
   // How often this word was looked up in 30 days, read after this visit's own lookup is counted.
@@ -88,6 +86,41 @@ export function SearchWordScreen({
   // Which reference a tap opens. RTK needs no account, so its tiles show even when no token is
   // stored; WaniKani's still need one, exactly as before.
   const kanjiReference = useKanjiReferenceSource();
+  const [frequentState, setFrequentState] = useState<"shown" | "hiding" | "hidden" | "restoring">("shown");
+  const [frequentError, setFrequentError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFrequentState("shown");
+    setFrequentError(null);
+  }, [entryId]);
+
+  const handleHideFrequent = useCallback(() => {
+    if (!hit || frequentState !== "shown") return;
+    setFrequentState("hiding");
+    setFrequentError(null);
+    void GatenDict.hideFromFrequent(hit.id).then(
+      () => setFrequentState("hidden"),
+      (error: unknown) => {
+        console.warn("Could not hide the word from the frequent list", error);
+        setFrequentState("shown");
+        setFrequentError("Could not hide this word. Try again.");
+      },
+    );
+  }, [hit, frequentState]);
+
+  const handleUnhideFrequent = useCallback(() => {
+    if (!hit || frequentState !== "hidden") return;
+    setFrequentState("restoring");
+    setFrequentError(null);
+    void GatenDict.unhideFromFrequent(hit.id).then(
+      () => setFrequentState("shown"),
+      (error: unknown) => {
+        console.warn("Could not restore the word to the frequent list", error);
+        setFrequentState("hidden");
+        setFrequentError("Could not restore this word. Try again.");
+      },
+    );
+  }, [hit, frequentState]);
 
   // Save a lookup and refresh Anki's duplicate state whenever the reader returns to this entry.
   useFocusEffect(
@@ -157,6 +190,51 @@ export function SearchWordScreen({
     );
   }
 
+  const headword = displayHeadword(hit);
+  const countAction =
+    origin === "home" ? (
+      frequentState === "hidden" || frequentState === "restoring" ? (
+        <View style={styles.frequentHiddenRow} accessibilityLiveRegion="polite">
+          <Text style={[typeScale.bodySmall, {color: colors.onSurfaceVariant}]}>
+            Hidden from list
+          </Text>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={`Undo hiding ${headword} from Looked up often`}
+            disabled={frequentState === "restoring"}
+            onPress={handleUnhideFrequent}
+            style={styles.frequentAction}
+          >
+            <Text
+              style={[
+                typeScale.labelLarge,
+                {color: colors.accent, opacity: frequentState === "restoring" ? 0.5 : 1},
+              ]}
+            >
+              Undo
+            </Text>
+          </PressableScale>
+        </View>
+      ) : (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`Hide ${headword} from Looked up often`}
+          disabled={frequentState === "hiding"}
+          onPress={handleHideFrequent}
+          style={styles.frequentAction}
+        >
+          <Text
+            style={[
+              typeScale.labelLarge,
+              {color: colors.error, opacity: frequentState === "hiding" ? 0.5 : 1},
+            ]}
+          >
+            Hide from list
+          </Text>
+        </PressableScale>
+      )
+    ) : undefined;
+
   return (
     <View style={[styles.root, {backgroundColor: colors.background}]}>
       <WordAppBar onBack={onBack} />
@@ -166,15 +244,25 @@ export function SearchWordScreen({
         style={styles.body}
         contentContainerStyle={[
           styles.scrollContent,
-          // The in-flow bar supplies the last gap when it draws; when AnkiDroid is not connected it
-          // draws nothing, so the scroller pads for the screen edge itself.
-          {paddingHorizontal: inset, paddingBottom: ankiBarPresent ? 0 : insets.bottom + spacing.xl},
+          {paddingHorizontal: inset, paddingBottom: insets.bottom + spacing.xl},
         ]}
       >
         <HeadwordSection
           hit={hit}
           lookupCount={lookupCount?.entryId === hit.id ? lookupCount.count : null}
+          countAction={countAction}
+          countNotice={
+            frequentError != null ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[typeScale.bodySmall, styles.frequentError, {color: colors.error}]}
+              >
+                {frequentError}
+              </Text>
+            ) : undefined
+          }
         />
+        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
         <MeaningSection key={hit.id} glosses={hit.glosses} partsOfSpeech={hit.pos} />
         <OtherSpellingsRow primary={displayHeadword(hit)} spellings={hit.kanji} />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
@@ -188,10 +276,6 @@ export function SearchWordScreen({
           />
         )}
         <ExampleSentencesSection term={displayHeadword(hit)} />
-        {/* The Anki action ends the entry's content, so the reader scrolls to it with the entry it
-            belongs to, drawn as the entry's own last section: its rule, row and action share the
-            section grid the sections above it use. */}
-        <AddToAnkiBar entry={hit} anki={anki} exportState={exportState} />
       </ScrollView>
     </View>
   );
@@ -209,10 +293,16 @@ function WordAppBar({onBack}: {onBack: () => void}) {
 export function HeadwordSection({
   hit,
   lookupCount,
+  countAction,
+  countNotice,
 }: {
   hit: SearchResult;
   /** Lookups of this word in 30 days, drawn as the tally line from the second one on. */
   lookupCount?: number | null;
+  /** Trailing action beside the lookup tally chip (used on Word details opened from Home). */
+  countAction?: React.ReactNode;
+  /** Inline feedback shown under the lookup tally row when an action fails. */
+  countNotice?: React.ReactNode;
 }) {
   const {colors} = useTheme();
   const headword = displayHeadword(hit);
@@ -227,7 +317,13 @@ export function HeadwordSection({
     : null;
 
   return (
-    <View style={[styles.headwordSection, {borderBottomColor: colors.outlineVariant}]}>
+    <View
+      style={[
+        styles.headwordSection,
+        countAction != null && styles.headwordSectionWithAction,
+        {borderBottomColor: colors.outlineVariant},
+      ]}
+    >
       {/* The headword is the page's anchor: the same role the Anki answer and the lookup sheet's
           entry wear, so a word does not change size as the reader moves between them. */}
       <Text style={[typeScale.displayMedium, {color: colors.onSurface}]}>{headword}</Text>
@@ -246,7 +342,15 @@ export function HeadwordSection({
           {posSummary && <Text style={{color: colors.primary}}>{posSummary}</Text>}
         </Text>
       )}
-      <LookupCountLine count={lookupCount} />
+      {countAction != null ? (
+        <View style={styles.countActionRow}>
+          <LookupCountLine count={lookupCount} flush />
+          <View style={styles.countActionEnd}>{countAction}</View>
+        </View>
+      ) : (
+        <LookupCountLine count={lookupCount} />
+      )}
+      {countNotice}
     </View>
   );
 }
@@ -402,17 +506,17 @@ export function AddToAnkiBar({
   exportState,
   sentenceContext,
   onOpenCustomizer,
-  onInlineConfirmLayout,
+  inlineConfirm = false,
 }: {
   entry: SearchResult;
   anki: AnkiExport;
   exportState: ExportState;
   sentenceContext?: AnkiCardSentenceContext;
   onOpenCustomizer?: () => void;
-  onInlineConfirmLayout?: () => void;
+  /** Render the removal confirmation inline instead of in a dialog (used inside the overlay sheet). */
+  inlineConfirm?: boolean;
 }) {
   const {colors} = useTheme();
-  const insets = useSafeAreaInsets();
   const {fontScale} = useWindowDimensions();
   const [deckOpen, setDeckOpen] = useState(false);
   const [decks, setDecks] = useState<AnkiDeckResult[] | null>(null);
@@ -441,7 +545,6 @@ export function AddToAnkiBar({
   const celebrating = anki.celebrating === entry.id;
   const removable = removing || (exportState.kind === "done" && !celebrating);
   const confirm = exportState.kind === "done" ? exportState.confirm : undefined;
-  const inline = onInlineConfirmLayout != null;
   const deckLocked = deckSaving || busy || confirm != null;
   const stackedActions = fontScale >= 1.4;
 
@@ -493,11 +596,7 @@ export function AddToAnkiBar({
   };
 
   return (
-    // The entry's last section. It draws no rule of its own: the section above always ends on one
-    // (Meaning is unconditional), and the deck row keeps the page's detail-row height and padding,
-    // so it sits on the same rhythm as the rows above it. The 24 dp under the action, above the
-    // bottom inset, keep the button off the screen's edge.
-    <View style={{paddingBottom: insets.bottom + spacing.xl}}>
+    <View style={[styles.ankiTopSection, {borderBottomColor: colors.outlineVariant}]}>
       {/* The callers already inset this content: Word details pads its scroller by the page inset,
           and the lookup sheet's entry content carries the same inset inside its capped panel. The
           section adds no horizontal padding of its own, so its rule, rows and action share the one
@@ -604,30 +703,48 @@ export function AddToAnkiBar({
             {capturedSentence}
           </Text>
         )}
-        {confirm != null && inline ? (
-          <View onLayout={onInlineConfirmLayout}>
-            <RemoveFromAnkiConfirm
-              inline
-              plan={confirm}
-              onCancel={() => anki.cancelRemoval(entry.id)}
-              onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
-            />
-          </View>
-        ) : removable ? (
-          <Button
-            key="remove"
-            fullWidth
-            variant="destructive"
-            disabled={removing || deckSaving}
-            surfaceWhileDisabled={removing}
-            label={removing ? undefined : "Remove from Anki"}
-            accessibilityLabel={removing ? "Contacting Anki" : "Remove from Anki"}
-            accessibilityHint="Asks before deleting the card and its review history"
-            leading={(ink) =>
-              removing ? <BusySpinner size={20} color={ink} /> : <Icon name="delete" size={18} color={ink} />
-            }
-            onPress={() => void anki.requestRemoval(entry, exportContext)}
+        {confirm != null && inlineConfirm ? (
+          <RemoveFromAnkiConfirm
+            inline
+            plan={confirm}
+            onCancel={() => anki.cancelRemoval(entry.id)}
+            onConfirm={() => void anki.confirmRemoval(entry, exportContext)}
           />
+        ) : removable ? (
+          <View style={styles.inAnkiRow}>
+            <View style={styles.inAnkiBadge}>
+              <Icon name="check" size={18} color={colors.accent} />
+              <Text style={[typeScale.labelLarge, {color: colors.accent}]}>In Anki</Text>
+            </View>
+            {removing ? (
+              <View
+                accessible
+                accessibilityLabel="Contacting Anki"
+                accessibilityState={{busy: true}}
+                style={styles.inAnkiAction}
+              >
+                <BusySpinner size={18} color={colors.error} />
+              </View>
+            ) : (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel="Remove from Anki"
+                accessibilityHint="Asks before deleting the card and its review history"
+                disabled={deckSaving}
+                onPress={() => void anki.requestRemoval(entry, exportContext)}
+                style={styles.inAnkiAction}
+              >
+                <Text
+                  style={[
+                    typeScale.labelLarge,
+                    {color: colors.error, opacity: deckSaving ? 0.5 : 1},
+                  ]}
+                >
+                  Remove from Anki
+                </Text>
+              </PressableScale>
+            )}
+          </View>
         ) : enabled && !busy && !celebrating ? (
           <View style={{flexDirection: stackedActions ? "column" : "row", gap: spacing.s}}>
             <Button
@@ -672,7 +789,7 @@ export function AddToAnkiBar({
           onPress={() => void anki.addToAnki(entry, exportContext)}
         />
         )}
-        {confirm != null && !inline && (
+        {confirm != null && !inlineConfirm && (
           <RemoveFromAnkiConfirm
             plan={confirm}
             onCancel={() => anki.cancelRemoval(entry.id)}
@@ -711,6 +828,19 @@ const styles = StyleSheet.create({
   body: {flex: 1},
   scrollContent: {...CONTENT_COLUMN, paddingTop: spacing.xl, paddingBottom: spacing.xl},
   headwordSection: {paddingBottom: spacing.l, borderBottomWidth: 1},
+  headwordSectionWithAction: {paddingBottom: spacing.s},
+  countActionRow: {
+    marginTop: spacing.xs,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: spacing.m,
+    rowGap: spacing.xs,
+  },
+  countActionEnd: {marginLeft: "auto"},
+  frequentAction: {minHeight: 48, justifyContent: "center", paddingHorizontal: spacing.xs},
+  frequentHiddenRow: {flexDirection: "row", alignItems: "center", gap: spacing.s},
+  frequentError: {marginTop: spacing.xs, paddingBottom: spacing.xs},
   metadata: {...typeScale.bodyMedium, marginTop: spacing.m},
   detailLabel: {flex: 1},
   spellingsRow: {borderBottomWidth: 1},
@@ -734,6 +864,17 @@ const styles = StyleSheet.create({
   // The section's own rhythm is the detail rows' (`detailRowContent`): the same 58 dp box with the
   // same vertical padding, so the deck row does not carry air the rows above it do not.
   ankiContent: {...CONTENT_COLUMN, gap: spacing.s},
+  ankiTopSection: {paddingBottom: spacing.l, borderBottomWidth: 1},
+  inAnkiRow: {
+    minHeight: 48,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.s,
+  },
+  inAnkiBadge: {flexDirection: "row", alignItems: "center", gap: spacing.xs},
+  inAnkiAction: {minHeight: 48, justifyContent: "center", paddingHorizontal: spacing.xs},
   deckRow: {minHeight: 58, paddingVertical: spacing.l, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.m},
   deckLabel: {flex: 1},
   deckValue: {flexDirection: "row", alignItems: "center", gap: spacing.xs, flexShrink: 1},
