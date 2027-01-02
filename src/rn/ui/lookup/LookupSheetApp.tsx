@@ -766,13 +766,6 @@ function EntryDetail({
           onOpenCustomizer={onOpenCustomizer}
           inlineConfirm
         />
-        {/* Keyed by entry so another word starts with its lists collapsed. */}
-        <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
-        <OtherSpellingsRow
-          key={`spellings-${entry.id}`}
-          primary={displayHeadword(entry)}
-          spellings={entry.kanji}
-        />
         {showKanjiStrip(kanjiReference, wanikaniConfigured) && (
           <WordKanjiSection
             flat
@@ -784,6 +777,13 @@ function EntryDetail({
             onOpenVocabulary={onOpenVocabulary}
           />
         )}
+        {/* Keyed by entry so another word starts with its lists collapsed. */}
+        <MeaningSection key={`meanings-${entry.id}`} glosses={entry.glosses} partsOfSpeech={entry.pos} />
+        <OtherSpellingsRow
+          key={`spellings-${entry.id}`}
+          primary={displayHeadword(entry)}
+          spellings={entry.kanji}
+        />
         {/* The same corpus section the word detail page carries, so the overlay's entry is exactly
             as complete as the full page it mirrors. */}
         <ExampleSentencesSection key={entry.id} term={displayHeadword(entry)} />
