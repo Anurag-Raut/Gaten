@@ -37,11 +37,18 @@ import {
   FIRST_SECTION_GAP,
   ReferenceBody,
   ReferenceSection,
+  ReferenceSourceLabel,
   ReferenceTile,
   ReferenceTileGroup,
 } from "../reference/ReferenceText";
 import {ReferenceMeanings} from "../reference/ReferenceMeanings";
 import {ReferenceExampleList} from "../reference/ReferenceExamples";
+import {
+  KanjiBreakdownSection,
+  KanjiFallbackOptionList,
+  KanjiFallbackView,
+  type KanjiFallbackOption,
+} from "../reference/KanjiBreakdownSection";
 import {ReferenceNotice} from "../reference/ReferenceNotice";
 import {WaniKaniComposition} from "../review/WaniKaniAnswerDetails";
 import {useTheme} from "../theme";
@@ -94,6 +101,15 @@ export interface WaniKaniPanelProps {
    * the page itself once the token is there. Callers with no navigation of their own leave it alone.
    */
   reloadKey?: number;
+  /** Name WaniKani above the page: it stands in for the reference the reader chose. */
+  showSource?: boolean;
+  /**
+   * Opens the kanji's Remembering the Kanji page in this one's place, offered wherever WaniKani has
+   * no mnemonic to show; absent when that dataset does not carry the kanji.
+   */
+  onFallback?: () => void;
+  /** Opens on-demand Gemini mnemonic generation for a kanji absent from WaniKani. */
+  geminiOption?: KanjiFallbackOption;
 }
 
 /** The failure strings the Compose panel showed, one per WaniKaniFailure. */
@@ -153,6 +169,9 @@ export function WaniKaniPanel({
   onKanji,
   onSettings,
   reloadKey = 0,
+  showSource = false,
+  onFallback,
+  geminiOption,
 }: WaniKaniPanelProps) {
   const {colors} = useTheme();
   const {width} = useWindowDimensions();
@@ -225,6 +244,28 @@ export function WaniKaniPanel({
     target.kind === "kanji" ||
     target.kind === "vocabulary";
 
+  const rtkOption: KanjiFallbackOption | null =
+    onFallback != null
+      ? {
+          title: "Remembering the Kanji",
+          summary: "Heisig story and community mnemonics · offline",
+          onPress: onFallback,
+        }
+      : null;
+  const restrictedOptions: KanjiFallbackOption[] = rtkOption != null ? [rtkOption] : [];
+  const missingOptions: KanjiFallbackOption[] = [
+    ...restrictedOptions,
+    ...(target.kind === "kanji" && geminiOption != null ? [geminiOption] : []),
+  ];
+  const connectActions = onSettings ? [{label: "Connect WaniKani", onPress: onSettings}] : [];
+  const offlineExtras =
+    target.kind === "kanji" ? (
+      <View style={CONTENT_COLUMN}>
+        <KanjiFallbackOptionList options={missingOptions} />
+        <KanjiBreakdownSection character={target.character} flat={flat} />
+      </View>
+    ) : null;
+
   const body = (
     <View
       style={[
@@ -234,13 +275,18 @@ export function WaniKaniPanel({
     >
       {lookup === null && unreachable === null && <Skeleton compact={compact} flat={flat} />}
       {unreachable !== null && (
-        <ReferenceNotice
-          message={`Could not load this page from WaniKani: ${unreachable}.`}
-          action={{
-            label: "Retry",
-            onPress: () => setRetry({key: targetKey, count: retryCount + 1}),
-          }}
-        />
+        <>
+          <ReferenceNotice
+            message={`Could not load this page from WaniKani: ${unreachable}.`}
+            actions={[
+              {
+                label: "Retry",
+                onPress: () => setRetry({key: targetKey, count: retryCount + 1}),
+              },
+            ]}
+          />
+          {offlineExtras}
+        </>
       )}
       {lookup?.status === "available" && (
         <AvailableContent
@@ -256,41 +302,60 @@ export function WaniKaniPanel({
           onKanji={onKanji}
           onRefresh={() => setRetry({key: targetKey, count: retryCount + 1})}
           embedded={embedded}
+          showSource={showSource}
+          fallbackOptions={missingOptions}
         />
       )}
-      {lookup?.status === "noEntry" && (
-        <ReferenceNotice
-          message={
-            target.kind === "kanji"
-              ? `WaniKani has no entry for ${target.character}.`
-              : target.kind === "vocabulary"
+      {lookup?.status === "noEntry" &&
+        (target.kind === "kanji" ? (
+          <KanjiFallbackView
+            character={target.character}
+            status="Not in WaniKani"
+            options={missingOptions}
+            flat={flat}
+          />
+        ) : (
+          <ReferenceNotice
+            message={
+              target.kind === "vocabulary"
                 ? `WaniKani has no entry for ${target.word}.`
                 : "WaniKani has no entry for this radical."
-          }
-        />
-      )}
+            }
+          />
+        ))}
       {lookup?.status === "restricted" && (
-        <ReferenceNotice
-          message={
-            target.kind === "kanji"
-              ? `${target.character} is above the levels your WaniKani account includes.`
-              : target.kind === "vocabulary"
-                ? `${target.word} is above the levels your WaniKani account includes.`
-                : "This radical is above the levels your WaniKani account includes."
-          }
-        />
+        <View style={CONTENT_COLUMN}>
+          <ReferenceNotice
+            message={
+              target.kind === "kanji"
+                ? `${target.character} is above the levels your WaniKani account includes.`
+                : target.kind === "vocabulary"
+                  ? `${target.word} is above the levels your WaniKani account includes.`
+                  : "This radical is above the levels your WaniKani account includes."
+            }
+          />
+          {target.kind === "kanji" && (
+            <KanjiFallbackOptionList options={restrictedOptions} />
+          )}
+        </View>
       )}
       {lookup?.status === "needsToken" && (
-        <ReferenceNotice
-          message="Connect WaniKani to see kanji, vocabulary and radical pages here."
-          action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
-        />
+        <>
+          <ReferenceNotice
+            message="Connect WaniKani to see kanji, vocabulary and radical pages here."
+            actions={connectActions}
+          />
+          {offlineExtras}
+        </>
       )}
       {lookup?.status === "authRejected" && (
-        <ReferenceNotice
-          message="WaniKani rejected the saved token. Connect WaniKani again to keep seeing kanji, vocabulary and radical pages here."
-          action={onSettings ? {label: "Connect WaniKani", onPress: onSettings} : undefined}
-        />
+        <>
+          <ReferenceNotice
+            message="WaniKani rejected the saved token. Connect WaniKani again to keep seeing kanji, vocabulary and radical pages here."
+            actions={connectActions}
+          />
+          {offlineExtras}
+        </>
       )}
     </View>
   );
@@ -379,7 +444,7 @@ export function WaniKaniPanel({
  * the device's local copy: the pips, the group in words, and - only when that copy is more than a day
  * old - when it is from. Nothing for a kanji the account does not track, or with the setting off.
  */
-function KanjiStatusLine({character}: {character: string}) {
+function KanjiStatusLine({character, topGap}: {character: string; topGap: number}) {
   const {colors} = useTheme();
   const requests = useMemo(() => lookupRequests(null, [character]), [character]);
   const progress = useLookupProgress(requests);
@@ -392,7 +457,7 @@ function KanjiStatusLine({character}: {character: string}) {
     <View
       accessible
       accessibilityLabel={line}
-      style={{flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12}}
+      style={{flexDirection: "row", alignItems: "center", gap: 8, marginTop: topGap, marginBottom: 12}}
     >
       <ProgressPips progress={item.progress} size={7} gap={4} />
       <Text style={[typeScale.labelSmall, {color: colors.onSurfaceVariant, flexShrink: 1}]}>{line}</Text>
@@ -411,6 +476,8 @@ function AvailableContent({
   onRefresh,
   embedded,
   flat,
+  showSource,
+  fallbackOptions,
 }: {
   kanji: KanjiSubject | null;
   radical: RadicalSubject | null;
@@ -425,6 +492,8 @@ function AvailableContent({
   embedded: boolean;
   /** The component pills drop their fill on a surface the host already paints. */
   flat: boolean;
+  showSource: boolean;
+  fallbackOptions: readonly KanjiFallbackOption[];
 }) {
   const {colors, dark} = useTheme();
   const subject: KanjiSubject | RadicalSubject | VocabularySubject | null =
@@ -436,7 +505,10 @@ function AvailableContent({
 
   return (
     <View style={CONTENT_COLUMN}>
-      {kanji != null && <KanjiStatusLine character={kanji.character} />}
+      {showSource && <ReferenceSourceLabel>WaniKani</ReferenceSourceLabel>}
+      {kanji != null && (
+        <KanjiStatusLine character={kanji.character} topGap={showSource ? spacing.s : 0} />
+      )}
       {/* A radical's drawing is the page's anchor, so it leads the page on its own — no panel behind
           it and no rule under it; the meaning is the first section, the way every other page states
           one. */}
@@ -454,6 +526,14 @@ function AvailableContent({
           <ReferenceMeanings meanings={[primaryMeaning, ...alternates]} />
           {meaningMnemonic.trim() !== "" && (
             <ReferenceBody selectable>{meaningMnemonic}</ReferenceBody>
+          )}
+          {kanji != null && meaningMnemonic.trim() === "" && fallbackOptions.length > 0 && (
+            <>
+              <ReferenceNotice
+                message={`WaniKani has no meaning mnemonic for ${kanji.character}.`}
+              />
+              <KanjiFallbackOptionList title="Other mnemonics" options={fallbackOptions} topGap={spacing.s} />
+            </>
           )}
         </ReferenceSection>
       )}

@@ -109,7 +109,11 @@ python3 tools/build_examples_db.py
 #    pinned). See the redistribution checkpoint in docs/jp-prototype/rtk/DATA.md.
 python3 tools/build_rtk_db.py
 
-# 4. Install the JavaScript dependencies.
+# 4. Generate the kanji breakdown and readings asset (stdlib only; downloads pinned KANJIDIC2 and
+#    KanjiVG releases, SHA-256 verified).
+python3 tools/build_kanji_db.py
+
+# 5. Install the JavaScript dependencies.
 npm install
 
 # 5. Build the debug APK (debug builds load JS from Metro: run `npm start` before launching).
@@ -158,7 +162,7 @@ That snapshot also supplies Home's due figure and the review page's next-hour co
 
 **Offline and caching.** Gaten caches a page as it fetches it. From then on, the saved copy answers without touching the network, and the sheet says so. A miss while offline says exactly that, and **Retry** asks WaniKani again. Gaten prefetches nothing. It makes a request only when you connect, recheck, or open a kanji or radical.
 
-**Coverage limits.** WaniKani's content covers its own curriculum. That is large, but it does not include every kanji. A kanji outside the curriculum has no page, and Gaten says so instead of inventing meanings, readings, or mnemonics. A radical above the account's level says that too. Radical names are WaniKani's own mnemonics, not linguistic definitions. Every kanji of a word stays tappable either way, and the sheet states each of these outcomes instead of leaving an empty page.
+**Coverage limits.** WaniKani's content covers its own curriculum. That is large, but it does not include every kanji. A kanji outside the curriculum has no page, and Gaten says so instead of inventing meanings, readings, or mnemonics. A radical above the account's level says that too. Radical names are WaniKani's own mnemonics, not linguistic definitions. Every kanji of a word stays tappable either way, and the sheet states each of these outcomes instead of leaving an empty page. If WaniKani cannot give a mnemonic for a kanji and the bundled Remembering the Kanji data has that kanji, the page also offers **Show Remembering the Kanji**. See *Remembering the Kanji reference (offline)*.
 
 **The token cannot be typed in the overlay.** The lookup overlay belongs to the accessibility service and cannot offer a keyboard reliably. A kanji page with no token connected, or with a token that WaniKani rejected, explains this. It offers **Open Gaten**, which brings this app up over the overlay.
 
@@ -180,6 +184,8 @@ That snapshot also supplies Home's due figure and the review page's next-hour co
 Kanji do not have to go through WaniKani. **Settings → Study → Kanji reference** chooses between **WaniKani** and **Remembering the Kanji**. Remembering the Kanji answers every kanji page from a dataset bundled with the app. A device that has never chosen follows the WaniKani connection. It uses **WaniKani** while an account is connected, and **Remembering the Kanji** when none is. Remembering the Kanji needs no account, token, or network. Gaten stores an explicit choice on the device and keeps it whatever the connection does. The choice applies immediately to every surface that opens kanji details: the word page, the accessibility lookup overlay, and the Anki review answer side. It changes only what a reference page shows. The WaniKani connection has its own settings page. Reviews, lessons, analytics, and the stored token are not touched.
 
 Remembering the Kanji needs no account, token, network connection, or additional download. It works the first time the app is opened. A kanji page shows the RTK keyword, Heisig's story, the Heisig primitive comment when the dataset carries one, and the first Kanji Koohii community mnemonic with its author and date. **View other stories** expands the rest in place. The source prose keeps its emphasis. A kanji that the dataset does not carry says **Not available in Remembering the Kanji** instead of showing an empty page.
+
+**When the chosen reference has no mnemonic.** The kanji page keeps its notice, shows an offline **Component breakdown** from the bundled KanjiVG and KANJIDIC2 database, and offers one-tap fallbacks. With WaniKani chosen, **Show Remembering the Kanji** appears if the dataset has the kanji. This includes a kanji above the account's level, a missing or rejected token, and a failed request. With Remembering the Kanji chosen, **Show WaniKani** appears if a WaniKani account is connected. For missing kanji (never for level-restricted WaniKani kanji), the page also offers **Generate with Gemini** (or **Show Gemini mnemonic** once saved). Gemini uses your own API key (configured under **Settings → Study → Kanji reference** or in place on the kanji page; shared with Live captions), grounds the prompt on the bundled KanjiVG breakdown and KANJIDIC2 meanings and readings, renders under a **Generated with Gemini** source label, and saves the result on the device for offline reading. None of these actions changes the saved reference setting.
 
 The dataset covers 2,991 kanji from the [Remembering the Kanji stories extract](https://github.com/Arthur944/remembering-the-kanji-stories). 2,182 carry a Heisig story, 132 carry a primitive comment, and every row has at least one community story. `tools/build_rtk_db.py` pins one `final.csv` revision by commit and SHA-256. It builds an indexed SQLite asset and records the provenance in `docs/jp-prototype/rtk/DATA.md`. Gaten generates the asset at build time and gitignores it. It never commits the asset because it repackages third-party prose whose redistribution rights are **not** cleared. Clearing those rights is a stated release checkpoint before a store build may bundle it.
 

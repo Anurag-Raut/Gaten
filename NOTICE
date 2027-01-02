@@ -10,14 +10,25 @@ Copyright (C) 2025 AKS-Labs
 Licence: GNU GPL v3.0
 https://github.com/AKS-Labs/CircleToSearch
 
-JMdict / JMnedict (dictionary data)
------------------------------------
+JMdict / JMnedict / KANJIDIC2 (dictionary and kanji data)
+---------------------------------------------------------
 © Electronic Dictionary Research and Development Group (EDRDG)
 Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
 https://www.edrdg.org/
 https://www.edrdg.org/jmdict/j_jmdict.html
 https://www.edrdg.org/enamdict/enamdict_doc.html
+https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
 https://creativecommons.org/licenses/by-sa/4.0/
+
+KanjiVG (kanji component breakdowns)
+------------------------------------
+Copyright (C) 2009-2026 Ulrich Apel
+Licence: Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)
+https://kanjivg.tagaini.net/
+https://github.com/KanjiVG/kanjivg
+https://creativecommons.org/licenses/by-sa/3.0/
+Statement of changes: Gaten extracts immediate component glyphs (`kvg:element`) from release
+r20260714 into the offline SQLite asset `assets/db/kanji.sqlite` (see tools/build_kanji_db.py).
 
 jmdict-simplified (JSON release used to build the asset)
 --------------------------------------------------------

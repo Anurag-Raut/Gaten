@@ -18,8 +18,7 @@ import React from "react";
 import {View} from "react-native";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {WaniKaniPanel, type WaniKaniTarget} from "../wanikani/WaniKaniPanel";
-import {RtkKanjiPanel} from "../rtk/RtkKanjiPanel";
-import {useKanjiReferenceSource} from "../kanjiReference";
+import {KanjiReferencePanel} from "../reference/KanjiReferencePanel";
 import {ScreenHeader} from "../ScreenHeader";
 import {useTheme} from "../theme";
 
@@ -88,10 +87,6 @@ function ReferencePage({
       : undefined;
   const {colors} = useTheme();
   const insets = useSafeAreaInsets();
-  // The chosen reference decides what a kanji page is. Radicals exist only in WaniKani's subject
-  // graph, so a radical page is always WaniKani's regardless of the choice.
-  const source = useKanjiReferenceSource();
-  const rememberKanji = target.kind === "kanji" && source === "rtk";
   return (
     <View
       style={{
@@ -113,13 +108,17 @@ function ReferencePage({
           onBack={onBack}
         />
       )}
-      {/* The overlay hosts either panel on the sheet's own surface, so both are flat there. */}
-      {rememberKanji && target.kind === "kanji" ? (
-        <RtkKanjiPanel
+      {/* The chosen reference decides what a kanji page is. Radicals exist only in WaniKani's subject
+          graph, so a radical page is always WaniKani's regardless of the choice. The overlay hosts
+          either panel on the sheet's own surface, so both are flat there. */}
+      {target.kind === "kanji" ? (
+        <KanjiReferencePanel
           character={target.character}
           showBack={overlay}
           onBack={onBack}
           scrollable
+          onRadical={onOpenRadical}
+          onSettings={onSettings}
           flat={overlay}
         />
       ) : (
